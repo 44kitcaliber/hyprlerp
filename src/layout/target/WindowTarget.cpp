@@ -68,10 +68,6 @@ void CWindowTarget::updatePos(uint8_t flags) {
     const auto PWORKSPACE       = m_space->workspace();
     const auto MONITOR_WORKAREA = m_space->workArea();
 
-    // get specific gaps and rules for this workspace,
-    // if user specified them in config
-    const auto WORKSPACERULE = Config::workspaceRuleMgr()->getWorkspaceRuleFor(PWORKSPACE);
-
     if (!validMapped(m_window)) {
         if (m_window)
             g_layoutManager->removeTarget(m_window->layoutTarget());
@@ -169,9 +165,10 @@ void CWindowTarget::updatePos(uint8_t flags) {
         const bool        DISPLAYINVERSELEFT  = STICKS(m_box.logicalBox.x, MONITOR_WORKAREA.x + MONITOR_WORKAREA.w);
         const bool        DISPLAYINVERSERIGHT = STICKS(m_box.logicalBox.x + m_box.logicalBox.w, MONITOR_WORKAREA.x);
 
-        static auto       PGAPSINDATA = CConfigValue<Config::IComplexConfigValue>("general:gaps_in");
-        auto* const       PGAPSIN     = sc<Config::CCssGapData*>((PGAPSINDATA.ptr()));
-        auto              gapsIn      = (WORKSPACERULE && WORKSPACERULE->m_gapsIn.has_value()) ? WORKSPACERULE->m_gapsIn.value() : *PGAPSIN;
+        static auto       PGAPSINDATA   = CConfigValue<Config::IComplexConfigValue>("general:gaps_in");
+        auto* const       PGAPSIN       = sc<Config::CCssGapData*>(PGAPSINDATA.ptr());
+        const auto        WORKSPACERULE = Config::workspaceRuleMgr()->getWorkspaceRuleFor(PWORKSPACE);
+        auto              gapsIn        = (WORKSPACERULE && WORKSPACERULE->m_gapsIn.has_value()) ? WORKSPACERULE->m_gapsIn.value() : *PGAPSIN;
 
         const static auto REQUESTEDRATIO          = CConfigValue<Config::VEC2>("layout:single_window_aspect_ratio");
         const static auto REQUESTEDRATIOTOLERANCE = CConfigValue<Config::FLOAT>("layout:single_window_aspect_ratio_tolerance");
@@ -428,8 +425,10 @@ bool CWindowTarget::clampWindowSize(const std::optional<Vector2D> minSize, const
     const bool     changed  = !(NEWSIZE == REALSIZE);
 
     if (changed) {
-        const Vector2D DELTA = REALSIZE - NEWSIZE;
-        m_window->layoutTarget()->setPositionGlobal(CBox{m_window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL) + DELTA / 2.0, NEWSIZE});
+        const Vector2D DELTA  = REALSIZE - NEWSIZE;
+        const CBox     NEWBOX = {m_window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL) + DELTA / 2.0, NEWSIZE};
+        if (!g_layoutManager->setClientGeom(NEWBOX, m_window->layoutTarget()))
+            m_window->layoutTarget()->setPositionGlobal(NEWBOX);
     }
 
     return changed;

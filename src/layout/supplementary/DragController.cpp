@@ -171,7 +171,11 @@ bool CDragStateController::updateDragWindow() {
             m_dragHotspot = REL.clamp(Vector2D{0.F, 0.F}, Vector2D{1.F, 1.F}) * NEWSIZE;
         }
 
-        target->setPositionGlobal(CBox{MOUSECOORDS - m_dragHotspot, NEWSIZE});
+        const CBox BOX = {MOUSECOORDS - m_dragHotspot, NEWSIZE};
+        if (target->floating())
+            g_layoutManager->setTargetGeom(BOX, target);
+        else
+            target->setPositionGlobal(BOX);
     };
 
     if (m_dragThresholdReached) {
@@ -394,7 +398,10 @@ bool CDragStateController::dragEnd() {
 
     draggingTarget->damageEntire();
 
-    g_layoutManager->setTargetGeom(draggingTarget->position(), draggingTarget);
+    const bool KEEP_RESTORE_BOX =
+        draggingTarget->floating() && draggingTarget->window() && Fullscreen::controller()->isFullscreen(draggingTarget->window(), Fullscreen::FSMODE_MAXIMIZED);
+    if (!KEEP_RESTORE_BOX)
+        g_layoutManager->setTargetGeom(draggingTarget->position(), draggingTarget);
 
     Desktop::focusState()->fullWindowFocus(draggingTarget->window(), Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
 
@@ -505,7 +512,10 @@ void CDragStateController::mouseMoveInternal(const Vector2D& mousePos, bool bypa
 
         newPos = newPos.round();
 
-        DRAGGINGTARGET->setPositionGlobal({newPos, newSize});
+        if (DRAGGINGTARGET->floating())
+            g_layoutManager->setTargetGeom({newPos, newSize}, DRAGGINGTARGET);
+        else
+            DRAGGINGTARGET->setPositionGlobal({newPos, newSize});
         DRAGGINGTARGET->warpPositionSize();
     } else if (isResizeMode(m_dragMode)) {
         if (DRAGGINGTARGET->floating()) {
@@ -565,7 +575,7 @@ void CDragStateController::mouseMoveInternal(const Vector2D& mousePos, bool bypa
             CBox wb = {newPos, newSize};
             wb.round();
 
-            DRAGGINGTARGET->setPositionGlobal(wb);
+            g_layoutManager->setTargetGeom(wb, DRAGGINGTARGET);
             DRAGGINGTARGET->warpPositionSize();
         } else {
             g_layoutManager->resizeTarget(TICKDELTA, DRAGGINGTARGET, m_grabbedCorner);

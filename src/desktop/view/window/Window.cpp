@@ -790,10 +790,18 @@ bool CWindow::isAllowedOverFullscreen() const {
         return false;
 
     const auto FSWINDOW = Fullscreen::controller()->getFullscreenWindow(m_workspace);
+    const bool PINNED   = sc<bool>(m_state & WINDOW_STATE_PINNED);
+    const bool GROUPED  = FSWINDOW && FSWINDOW->grouping().group() && FSWINDOW->grouping().group()->has(m_self.lock());
+
+    if (!PINNED && !GROUPED && FSWINDOW && FSWINDOW != m_self.lock() && FSWINDOW->isFloating() &&
+        Fullscreen::controller()->getFullscreenModes(m_workspace).internal == Fullscreen::FSMODE_FULLSCREEN && isFloating() &&
+        Fullscreen::controller()->isFullscreen(m_self.lock(), Fullscreen::FSMODE_MAXIMIZED))
+        return false;
+
     return m_fullscreenPolicy->effectiveAllowedOverFullscreen({
         .isFullscreenWindow    = m_self == Fullscreen::controller()->getFullscreenWindow(m_workspace, true),
-        .pinned                = sc<bool>(m_state & WINDOW_STATE_PINNED),
-        .groupedWithFullscreen = FSWINDOW && FSWINDOW->grouping().group() && FSWINDOW->grouping().group()->has(m_self.lock()),
+        .pinned                = PINNED,
+        .groupedWithFullscreen = GROUPED,
     });
 }
 
@@ -809,7 +817,7 @@ bool CWindow::isFadingOutUnderFullscreen() const {
 }
 
 bool CWindow::shouldRenderOverFullscreen() const {
-    return isAllowedOverFullscreen() || !isFadingOutUnderFullscreen();
+    return isAllowedOverFullscreen() || isFadingOutUnderFullscreen();
 }
 
 void CWindow::updateFullscreenInputState() {
@@ -1124,10 +1132,13 @@ void CWindow::onConfigureRequest(const CBox& box) {
     else
         setHidden(true);
 
-    layoutTarget()->setPositionGlobal(box);
+    const bool ROUTED = g_layoutManager->setClientGeom(box, layoutTarget());
+    if (!ROUTED)
+        layoutTarget()->setPositionGlobal(box);
     layoutTarget()->warpPositionSize();
-    m_backend->configure(box, m_monitor.lock());
-    acknowledgeClientGeometry(box);
+    const CBox FINAL = ROUTED ? layoutTarget()->position() : box;
+    m_backend->configure(FINAL, m_monitor.lock());
+    acknowledgeClientGeometry(FINAL);
     m_presentation->updateDecorations();
 
     if (!m_workspace || !m_workspace->visible())
@@ -2115,8 +2126,6 @@ void CWindow::restoreMinimizedWindow(const PHLWINDOW& self) {
     m_minimizeVisualTakenOver = false;
 
     const bool PRESERVE_FLOATING_MAXIMIZED = isFloating() && Fullscreen::controller()->isFullscreen(self, Fullscreen::FSMODE_MAXIMIZED);
-    if (PRESERVE_FLOATING_MAXIMIZED && m_workspace && Fullscreen::controller()->hasFullscreen(m_workspace))
-        Fullscreen::controller()->setFullscreenMode(Fullscreen::controller()->getFullscreenWindow(m_workspace, true), Fullscreen::FSMODE_NONE);
 
     g_pHyprRenderer->damageWindow(self);
 

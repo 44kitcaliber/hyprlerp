@@ -1,5 +1,5 @@
-// Honest xdg_toplevel state: the states a client receives in configure must match what the compositor did.
-// Uses the xdg-states client, which logs every configure's states to a file and takes set/unset_maximized on stdin.
+// configure states must match what the compositor did
+// uses the xdg-states client
 #include "../../hyprctlCompat.hpp"
 #include "../../shared.hpp"
 #include "../shared.hpp"
@@ -261,6 +261,27 @@ TEST_CASE(xdgMaximizeWhenMaximizedIsAnswered) {
     EXPECT_CONTAINS(getFromSocket("/clients"), "fullscreen: 1");
 }
 
+// Two independent floating windows must retain maximized state until each is restored.
+TEST_CASE(xdgStatesTwoFloatingMaximized) {
+    std::optional<CXdgStatesClient> first, second;
+    try {
+        first.emplace();
+        OK(getFromSocket(std::format("/dispatch hl.dsp.window.float({{ action = 'set', window = 'pid:{}' }})", first->pid())));
+        first->command("maximize");
+        second.emplace(false);
+        OK(getFromSocket(std::format("/dispatch hl.dsp.window.float({{ action = 'set', window = 'pid:{}' }})", second->pid())));
+        second->command("maximize");
+    } catch (...) { FAIL_TEST("Failed to start xdg-states clients"); }
+
+    EXPECT(first->latestStates().contains("maximized"), true);
+    EXPECT(second->latestStates().contains("maximized"), true);
+    first->command("unmaximize");
+    EXPECT_NOT(first->latestStates().contains("maximized"), true);
+    EXPECT(second->latestStates().contains("maximized"), true);
+}
+
+// set_minimized is a real minimize (window stays mapped, hidden) and wm_capabilities advertises it
+// focusing the window by dispatch restores it
 TEST_CASE(minimizeByClientRequest) {
     std::optional<CXdgStatesClient> client;
     try {

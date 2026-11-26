@@ -1,0 +1,686 @@
+#include <includes.hpp>
+#include <gtest/gtest.h>
+
+#define private   public
+#define protected public
+#include <config/lua/ConfigManager.hpp>
+#include <desktop/view/window/Window.hpp>
+#include <desktop/view/window/WindowMetadata.hpp>
+#include <layout/algorithm/floating/default/DefaultFloatingAlgorithm.hpp>
+#include <layout/space/Space.hpp>
+#include <layout/target/Target.hpp>
+#include <managers/eventLoop/EventLoopManager.hpp>
+#undef protected
+#undef private
+
+#include <Compositor.hpp>
+#include <animation/AnimationManager.hpp>
+#include <config/ConfigValue.hpp>
+#include <config/lua/types/LuaConfigFloat.hpp>
+#include <config/lua/types/LuaConfigString.hpp>
+#include <config/shared/animation/AnimationTree.hpp>
+#include <config/shared/inotify/ConfigWatcher.hpp>
+#include <config/shared/workspace/WorkspaceRuleManager.hpp>
+#include <desktop/rule/windowRule/WindowRuleApplicator.hpp>
+#include <desktop/state/WindowState.hpp>
+#include <desktop/view/window/WindowBackend.hpp>
+#include <event/EventBus.hpp>
+#include <layout/LayoutManager.hpp>
+#include <layout/algorithm/Algorithm.hpp>
+#include <layout/algorithm/TiledAlgorithm.hpp>
+#include <layout/target/WindowTarget.hpp>
+#include <output/Monitor.hpp>
+#include <protocols/PresentationTime.hpp>
+#include <protocols/XDGShell.hpp>
+#include <protocols/core/Compositor.hpp>
+#include <render/ElementRenderer.hpp>
+#include <render/Renderer.hpp>
+#include <render/decorations/DecorationPositioner.hpp>
+#include <workspace/RegularWorkspace.hpp>
+
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace Desktop::View;
+using namespace Hyprutils::OS;
+using namespace Layout;
+using namespace Layout::Floating;
+using namespace Render;
+
+namespace {
+    class CPlacementTestOutput : public Aquamarine::IOutput {
+      public:
+        bool commit() override {
+            return false;
+        }
+        bool test() override {
+            return false;
+        }
+        SP<Aquamarine::IBackendImplementation> getBackend() override {
+            return nullptr;
+        }
+        std::vector<SDRMFormat> getRenderFormats() override {
+            return {};
+        }
+        bool pendingPageFlip() override {
+            return false;
+        }
+        bool pendingIdleFrame() override {
+            return false;
+        }
+    };
+
+    class CPlacementStubBackend : public IWindowBackend {
+      public:
+        bool valid() const override {
+            return true;
+        }
+        bool isMapped() const override {
+            return true;
+        }
+        eBackendType type() const override {
+            return eBackendType::WINDOW_BACKEND_WAYLAND;
+        }
+        pid_t pid() const override {
+            return 2000;
+        }
+        SP<CWLSurfaceResource> surface() const override {
+            return nullptr;
+        }
+        PHLWINDOW parent() const override {
+            return m_parent.lock();
+        }
+        SBackendClientID clientID() const override {
+            return {};
+        }
+        bool initialCommit() const override {
+            return false;
+        }
+        bool clientDecorated() const override {
+            return false;
+        }
+        bool hasPendingResize() const override {
+            return false;
+        }
+        SClientGeometry geometry() const override {
+            return {};
+        }
+        SGeometryHints geometryHints(eBackendState) const override {
+            return m_hints;
+        }
+        SBackendMetadata metadata() const override {
+            return {};
+        }
+        SBackendTraits traits() const override {
+            return m_traits;
+        }
+        double surfaceScale() const override {
+            return 1.0;
+        }
+        Vector2D reportedSize() const override {
+            return {400, 300};
+        }
+        CBox clientToLogical(const CBox& box, PHLMONITOR) const override {
+            return box;
+        }
+        CBox logicalToClient(const CBox& box, PHLMONITOR) const override {
+            return box;
+        }
+        Vector2D surfaceLocalToBuffer(const Vector2D& local) const override {
+            return local;
+        }
+        Vector2D bufferToSurfaceLocal(const Vector2D& buffer) const override {
+            return buffer;
+        }
+        void configure(const CBox&, PHLMONITOR, bool) override {}
+        void acknowledgeConfigure(const CBox&) override {}
+        void setActive(bool) override {}
+        void setFullscreen(bool) override {}
+        void setMaximized(bool) override {}
+        void setTiled(bool) override {}
+        void setResizing(bool) override {}
+        bool setSuspended(bool) override {
+            return false;
+        }
+        void           setMinimized(bool) override {}
+        void           restackToTop() override {}
+        void           close() override {}
+        void           ping() override {}
+        void           attach(PHLWINDOWREF) override {}
+
+        PHLWINDOWREF   m_parent;
+        SGeometryHints m_hints;
+        SBackendTraits m_traits;
+    };
+
+    class CNullTiledAlgorithm : public ITiledAlgorithm {
+      public:
+        void        newTarget(SP<ITarget>) override {}
+        void        movedTarget(SP<ITarget>, std::optional<Vector2D>) override {}
+        void        removeTarget(SP<ITarget>) override {}
+        void        resizeTarget(const Vector2D&, SP<ITarget>, eRectCorner) override {}
+        void        recalculate(eRecalculateReason) override {}
+        void        swapTargets(SP<ITarget>, SP<ITarget>) override {}
+        void        moveTargetInDirection(SP<ITarget>, Math::eDirection, bool) override {}
+        SP<ITarget> getNextCandidate(SP<ITarget>) override {
+            return nullptr;
+        }
+    };
+
+    class CNullElementRenderer : public IElementRenderer {
+      private:
+        void draw(CRenderContext&, WP<CBorderPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CClearPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CFramebufferElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CPreBlurElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CRectPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CShadowPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CInnerGlowPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CTexPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CTextureMatteElement>, const CRegion&) override {}
+    };
+
+    class CNullRenderer : public IHyprRenderer {
+      public:
+        CNullRenderer() : m_elements(makeUnique<CNullElementRenderer>()) {}
+
+        eType type() override {
+            return RT_GL;
+        }
+        SRenderResult endRender(const std::function<void()>&) override {
+            return {};
+        }
+        SP<ITexture> renderText(const std::string&, CHyprColor, int, bool, const std::string&, int, int) override {
+            return nullptr;
+        }
+        UP<ISyncFDManager> createSyncFDManager() override {
+            return nullptr;
+        }
+        WP<IElementRenderer> elementRenderer() override {
+            return m_elements;
+        }
+        SP<ITexture> createStencilTexture(int, int) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(bool) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(uint32_t, uint8_t*, uint32_t, const Vector2D&, bool, bool) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(const Aquamarine::SDMABUFAttrs&, bool) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(int, int, unsigned char*) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(cairo_surface_t*) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(std::span<const float>, size_t) override {
+            return nullptr;
+        }
+        bool explicitSyncSupported() override {
+            return false;
+        }
+        bool fp16Supported() override {
+            return false;
+        }
+        std::vector<SDRMFormat> getDRMFormats() override {
+            return {};
+        }
+        std::vector<uint64_t> getDRMFormatModifiers(DRMFormat) override {
+            return {};
+        }
+        SP<IFramebuffer> createFB(const std::string&) override {
+            return nullptr;
+        }
+        void             disableScissor() override {}
+        void             blend(bool) override {}
+        void             drawShadow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, float, const SWindowRenderPresentation&) override {}
+        void             drawShadow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float,
+                                    const SWindowRenderPresentation&) override {}
+        void             drawGlow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, float) override {}
+        void             drawGlow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float) override {}
+        void             setViewport(int, int, int, int) override {}
+        SP<IFramebuffer> blurFramebuffer(CRenderContext&, SP<IFramebuffer>, float, const CRegion&, const SBlurContext&) override {
+            return nullptr;
+        }
+        void refreshBlurProvider() override {}
+        void expandBlurDamage(CRegion&, float) const override {}
+        bool blurProviderIsAnimated(CRenderContext&) const override {
+            return false;
+        }
+        bool blurProviderRequiresLiveBlur() const override {
+            return false;
+        }
+        bool reloadShaders(const std::string&) override {
+            return false;
+        }
+        void              renderOffToMain(CRenderContext&, SP<IFramebuffer>) override {}
+        SP<IRenderbuffer> getOrCreateRenderbufferInternal(SP<Aquamarine::IBuffer>, uint32_t) override {
+            return nullptr;
+        }
+        bool initRenderBuffer(CRenderContext&, SP<Aquamarine::IBuffer>, uint32_t) override {
+            return false;
+        }
+        bool beginRenderInternal(CRenderContext&, PHLMONITOR, CRegion&, bool) override {
+            return false;
+        }
+        bool beginFullFakeRenderInternal(CRenderContext&, PHLMONITOR, CRegion&, SP<IFramebuffer>, bool) override {
+            return false;
+        }
+
+        UP<CNullElementRenderer> m_elements;
+    };
+
+    class DefaultFloatingPlacementUnit : public ::testing::Test {
+      protected:
+        void SetUp() override {
+            if (const char* prev = std::getenv("XDG_STATE_HOME")) {
+                m_hadPrevXdgState = true;
+                m_prevXdgState    = prev;
+            }
+            std::string tmpl = (std::filesystem::temp_directory_path() / "hl-placement-test-XXXXXX").string();
+            ASSERT_NE(mkdtemp(tmpl.data()), nullptr);
+            m_tempStateDir = tmpl;
+            setenv("XDG_STATE_HOME", m_tempStateDir.c_str(), 1);
+
+            m_display.reset(wl_display_create());
+            ASSERT_TRUE(m_display);
+
+            m_previousCompositor     = std::move(g_pCompositor);
+            m_previousEventLoop      = std::move(g_pEventLoopManager);
+            m_previousRenderer       = std::move(g_pHyprRenderer);
+            m_previousDecoPositioner = std::move(g_pDecorationPositioner);
+            m_previousWindows        = std::move(Desktop::windowState());
+            m_previousEventBus       = std::move(Event::bus());
+            m_previousWatcher        = std::move(Config::watcher());
+            m_previousConfig         = std::move(Config::mgr());
+            m_previousAnimations     = std::move(Animation::mgr());
+            m_previousTree           = std::move(Config::animationTree());
+            m_previousWorkspaceRules = std::move(Config::workspaceRuleMgr());
+            m_previousLayout         = std::move(g_layoutManager);
+            m_previousPresentation   = std::move(PROTO::presentation);
+            m_previousCoreCompositor = std::move(PROTO::compositor);
+            m_previousXdgShell       = std::move(PROTO::xdgShell);
+            m_installedGlobals       = true;
+
+            Event::bus()                      = makeUnique<Event::CEventBus>();
+            Desktop::windowState()            = makeUnique<Desktop::CWindowState>();
+            g_pCompositor                     = makeUnique<CCompositor>(true);
+            g_pCompositor->m_wlDisplay        = m_display.get();
+            g_pCompositor->m_wlEventLoop      = wl_display_get_event_loop(m_display.get());
+            g_pCompositor->m_drm.fd           = -1;
+            g_pCompositor->m_drmRenderNode.fd = -1;
+            g_pCompositor->m_instancePath     = std::string(128, 'x');
+            Aquamarine::SBackendImplementationOptions backendOpts;
+            backendOpts.backendType    = Aquamarine::AQ_BACKEND_NULL;
+            g_pCompositor->m_aqBackend = Aquamarine::CBackend::create({backendOpts}, Aquamarine::SBackendOptions{});
+            ASSERT_TRUE(g_pCompositor->m_aqBackend);
+            g_pEventLoopManager = makeUnique<CEventLoopManager>(m_display.get(), g_pCompositor->m_wlEventLoop);
+            Config::watcher()   = makeUnique<Config::CConfigWatcher>();
+            auto cfgMgr         = makeUnique<Config::Lua::CConfigManager>();
+            m_cfgMgr            = cfgMgr.get();
+            Config::mgr()       = std::move(cfgMgr);
+            CConfigValueBase::flushCaches();
+            Animation::mgr()           = makeUnique<Animation::CHyprAnimationManager>();
+            Config::animationTree()    = makeUnique<Config::CAnimationTreeController>();
+            Config::workspaceRuleMgr() = makeUnique<Config::CWorkspaceRuleManager>();
+            g_layoutManager            = makeUnique<Layout::CLayoutManager>();
+            g_pDecorationPositioner    = makeUnique<CDecorationPositioner>();
+            g_pHyprRenderer            = makeUnique<CNullRenderer>();
+            if (g_pHyprRenderer->m_cursorTicker)
+                wl_event_source_timer_update(g_pHyprRenderer->m_cursorTicker, 0);
+
+            PROTO::presentation = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "placement-test-presentation");
+            PROTO::compositor   = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "placement-test-compositor");
+            PROTO::xdgShell     = makeUnique<CXDGShellProtocol>(&xdg_wm_base_interface, 6, "placement-test-shell");
+
+            auto output            = makeShared<CPlacementTestOutput>();
+            output->name           = "placement-test-mon";
+            m_monitor              = makeShared<Monitor::CMonitor>(output);
+            m_monitor->m_self      = m_monitor;
+            m_monitor->m_enabled   = true;
+            m_monitor->m_position  = {100, 50};
+            m_monitor->m_size      = {1000, 800};
+            m_monitor->m_pixelSize = m_monitor->m_transformedSize = {1000, 800};
+
+            m_workspace = Workspace::CRegularWorkspace::create(Workspace::SWorkspaceNumberedID{1}, m_monitor, "1");
+            ASSERT_TRUE(m_workspace);
+            m_space = m_workspace->space();
+            ASSERT_TRUE(m_space);
+            m_space->m_workArea         = {100, 50, 1000, 800};
+            m_space->m_floatingWorkArea = {100, 50, 1000, 800};
+
+            auto tiled    = makeUnique<CNullTiledAlgorithm>();
+            auto floating = makeUnique<CDefaultFloatingAlgorithm>();
+            m_floating    = floating.get();
+            m_algo        = CAlgorithm::create(std::move(tiled), std::move(floating), m_space);
+            m_space->setAlgorithmProvider(m_algo);
+        }
+
+        void TearDown() override {
+            // Flush any pending remembered sizes into the temporary dir before removing it.
+            if (Event::bus())
+                Event::bus()->m_events.exit.emit();
+
+            m_windows.clear();
+            m_algo.reset();
+            m_space.reset();
+            m_workspace.reset();
+            m_monitor.reset();
+
+            if (m_installedGlobals) {
+                PROTO::xdgShell            = std::move(m_previousXdgShell);
+                PROTO::compositor          = std::move(m_previousCoreCompositor);
+                PROTO::presentation        = std::move(m_previousPresentation);
+                g_layoutManager            = std::move(m_previousLayout);
+                Config::workspaceRuleMgr() = std::move(m_previousWorkspaceRules);
+                g_pDecorationPositioner    = std::move(m_previousDecoPositioner);
+                g_pHyprRenderer            = std::move(m_previousRenderer);
+                Animation::mgr()           = std::move(m_previousAnimations);
+                Config::animationTree()    = std::move(m_previousTree);
+                Config::mgr()              = std::move(m_previousConfig);
+                Config::watcher()          = std::move(m_previousWatcher);
+                if (Config::mgr())
+                    CConfigValueBase::flushCaches();
+                g_pEventLoopManager    = std::move(m_previousEventLoop);
+                g_pCompositor          = std::move(m_previousCompositor);
+                Desktop::windowState() = std::move(m_previousWindows);
+                Event::bus()           = std::move(m_previousEventBus);
+            }
+
+            if (m_hadPrevXdgState)
+                setenv("XDG_STATE_HOME", m_prevXdgState.c_str(), 1);
+            else
+                unsetenv("XDG_STATE_HOME");
+
+            std::error_code ec;
+            if (!m_tempStateDir.empty())
+                std::filesystem::remove_all(m_tempStateDir, ec);
+        }
+
+        void setPlacementConfig(const std::string& mode, float widthCap, float heightCap) {
+            m_cfgMgr->m_configValues["general:floating_placement"]  = makeUnique<Config::Lua::CLuaConfigString>(mode);
+            m_cfgMgr->m_configValues["general:floating_width_cap"]  = makeUnique<Config::Lua::CLuaConfigFloat>(widthCap, 0.05F, 1.0F);
+            m_cfgMgr->m_configValues["general:floating_height_cap"] = makeUnique<Config::Lua::CLuaConfigFloat>(heightCap, 0.05F, 1.0F);
+            CConfigValueBase::flushCaches();
+        }
+
+        PHLWINDOW makeWindow(const std::string& appId, CPlacementStubBackend** outBackend = nullptr) {
+            auto  backendPtr = makeUnique<CPlacementStubBackend>();
+            auto* raw        = backendPtr.get();
+            auto  w          = CWindow::create(std::move(backendPtr));
+            Desktop::windowState()->removeSafe(w);
+            w->m_isMapped  = true;
+            w->m_workspace = m_workspace;
+            w->m_monitor   = m_monitor;
+            w->m_state |= WINDOW_STATE_FIRST_MAP;
+            w->m_metadata->initializeOnFirstMap(appId, appId);
+            w->layoutTarget()->setFloating(true);
+            w->layoutTarget()->setSpaceGhost(m_space);
+            m_windows.emplace_back(w);
+            if (outBackend)
+                *outBackend = raw;
+            return w;
+        }
+
+        void registerSibling(const PHLWINDOW& w, const CBox& box) {
+            auto t = w->layoutTarget();
+            m_space->m_targets.emplace_back(t);
+            t->m_box.logicalBox = box;
+            t->m_box.visualBox  = box;
+        }
+
+        bool                                                       m_hadPrevXdgState = false;
+        std::string                                                m_prevXdgState;
+        std::filesystem::path                                      m_tempStateDir;
+        std::unique_ptr<wl_display, decltype(&wl_display_destroy)> m_display{nullptr, wl_display_destroy};
+        Config::Lua::CConfigManager*                               m_cfgMgr = nullptr;
+        PHLMONITOR                                                 m_monitor;
+        PHLWORKSPACE                                               m_workspace;
+        SP<CSpace>                                                 m_space;
+        SP<CAlgorithm>                                             m_algo;
+        CDefaultFloatingAlgorithm*                                 m_floating = nullptr;
+        std::vector<PHLWINDOW>                                     m_windows;
+
+        bool                                                       m_installedGlobals = false;
+        UP<CCompositor>                                            m_previousCompositor;
+        UP<CEventLoopManager>                                      m_previousEventLoop;
+        UP<IHyprRenderer>                                          m_previousRenderer;
+        UP<CDecorationPositioner>                                  m_previousDecoPositioner;
+        UP<Desktop::CWindowState>                                  m_previousWindows;
+        UP<Event::CEventBus>                                       m_previousEventBus;
+        UP<Config::CConfigWatcher>                                 m_previousWatcher;
+        UP<Config::IConfigManager>                                 m_previousConfig;
+        UP<Animation::CHyprAnimationManager>                       m_previousAnimations;
+        UP<Config::CAnimationTreeController>                       m_previousTree;
+        UP<Config::CWorkspaceRuleManager>                          m_previousWorkspaceRules;
+        UP<Layout::CLayoutManager>                                 m_previousLayout;
+        UP<CPresentationProtocol>                                  m_previousPresentation;
+        UP<CWLCompositorProtocol>                                  m_previousCoreCompositor;
+        UP<CXDGShellProtocol>                                      m_previousXdgShell;
+    };
+}
+
+TEST_F(DefaultFloatingPlacementUnit, SizingFormulasCapsMinMaxAndRoomClamping) {
+    setPlacementConfig("center", 0.5F, 0.25F);
+
+    // Work area is {100, 50, 1000, 800} -> CAP = {500, 200}.
+    CPlacementStubBackend* backend = nullptr;
+    auto                   w       = makeWindow("app.sizing", &backend);
+
+    // No desiredSize -> uses CAP centered in work area: pos = (100 + 250, 50 + 300) = (350, 350).
+    auto box = m_floating->placeNewTarget(w->layoutTarget(), std::nullopt, false, false);
+    ASSERT_TRUE(box.has_value());
+    EXPECT_EQ(*box, CBox(350, 350, 500, 200));
+
+    // Desired size within CAP is preserved.
+    box = m_floating->placeNewTarget(w->layoutTarget(), Vector2D{300, 150}, false, false);
+    ASSERT_TRUE(box.has_value());
+    EXPECT_EQ(*box, CBox(450, 375, 300, 150));
+
+    // Desired size larger than CAP is capped at CAP.
+    box = m_floating->placeNewTarget(w->layoutTarget(), Vector2D{900, 700}, false, false);
+    ASSERT_TRUE(box.has_value());
+    EXPECT_EQ(*box, CBox(350, 350, 500, 200));
+
+    // minSize > CAP expands SIZE to minSize (clamped to ROOM).
+    backend->m_hints.minSize = Vector2D{600, 250};
+    box                      = m_floating->placeNewTarget(w->layoutTarget(), std::nullopt, false, false);
+    ASSERT_TRUE(box.has_value());
+    EXPECT_EQ(*box, CBox(300, 325, 600, 250));
+
+    // maxSize < CAP shrinks SIZE to maxSize.
+    backend->m_hints.minSize.reset();
+    backend->m_hints.maxSize = Vector2D{400, 120};
+    box                      = m_floating->placeNewTarget(w->layoutTarget(), std::nullopt, false, false);
+    ASSERT_TRUE(box.has_value());
+    EXPECT_EQ(*box, CBox(400, 390, 400, 120));
+
+    // minSize > ROOM wins over ROOM (LIMIT = max(clamp(MAX, 1, ROOM), MIN_HINT)).
+    backend->m_hints.maxSize.reset();
+    backend->m_hints.minSize = Vector2D{1200, 900};
+    box                      = m_floating->placeNewTarget(w->layoutTarget(), std::nullopt, false, false);
+    ASSERT_TRUE(box.has_value());
+    EXPECT_EQ(*box, CBox(100, 50, 1200, 900));
+}
+
+TEST_F(DefaultFloatingPlacementUnit, EligibilityExclusions) {
+    setPlacementConfig("center", 0.5F, 0.5F);
+
+    CPlacementStubBackend* backend = nullptr;
+    auto                   w       = makeWindow("app.eligible", &backend);
+
+    // Client-requested pos or rule-overridden pos skips automatic placement.
+    EXPECT_FALSE(m_floating->placeNewTarget(w->layoutTarget(), std::nullopt, true, false).has_value());
+    EXPECT_FALSE(m_floating->placeNewTarget(w->layoutTarget(), std::nullopt, false, true).has_value());
+
+    // Not first map.
+    w->m_state &= ~WINDOW_STATE_FIRST_MAP;
+    EXPECT_FALSE(m_floating->placeNewTarget(w->layoutTarget(), std::nullopt, false, false).has_value());
+    w->m_state |= WINDOW_STATE_FIRST_MAP;
+
+    // Empty initialAppID.
+    w->m_metadata->m_initialAppID.clear();
+    EXPECT_FALSE(m_floating->placeNewTarget(w->layoutTarget(), std::nullopt, false, false).has_value());
+    w->m_metadata->m_initialAppID = "app.eligible";
+
+    // Fixed-size / dialog suggestsFloat.
+    backend->m_traits.suggestsFloat = true;
+    EXPECT_FALSE(m_floating->placeNewTarget(w->layoutTarget(), std::nullopt, false, false).has_value());
+    backend->m_traits.suggestsFloat = false;
+
+    // Transient child.
+    auto parent       = makeWindow("app.parent");
+    backend->m_parent = parent;
+    EXPECT_FALSE(m_floating->placeNewTarget(w->layoutTarget(), std::nullopt, false, false).has_value());
+    backend->m_parent.reset();
+
+    // Override-redirect / fullscreen trait.
+    backend->m_traits.overrideRedirect = true;
+    EXPECT_FALSE(m_floating->placeNewTarget(w->layoutTarget(), std::nullopt, false, false).has_value());
+    backend->m_traits.overrideRedirect = false;
+
+    backend->m_traits.fullscreen = true;
+    EXPECT_FALSE(m_floating->placeNewTarget(w->layoutTarget(), std::nullopt, false, false).has_value());
+    backend->m_traits.fullscreen = false;
+
+    // Static rule fields exclude automatic placement.
+    w->m_ruleApplicator->static_.center = true;
+    EXPECT_FALSE(m_floating->placeNewTarget(w->layoutTarget(), std::nullopt, false, false).has_value());
+    w->m_ruleApplicator->static_.center.reset();
+
+    w->m_ruleApplicator->static_.maximize = true;
+    EXPECT_FALSE(m_floating->placeNewTarget(w->layoutTarget(), std::nullopt, false, false).has_value());
+    w->m_ruleApplicator->static_.maximize.reset();
+
+    // Sanity: eligible again.
+    EXPECT_TRUE(m_floating->placeNewTarget(w->layoutTarget(), std::nullopt, false, false).has_value());
+}
+
+TEST_F(DefaultFloatingPlacementUnit, SmartPlacementAvoidsOverlapAndIgnoresHiddenSiblings) {
+    m_space->m_workArea         = {0, 0, 1000, 800};
+    m_space->m_floatingWorkArea = {0, 0, 1000, 800};
+    setPlacementConfig("smart", 0.3F, 0.3F);
+
+    // SIZE = (300, 240), TRAVEL = (700, 560), CENTER = (350, 280).
+    auto first = makeWindow("app.smart.1");
+    auto b1    = m_floating->placeNewTarget(first->layoutTarget(), std::nullopt, false, false);
+    ASSERT_TRUE(b1.has_value());
+    EXPECT_EQ(*b1, CBox(350, 280, 300, 240));
+    registerSibling(first, *b1);
+
+    // With first visible at center (350..650, 280..520):
+    // Grid order tests y=0.5 (280): x=0.5 (350), x=0.25 (175), x=0.75 (525) all overlap; x=0.0 (0..300) has zero overlap.
+    auto second = makeWindow("app.smart.2");
+    auto b2     = m_floating->placeNewTarget(second->layoutTarget(), std::nullopt, false, false);
+    ASSERT_TRUE(b2.has_value());
+    EXPECT_EQ(*b2, CBox(0, 280, 300, 240));
+    EXPECT_TRUE(b2->intersection(*b1).empty());
+
+    // Hidden (e.g. minimized) sibling is excluded from occupied boxes, so center is chosen again.
+    first->setHidden(true);
+    auto b2Hidden = m_floating->placeNewTarget(second->layoutTarget(), std::nullopt, false, false);
+    ASSERT_TRUE(b2Hidden.has_value());
+    EXPECT_EQ(*b2Hidden, CBox(350, 280, 300, 240));
+
+    // Unrecognized placement mode falls back to "smart".
+    first->setHidden(false);
+    setPlacementConfig("nonexistent-mode", 0.3F, 0.3F);
+    auto b2Fallback = m_floating->placeNewTarget(second->layoutTarget(), std::nullopt, false, false);
+    ASSERT_TRUE(b2Fallback.has_value());
+    EXPECT_EQ(*b2Fallback, CBox(0, 280, 300, 240));
+}
+
+TEST_F(DefaultFloatingPlacementUnit, CascadePlacementForwardBackwardAndFallback) {
+    m_space->m_workArea         = {0, 0, 1000, 800};
+    m_space->m_floatingWorkArea = {0, 0, 1000, 800};
+    setPlacementConfig("cascade", 0.3F, 0.3F);
+
+    // First window at CENTER = (350, 280).
+    auto first = makeWindow("app.cascade.1");
+    auto b1    = m_floating->placeNewTarget(first->layoutTarget(), std::nullopt, false, false);
+    ASSERT_TRUE(b1.has_value());
+    EXPECT_EQ(*b1, CBox(350, 280, 300, 240));
+    registerSibling(first, *b1);
+
+    // Second window steps +32,+32.
+    auto second = makeWindow("app.cascade.2");
+    auto b2     = m_floating->placeNewTarget(second->layoutTarget(), std::nullopt, false, false);
+    ASSERT_TRUE(b2.has_value());
+    EXPECT_EQ(*b2, CBox(382, 312, 300, 240));
+
+    // Tight travel (40x40): SIZE = (960, 760), CENTER = (20, 20), MAX_STEPS = 1.
+    // Forward positions are (20, 20) and clamped (40, 40); if both are occupied, backward step picks (0, 0).
+    setPlacementConfig("cascade", 0.96F, 0.95F);
+    first->layoutTarget()->m_box.logicalBox  = {20, 20, 960, 760};
+    second->layoutTarget()->m_box.logicalBox = {40, 40, 960, 760};
+    m_space->m_targets.emplace_back(second->layoutTarget());
+
+    auto third = makeWindow("app.cascade.3");
+    auto b3    = m_floating->placeNewTarget(third->layoutTarget(), std::nullopt, false, false);
+    ASSERT_TRUE(b3.has_value());
+    EXPECT_EQ(*b3, CBox(0, 0, 960, 760));
+}
+
+TEST_F(DefaultFloatingPlacementUnit, RememberedSizeStoreHexDebouncePendingAndExitFlush) {
+    setPlacementConfig("center", 0.5F, 0.5F);
+
+    const std::string APP_ID  = "org.test/app:1";
+    const std::string HEX_ID  = "6f72672e746573742f6170703a31";
+    const auto        FILE_AT = m_tempStateDir / "hyprlume" / "floating-sizes" / HEX_ID;
+
+    auto              w1 = makeWindow(APP_ID);
+    w1->layoutTarget()->setPositionGlobal(CBox{120, 80, 720, 480}, TARGET_UPDATE_NO_CLIENT_CONFIGURE);
+    Event::bus()->m_events.window.close.emit(w1);
+
+    // Within the 1000 ms quiet period, nothing is written to disk yet, and a debounce timer is armed.
+    EXPECT_FALSE(std::filesystem::exists(FILE_AT));
+    ASSERT_FALSE(g_pEventLoopManager->m_timers.timers.empty());
+    bool foundDebounce = false;
+    for (const auto& t : g_pEventLoopManager->m_timers.timers) {
+        if (t && !t->cancelled() && t->leftUs() > 500'000 && t->leftUs() <= 1'050'000)
+            foundDebounce = true;
+    }
+    EXPECT_TRUE(foundDebounce);
+
+    // Reopening within the debounce window reads the in-memory pending map before disk.
+    auto w2  = makeWindow(APP_ID);
+    auto box = m_floating->placeNewTarget(w2->layoutTarget(), std::nullopt, false, false);
+    ASSERT_TRUE(box.has_value());
+    EXPECT_EQ(box->size(), Vector2D(720, 480));
+
+    // Wait past the 1000 ms quiet period and fire timers -> atomic flush to disk under hex-encoded filename.
+    std::this_thread::sleep_for(std::chrono::milliseconds(1050));
+    g_pEventLoopManager->onTimerFire();
+    ASSERT_TRUE(std::filesystem::exists(FILE_AT));
+
+    std::ifstream in(FILE_AT);
+    double        rw = 0, rh = 0;
+    ASSERT_TRUE(in >> rw >> rh);
+    EXPECT_EQ(rw, 720.0);
+    EXPECT_EQ(rh, 480.0);
+
+    // Reading after flush reads from the flushed disk file.
+    auto w3   = makeWindow(APP_ID);
+    auto box3 = m_floating->placeNewTarget(w3->layoutTarget(), std::nullopt, false, false);
+    ASSERT_TRUE(box3.has_value());
+    EXPECT_EQ(box3->size(), Vector2D(720, 480));
+
+    // Exit event flushes floating targets in space immediately even before the debounce timer fires.
+    const std::string EXIT_APP  = "org.test/exit";
+    const std::string EXIT_HEX  = "6f72672e746573742f65786974";
+    const auto        EXIT_FILE = m_tempStateDir / "hyprlume" / "floating-sizes" / EXIT_HEX;
+    auto              wExit     = makeWindow(EXIT_APP);
+    wExit->layoutTarget()->setPositionGlobal(CBox{100, 50, 640, 360}, TARGET_UPDATE_NO_CLIENT_CONFIGURE);
+    m_space->m_targets.emplace_back(wExit->layoutTarget());
+    Event::bus()->m_events.exit.emit();
+    ASSERT_TRUE(std::filesystem::exists(EXIT_FILE));
+}

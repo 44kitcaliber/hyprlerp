@@ -6,6 +6,7 @@
 #include "../../layout/algorithm/Algorithm.hpp"
 #include "../../layout/algorithm/FloatingAlgorithm.hpp"
 #include "../../layout/algorithm/TiledAlgorithm.hpp"
+#include "../../layout/space/Space.hpp"
 #include "../../layout/LayoutManager.hpp"
 #include "../../layout/target/Target.hpp"
 #include "../../layout/target/WindowTarget.hpp"
@@ -323,27 +324,51 @@ void CFullscreenController::setFullscreenMode(const PHLWINDOW window, std::optio
     }
 
     // handles FSMODE_MAX case. If nothing to handle on that front, saves the provided old values
-    const auto saveClientInternalValues = [&](const SFullscreenMode& OLD_FS_MODES) {
-        if (client.value_or(FSMODE_NONE) == FSMODE_FULLSCREEN && OLD_FS_MODES.internal == FSMODE_MAXIMIZED)
-            window->fullscreenPolicy().setRestoreClientMaximized(true);
-        else if (client.value_or(FSMODE_MAXIMIZED) == FSMODE_NONE && window->fullscreenPolicy().restoreClientMaximized()) {
-            targetClientMode = FSMODE_MAXIMIZED;
-            window->fullscreenPolicy().setRestoreClientMaximized(false);
+    const auto computeClientInternalValues = [&](const SFullscreenMode& MODES, bool mutatePolicy, eFullscreenMode& outInternal, eFullscreenMode& outClient) {
+        if (client.value_or(FSMODE_NONE) == FSMODE_FULLSCREEN && MODES.internal == FSMODE_MAXIMIZED) {
+            if (mutatePolicy)
+                window->fullscreenPolicy().setRestoreClientMaximized(true);
+        } else if (client.value_or(FSMODE_MAXIMIZED) == FSMODE_NONE && window->fullscreenPolicy().restoreClientMaximized()) {
+            outClient = FSMODE_MAXIMIZED;
+            if (mutatePolicy)
+                window->fullscreenPolicy().setRestoreClientMaximized(false);
         } else {
-            targetInternalMode = internal.value_or(OLD_FS_MODES.internal);
-            targetClientMode   = client.value_or(OLD_FS_MODES.client);
+            outInternal = internal.value_or(MODES.internal);
+            outClient   = client.value_or(MODES.client);
         }
     };
+
+    const bool            SWITCHING_HANDLER   = layoutAware.value_or(WAS_LAYOUT_HANDLED) != WAS_LAYOUT_HANDLED;
+    const SFullscreenMode EFFECTIVE_OLD_MODES = SWITCHING_HANDLER ? OLD_FS_MODES : TO_BE_USED_FS_HANDLER->getFullscreenModes(window->windowTarget());
+
+    eFullscreenMode       resolvedInternalMode = targetInternalMode;
+    eFullscreenMode       resolvedClientMode   = targetClientMode;
+    computeClientInternalValues(EFFECTIVE_OLD_MODES, false, resolvedInternalMode, resolvedClientMode);
+
+    if (WANT_SYNC) {
+        if (internal.has_value() && !client.has_value())
+            resolvedClientMode = resolvedInternalMode;
+        else
+            resolvedInternalMode = resolvedClientMode;
+    }
+
+    if (context == FULLSCREEN_MUTATION_NORMAL && resolvedInternalMode == FSMODE_MAXIMIZED && window->isFloating() && window->layoutTarget() && window->m_workspace &&
+        window->m_workspace->space()) {
+        const auto MAX  = window->layoutTarget()->maxSize();
+        const auto AREA = window->m_workspace->space()->workArea(true);
+        if (MAX.has_value() && (MAX->x < AREA.w - 1 || MAX->y < AREA.h - 1))
+            return;
+    }
 
     /*
         Handle moving the window from one handler to another if needed
     */
     // If window is FS and is handled differently than before, this implies that the window is already fullscreen (as a window's non-FS state defaults to 'layout handled')
-    if (layoutAware.value_or(WAS_LAYOUT_HANDLED) != WAS_LAYOUT_HANDLED) {
+    if (SWITCHING_HANDLER) {
 
         stateChanged = true;
 
-        saveClientInternalValues(OLD_FS_MODES);
+        computeClientInternalValues(OLD_FS_MODES, true, targetInternalMode, targetClientMode);
 
         /* Remove Window from Old handler */
 
@@ -361,11 +386,10 @@ void CFullscreenController::setFullscreenMode(const PHLWINDOW window, std::optio
     // if window is FS and it's handled the same as before OR it's not FS at all
     else {
 
-        const auto OLD_FS_MODES = TO_BE_USED_FS_HANDLER->getFullscreenModes(window->windowTarget());
-        if (OLD_FS_MODES.internal != internal.value_or(OLD_FS_MODES.internal) || OLD_FS_MODES.client != client.value_or(OLD_FS_MODES.client))
+        if (EFFECTIVE_OLD_MODES.internal != internal.value_or(EFFECTIVE_OLD_MODES.internal) || EFFECTIVE_OLD_MODES.client != client.value_or(EFFECTIVE_OLD_MODES.client))
             stateChanged = true;
 
-        saveClientInternalValues(OLD_FS_MODES);
+        computeClientInternalValues(EFFECTIVE_OLD_MODES, true, targetInternalMode, targetClientMode);
     }
 
     if (WANT_SYNC) {
@@ -428,12 +452,20 @@ void CFullscreenController::syncMinimizedMaximizedRestore(const PHLWINDOW window
     window->m_ruleApplicator->propertiesChanged(Desktop::Rule::RULE_PROP_FULLSCREEN | Desktop::Rule::RULE_PROP_FULLSCREENSTATE_CLIENT |
                                                 Desktop::Rule::RULE_PROP_FULLSCREENSTATE_INTERNAL | Desktop::Rule::RULE_PROP_ON_WORKSPACE);
 
+    const bool FLOATING_MAXIMIZED = window->isFloating() && getFullscreenModes(window).internal == FSMODE_MAXIMIZED;
+
     if (const auto FS_HANDLER = getFsHandler(window)) {
-        FS_HANDLER->setNoMembersAboveFullscreen();
+        if (!FLOATING_MAXIMIZED)
+            FS_HANDLER->setNoMembersAboveFullscreen();
         FS_HANDLER->setTargetSizeAndPosition(window->windowTarget());
     }
 
-    Animation::Workspace::setFullscreenFadeAnimation(window->m_workspace, Animation::Workspace::ANIMATION_TYPE_IN);
+    if (FLOATING_MAXIMIZED) {
+        window->updateFullscreenInputState();
+        *window->presentation().alpha(Desktop::View::WINDOW_ALPHA_FULLSCREEN) = window->isBlockedByFullscreen() ? 0.F : 1.F;
+    } else
+        Animation::Workspace::setFullscreenFadeAnimation(window->m_workspace, Animation::Workspace::ANIMATION_TYPE_IN);
+
     window->presentation().refreshValues();
 }
 
@@ -462,7 +494,7 @@ void CFullscreenController::setWindowFullscreenModeInternal(const PHLWINDOW wind
     if (window->isFloating() && WINDOW_FS_MODE.internal == FSMODE_NONE && mode != FSMODE_NONE)
         g_pHyprRenderer->damageWindow(window);
 
-    if (context == FULLSCREEN_MUTATION_NORMAL && hasFullscreen(WORKSPACE) && !isFullscreen(window) && !layoutAware) {
+    if (context == FULLSCREEN_MUTATION_NORMAL && hasFullscreen(WORKSPACE) && !isFullscreen(window) && !layoutAware && (!window->isFloating() || mode != FSMODE_MAXIMIZED)) {
 
         // Layout FS handling allows for layering a floating FS winow ontop of a tiled one. Default does not.
         const auto COVERING_FS_WINDOW = Fullscreen::controller()->getFullscreenWindow(WORKSPACE, true);

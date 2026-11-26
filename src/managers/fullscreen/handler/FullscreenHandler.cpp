@@ -27,6 +27,10 @@
 
 using namespace Fullscreen;
 
+static bool isWorkspaceFullscreenTarget(const SP<Layout::ITarget>& target, const SFullscreenMode& mode) {
+    return target && mode.internal != FSMODE_NONE && (!target->window() || !target->window()->isMinimized()) && (!target->floating() || mode.internal != FSMODE_MAXIMIZED);
+}
+
 IFullscreenHandler::IFullscreenHandler(Layout::IModeAlgorithm* const algorithm) : m_algorithm(algorithm) {
     if (!m_algorithm)
         LOG(Log::CRIT, "IFullscreenHandler failed during construction: Owning layout algorithm does not exist!");
@@ -62,14 +66,14 @@ bool IFullscreenHandler::isFullscreen(SP<Layout::ITarget> target, const std::opt
 bool IFullscreenHandler::hasFullscreen(const std::optional<bool> covering) {
     return std::ranges::any_of(m_fsTargets, [&](const auto& e) {
         const auto TARGET = e.first.lock();
-        return TARGET && e.second.internal != FSMODE_NONE && (!TARGET->window() || !TARGET->window()->isMinimized());
+        return isWorkspaceFullscreenTarget(TARGET, e.second);
     });
 }
 
 SP<Layout::ITarget> IFullscreenHandler::getFullscreen(const std::optional<bool> covering) {
     for (const auto& e : m_fsTargets) {
         const auto TARGET = e.first.lock();
-        if (TARGET && e.second.internal != FSMODE_NONE && (!TARGET->window() || !TARGET->window()->isMinimized()))
+        if (isWorkspaceFullscreenTarget(TARGET, e.second))
             return TARGET;
     }
     return nullptr;
@@ -110,9 +114,18 @@ eFullscreenRequestResult IFullscreenHandler::requestFullscreen(const SFullscreen
 
     setTargetSizeAndPosition(TARGET);
 
-    setNoMembersAboveFullscreen();
+    const bool SKIP_WORKSPACE_FS_EFFECTS = TARGET->floating() &&
+        ((request.mode == FSMODE_MAXIMIZED && request.currentMode != FSMODE_FULLSCREEN) || (request.mode == FSMODE_NONE && request.currentMode == FSMODE_MAXIMIZED));
 
-    Animation::Workspace::setFullscreenFadeAnimation(WORKSPACE, request.mode != FSMODE_NONE ? Animation::Workspace::ANIMATION_TYPE_IN : Animation::Workspace::ANIMATION_TYPE_OUT);
+    if (!SKIP_WORKSPACE_FS_EFFECTS) {
+        setNoMembersAboveFullscreen();
+
+        Animation::Workspace::setFullscreenFadeAnimation(WORKSPACE,
+                                                         request.mode != FSMODE_NONE ? Animation::Workspace::ANIMATION_TYPE_IN : Animation::Workspace::ANIMATION_TYPE_OUT);
+    } else if (Fullscreen::controller()->hasFullscreen(WORKSPACE)) {
+        WINDOW->updateFullscreenInputState();
+        *WINDOW->presentation().alpha(Desktop::View::WINDOW_ALPHA_FULLSCREEN) = WINDOW->isBlockedByFullscreen() ? 0.F : 1.F;
+    }
 
     /* Setting DS and VRR */
 
@@ -223,6 +236,25 @@ void IFullscreenHandler::setTargetSizeAndPosition(const SP<Layout::ITarget> targ
 void IFullscreenHandler::syncTargetSizeAndPosition() {
 
     // Expected Dimensions logic must be the same as updatePos(), and setting dimensions code must be the same as in setTargetSizeAndPosition(). Keep in sync
+
+    for (const auto& [weakTarget, modes] : m_fsTargets) {
+        const auto TARGET = weakTarget.lock();
+        if (modes.internal != FSMODE_MAXIMIZED || !TARGET || !TARGET->floating() || !TARGET->window() || TARGET->window()->isMinimized() || !TARGET->workspace() ||
+            !TARGET->workspace()->space() || !TARGET->workspace()->m_monitor)
+            continue;
+
+        auto roundedWorkArea = TARGET->workspace()->space()->workArea(true);
+        roundedWorkArea.round();
+
+        const auto WINDOW   = TARGET->window();
+        const auto RESERVED = WINDOW->getFullWindowReservedArea();
+
+        const auto EXPECTED_REAL_POS  = roundedWorkArea.pos() + RESERVED.topLeft;
+        const auto EXPECTED_REAL_SIZE = roundedWorkArea.size() - (RESERVED.topLeft + RESERVED.bottomRight);
+
+        if (WINDOW->position(Desktop::View::IGeometric::GEOMETRIC_GOAL) != EXPECTED_REAL_POS || WINDOW->size(Desktop::View::IGeometric::GEOMETRIC_GOAL) != EXPECTED_REAL_SIZE)
+            setTargetSizeAndPosition(TARGET);
+    }
 
     const auto FS_TARGET            = getFullscreen(true);
     const auto TARGET_INTERNAL_MODE = getFullscreenModes(FS_TARGET).internal;

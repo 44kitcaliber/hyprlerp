@@ -16,6 +16,7 @@ using namespace Hyprutils::Utils;
 #define UP CUniquePointer
 #define SP CSharedPointer
 
+// general:snap:enabled defaults to true and test.lua does not set it (the second check sets it to false)
 static constexpr auto CONFIGURED_DESCRIPTION_VALUES = R"(
     def matches($name; $default; $current):
         ([.[] | select(.name == $name)] |
@@ -24,7 +25,7 @@ static constexpr auto CONFIGURED_DESCRIPTION_VALUES = R"(
             .[0].current == $current);
 
     matches("general:border_size"; 1; 2) and
-    matches("general:snap:enabled"; false; true) and
+    matches("general:snap:enabled"; true; true) and
     matches("decoration:rounding"; 0; 10) and
     matches("master:new_status"; "slave"; "master") and
     matches("scrolling:follow_min_visible"; 0.4; 1)
@@ -207,7 +208,7 @@ TEST_CASE(hyprctlDescriptionsCurrentValues) {
                 .[0].current == $current);
 
         matches("general:border_size"; 1; 7) and
-        matches("general:snap:enabled"; false; false) and
+        matches("general:snap:enabled"; true; false) and
         matches("master:new_status"; "slave"; "inherit") and
         matches("scrolling:follow_min_visible"; 0.4; 0.625)
     )"),

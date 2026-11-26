@@ -64,7 +64,8 @@ TEST_CASE(dragTiledCentered) {
         const auto [NEW_SIZE_X, NEW_SIZE_Y] = activeWindowSize();
 
         EXPECT(nearly(NEW_X + NEW_SIZE_X / 2, 700), true);
-        EXPECT(nearly(NEW_Y + NEW_SIZE_Y / 2, 500), true);
+        // the window is as tall as the work area, so it stops at the top edge (keep-on-screen)
+        EXPECT(NEW_Y >= 0 && NEW_Y < 20, true);
     }
 
     OK(getFromSocket("/eval hl.plugin.test.click(272, 0)"));
@@ -101,7 +102,8 @@ TEST_CASE(dragTiledProportional) {
         const auto [NEW_SIZE_X, NEW_SIZE_Y] = activeWindowSize();
 
         EXPECT(nearly(NEW_X + (NEW_SIZE_X * 3) / 4, 700), true);
-        EXPECT(nearly(NEW_Y + (NEW_SIZE_Y * 3) / 4, 500), true);
+        // the window is as tall as the work area, so it stops at the top edge (keep-on-screen)
+        EXPECT(NEW_Y >= 0 && NEW_Y < 20, true);
     }
 
     OK(getFromSocket("/eval hl.plugin.test.click(272, 0)"));

@@ -26,11 +26,13 @@
 #include <hyprutils/os/Process.hpp>
 #include <hyprutils/memory/WeakPtr.hpp>
 #include <hyprutils/memory/Casts.hpp>
+#include <hyprutils/utils/ScopeGuard.hpp>
 
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
+#include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <print>
@@ -63,11 +65,29 @@ namespace {
 }
 
 static SP<CProcess> hyprlandProc;
+static std::string  g_stateDir;
 
-static bool         launchHyprland(Path configPath, Path binaryPath) {
+static void         cleanupStateDir() {
+    if (g_stateDir.empty())
+        return;
+    std::error_code ec;
+    std::filesystem::remove_all(g_stateDir, ec);
+    g_stateDir.clear();
+}
+
+static bool launchHyprland(Path configPath, Path binaryPath) {
     NLog::yellow("Launching Hyprland");
     hyprlandProc = makeShared<CProcess>(binaryPath, std::vector<std::string>{"--config", configPath});
     hyprlandProc->addEnv("HYPRLAND_HEADLESS_ONLY", "1");
+
+    // the floating layout persists per-app sizes under XDG_STATE_HOME, use a throwaway directory
+    if (g_stateDir.empty()) {
+        std::string tmpl = (std::filesystem::temp_directory_path() / "hyprtester-state-XXXXXX").string();
+        if (mkdtemp(tmpl.data()))
+            g_stateDir = tmpl;
+    }
+    if (!g_stateDir.empty())
+        hyprlandProc->addEnv("XDG_STATE_HOME", g_stateDir);
 
     NLog::yellow("Launched async process");
 
@@ -225,6 +245,7 @@ int main(int argc, char** argv, char** envp) {
 
     std::span<const char*>                  args{const_cast<const char**>(argv + 1), sc<std::size_t>(argc - 1)};
     const SSettings                         settings = parseSettings(args);
+    Hyprutils::Utils::CScopeGuard           stateDirGuard([] { cleanupStateDir(); });
 
     std::vector<std::shared_ptr<CTestCase>> requestedTestCases;
     for (auto& test : settings.requestedTests) {

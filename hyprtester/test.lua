@@ -44,7 +44,7 @@ hl.config({
         gaps_out = 20,
         border_size = 2,
         snap = {
-            enabled = true,
+            -- snapping is on by default, not set here
             window_gap = 8,
             monitor_gap = 10,
             respect_gaps = false,

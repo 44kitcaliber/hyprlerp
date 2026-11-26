@@ -2,6 +2,8 @@
 
 #include "../HLWorkspace.hpp"
 #include "../../desktop/state/FocusState.hpp"
+#include "../../desktop/state/WindowState.hpp"
+#include "../../desktop/view/window/Window.hpp"
 #include "../../managers/fullscreen/FullscreenController.hpp"
 #include "../../output/Monitor.hpp"
 #include "../../state/MonitorState.hpp"
@@ -35,18 +37,26 @@ namespace {
                 return -1;
 
             const auto SELF = HL_WORKSPACE->m_self.lock();
-            if (!SELF || !Fullscreen::controller()->hasFullscreen(SELF))
+            if (!SELF)
                 return -1;
 
-            const auto MODES = Fullscreen::controller()->getFullscreenModes(SELF);
-            if (MODES.internal == Fullscreen::FSMODE_MAXIMIZED)
-                return 1;
-            if (MODES.internal == Fullscreen::FSMODE_FULLSCREEN && MODES.client != Fullscreen::FSMODE_FULLSCREEN)
-                return 2;
-            if (MODES.internal == Fullscreen::FSMODE_FULLSCREEN)
-                return 0;
+            if (Fullscreen::controller()->hasFullscreen(SELF)) {
+                const auto MODES = Fullscreen::controller()->getFullscreenModes(SELF);
+                if (MODES.internal == Fullscreen::FSMODE_MAXIMIZED)
+                    return 1;
+                if (MODES.internal == Fullscreen::FSMODE_FULLSCREEN && MODES.client != Fullscreen::FSMODE_FULLSCREEN)
+                    return 2;
+                if (MODES.internal == Fullscreen::FSMODE_FULLSCREEN)
+                    return 0;
 
-            return -1;
+                return -1;
+            }
+
+            const bool HAS_FLOATING_MAXIMIZED = std::ranges::any_of(Desktop::windowState()->windows(), [&SELF](const auto& w) {
+                return w && w->m_workspace == SELF && w->mapped() && !w->isMinimized() && w->isFloating() &&
+                    Fullscreen::controller()->isFullscreen(w, Fullscreen::FSMODE_MAXIMIZED);
+            });
+            return HAS_FLOATING_MAXIMIZED ? 1 : -1;
         }
     };
 }

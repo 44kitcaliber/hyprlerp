@@ -1486,6 +1486,17 @@ static SDispatchResult softFocusWindowByClass(std::string in) {
     return {.success = false, .error = std::format("No window with class '{}'", in)};
 }
 
+static SDispatchResult expectAllowedOverFullscreen(std::string in, bool expected) {
+    for (const auto& window : Desktop::windowState()->windows()) {
+        if (window->metadata().appID() != in)
+            continue;
+        if (window->isAllowedOverFullscreen() != expected)
+            return {.success = false, .error = std::format("{}: expected allowedOverFullscreen={}, got {}", in, expected, !expected)};
+        return {};
+    }
+    return {.success = false, .error = std::format("No window with class '{}'", in)};
+}
+
 static SDispatchResult floatingFocusOnFullscreen(std::string in) {
     const auto PLASTWINDOW = Desktop::focusState()->window();
 
@@ -1824,6 +1835,10 @@ static int luaFloatingFocusOnFullscreen(lua_State* L) {
     return luaResult(L, ::floatingFocusOnFullscreen(""));
 }
 
+static int luaExpectAllowedOverFullscreen(lua_State* L) {
+    return luaResult(L, ::expectAllowedOverFullscreen(luaL_checkstring(L, 1), lua_toboolean(L, 2)));
+}
+
 static int luaExpectWorkspaceLifecycleState(lua_State* L) {
     return luaResult(L, ::expectWorkspaceLifecycleState(luaL_checkstring(L, 1)));
 }
@@ -1956,6 +1971,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     addLuaFn("set_pointer_focus_layer", ::luaSetPointerFocusLayer);
     addLuaFn("window_soft_focus", ::luaSoftFocusWindowByClass);
     addLuaFn("floating_focus_on_fullscreen", ::luaFloatingFocusOnFullscreen);
+    addLuaFn("expect_allowed_over_fullscreen", ::luaExpectAllowedOverFullscreen);
     addLuaFn("expect_workspace_lifecycle_state", ::luaExpectWorkspaceLifecycleState);
     addLuaFn("expect_window_animating_to", ::luaExpectWindowAnimatingTo);
     addLuaFn("expect_minimize_ghost", ::luaExpectMinimizeGhost);

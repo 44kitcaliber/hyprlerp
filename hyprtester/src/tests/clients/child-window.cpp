@@ -151,3 +151,39 @@ TEST_CASE(childWindow) {
     Tests::killAllWindows();
     EXPECT(Tests::windowCount(), 0);
 }
+
+// raising a parent toplevel keeps its xdg_toplevel set_parent child above it
+TEST_CASE(childStaysAboveParent) {
+    {
+        std::optional<CClient> client;
+        try {
+            client.emplace();
+        } catch (...) { FAIL_TEST("Couldn't start the client"); }
+
+        OK(getFromSocket("/dispatch hl.dsp.window.float({ action = 'set', window = 'class:child-test-parent' })"));
+
+        client->createChild();
+        EXPECT(Tests::windowCount(), 2);
+
+        // z-order is the order of /clients: later entries are higher
+        auto childAboveParent = []() {
+            const auto clients = getFromSocket("/clients");
+            return clients.rfind("class: child-test-child") > clients.rfind("class: child-test-parent");
+        };
+
+        EXPECT(childAboveParent(), true);
+
+        OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:child-test-parent' })"));
+        ASSERT_CONTAINS(getFromSocket("/activewindow"), "class: child-test-parent");
+        OK(getFromSocket("/dispatch hl.dsp.window.bring_to_top()"));
+
+        EXPECT(childAboveParent(), true);
+
+        // name the parent: after bring_to_top the pointer sits over the child and follow_mouse makes it the active window
+        OK(getFromSocket("/dispatch hl.dsp.window.alter_zorder({ mode = 'bottom', window = 'class:child-test-parent' })"));
+        EXPECT(childAboveParent(), true);
+    }
+
+    Tests::killAllWindows();
+    EXPECT(Tests::windowCount(), 0);
+}

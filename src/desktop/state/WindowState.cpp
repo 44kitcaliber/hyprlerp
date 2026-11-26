@@ -56,8 +56,12 @@ void CWindowState::moveToZ(PHLWINDOW w, bool top) {
     w->updateFullscreenInputState();
     *w->presentation().alpha(View::WINDOW_ALPHA_FULLSCREEN) = w->isBlockedByFullscreen() ? 0.F : 1.F;
 
-    if (w == (top ? m_windows.back() : m_windows.front()))
-        return;
+    if (w == (top ? m_windows.back() : m_windows.front())) {
+        const bool HAS_CHILD_BELOW = top &&
+            std::ranges::any_of(m_windows, [&w](const auto& other) { return other && other != w && other->mapped() && !other->isHidden() && other->backend().parent() == w; });
+        if (!HAS_CHILD_BELOW)
+            return;
+    }
 
     auto moveSingleToZ = [&](PHLWINDOW pw) -> void {
         if (top)
@@ -69,28 +73,25 @@ void CWindowState::moveToZ(PHLWINDOW w, bool top) {
             g_pHyprRenderer->damageMonitor(pw->m_monitor.lock());
     };
 
-    if (!w->backend().isX11()) {
-        moveSingleToZ(w);
-        return;
-    }
-
-    // move X11 transient stack
+    // move transient stack together for both Wayland and X11
     std::vector<PHLWINDOW> toMove;
 
-    auto                   collectX11Stack = [&](PHLWINDOW pw, auto&& collectX11Stack) -> void {
+    auto                   collectStack = [&](PHLWINDOW pw, auto&& collectStack) -> void {
         if (top)
             toMove.emplace_back(pw);
         else
             toMove.insert(toMove.begin(), pw);
 
         for (auto const& other : m_windows) {
-            if (other->mapped() && !other->isHidden() && other->backend().isX11() && other->backend().parent() == pw && other != pw &&
-                std::ranges::find(toMove, other) == toMove.end())
-                collectX11Stack(other, collectX11Stack);
+            if (!other)
+                continue;
+
+            if (other->mapped() && !other->isHidden() && other->backend().parent() == pw && other != pw && std::ranges::find(toMove, other) == toMove.end())
+                collectStack(other, collectStack);
         }
     };
 
-    collectX11Stack(w, collectX11Stack);
+    collectStack(w, collectStack);
     for (auto const& it : toMove) {
         moveSingleToZ(it);
     }

@@ -88,6 +88,14 @@ void CLayoutManager::setTargetGeom(const CBox& box, SP<ITarget> target) {
     target->space()->setTargetGeom(box, target);
 }
 
+bool CLayoutManager::setClientGeom(const CBox& box, SP<ITarget> target) {
+    if (!target || !target->floating() || !target->space())
+        return false;
+
+    setTargetGeom(box, target);
+    return true;
+}
+
 Config::ErrorResult CLayoutManager::layoutMsg(const std::string_view& sv) {
 
     const auto MONITOR = Desktop::focusState()->monitor();

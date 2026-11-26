@@ -367,6 +367,22 @@ TEST_CASE(floatingFocusOnFullscreen) {
     OK(getFromSocket("/eval hl.plugin.test.floating_focus_on_fullscreen()"));
 }
 
+TEST_CASE(maximizedUnderTrueFullscreen) {
+    // a floating-maximized window must not be raised over a true fullscreen window when focused
+    SPAWN_KITTY("maxed");
+    OK(getFromSocket("/dispatch hl.dsp.window.float({ action = 'enable', window = 'class:maxed' })"));
+    OK(getFromSocket("/dispatch hl.dsp.window.fullscreen({ mode = 'maximized', window = 'class:maxed' })"));
+
+    SPAWN_KITTY("full");
+    OK(getFromSocket("/dispatch hl.dsp.window.float({ action = 'enable', window = 'class:full' })"));
+    OK(getFromSocket("/dispatch hl.dsp.window.fullscreen({ mode = 'fullscreen', window = 'class:full' })"));
+
+    // Focusing the maximized window used to mark it allowed over fullscreen.
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:maxed' })"));
+    OK(getFromSocket("/eval hl.plugin.test.expect_allowed_over_fullscreen('maxed', false)"));
+    OK(getFromSocket("/eval hl.plugin.test.expect_allowed_over_fullscreen('full', true)"));
+}
+
 TEST_CASE(groupFallbackFocus) {
     SPAWN_KITTY("kitty_A");
 
