@@ -6,6 +6,7 @@
 class CWLSurfaceResource;
 namespace Render {
     class ITexture;
+    struct SLiquidMaskCache;
 }
 class CSyncTimeline;
 
@@ -70,6 +71,10 @@ class CTexPassElement : public IPassElement {
         SP<Render::ITexture>              blurAlphaMatte;
         SMotionBlurData                   motionBlur;
         bool                              blurShapeInvalid = false;
+        bool                              liquid           = false;
+        SP<Render::SLiquidMaskCache>      liquidMaskCache;
+        float                             liquidIgnoreAlpha = 0.06F;
+        uint64_t                          liquidCommitRev   = 0;
         Render::SWindowRenderPresentation workspacePresentation;
     };
 

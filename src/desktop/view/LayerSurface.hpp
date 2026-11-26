@@ -16,6 +16,10 @@
 
 class CLayerShellResource;
 
+namespace Render {
+    struct SLiquidMaskCache;
+}
+
 namespace Desktop::View {
 
     enum eLayerAlpha : uint8_t {
@@ -78,6 +82,9 @@ namespace Desktop::View {
         PHLLSREF                                m_self;
 
         CLayerSurfaceAnimationController        m_animationController;
+
+        SP<Render::SLiquidMaskCache>            m_liquidMaskCache;
+        uint64_t                                m_commitRevision = 1;
 
         CBox                                    m_geometry = {0, 0, 0, 0};
         Vector2D                                m_position;

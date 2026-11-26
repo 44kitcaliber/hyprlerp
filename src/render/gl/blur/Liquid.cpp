@@ -1,0 +1,418 @@
+#include "Liquid.hpp"
+
+#include "../../OpenGL.hpp"
+#include "../../Renderer.hpp"
+#include "../../Shader.hpp"
+#include "../../ShaderLoader.hpp"
+#include "../GLFramebuffer.hpp"
+#include "../../../config/ConfigValue.hpp"
+#include "../../../helpers/Color.hpp"
+#include "../../../managers/input/InputManager.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <drm_fourcc.h>
+
+using namespace Render;
+using namespace Render::GL;
+
+// both mirrored in liquidfinish.frag
+static constexpr float LIQUID_BEZEL_SCALE        = 1.45F;
+static constexpr float LIQUID_DISPLACEMENT_SCALE = 1.35F;
+static uint64_t        g_liquidMaskBuilds        = 0;
+
+SLiquidSdfGeometry     Render::GL::computeLiquidSdfGeometry(const CBox& box) {
+    const float maxDim  = std::max(sc<float>(box.width), sc<float>(box.height));
+    const float rawStep = std::ceil((maxDim + (2.0F * sc<float>(LIQUID_SDF_PADDING))) / sc<float>(LIQUID_SDF_MAX_TEXELS - (2 * LIQUID_SDF_PADDING)));
+    const float texelPx = std::max(1.0F, rawStep);
+    const float maskW   = std::ceil(sc<float>(box.width) / texelPx) + (2.0F * sc<float>(LIQUID_SDF_PADDING));
+    const float maskH   = std::ceil(sc<float>(box.height) / texelPx) + (2.0F * sc<float>(LIQUID_SDF_PADDING));
+
+    return {
+        .maskSize = {maskW, maskH},
+        .sdfRect  = {box.x - (sc<double>(LIQUID_SDF_PADDING) * texelPx), box.y - (sc<double>(LIQUID_SDF_PADDING) * texelPx), maskW * texelPx, maskH * texelPx},
+        .texelPx  = texelPx,
+    };
+}
+
+int Render::GL::liquidJfaInitialStep(float maxDistance, float texelPx) {
+    const int reach    = std::max(1, sc<int>(std::ceil(maxDistance / std::max(texelPx, 1.0F))) + 2);
+    int       jumpStep = 1;
+    while (jumpStep * 2 <= reach)
+        jumpStep *= 2;
+    return jumpStep;
+}
+
+float Render::GL::liquidMaxDistance(float bezelWidth) {
+    return std::max(bezelWidth, 1.0F) * LIQUID_BEZEL_SCALE * 1.4F;
+}
+
+float Render::GL::liquidSizeScale(const CBox& box) {
+    const float minDim = std::min(sc<float>(box.width), sc<float>(box.height));
+    if (minDim <= 0.0F)
+        return 1.0F;
+    return std::clamp(minDim / 180.0F, 0.45F, 1.0F);
+}
+
+Vector2D Render::GL::liquidLightDirection(const CBox& sdfRect, const Vector2D& pointerPx, bool hasPointer) {
+    constexpr double AMB_X = -0.55;
+    constexpr double AMB_Y = -0.83;
+    const double     ambL  = std::hypot(AMB_X, AMB_Y);
+    const Vector2D   amb   = {AMB_X / ambL, AMB_Y / ambL};
+
+    if (!hasPointer || sdfRect.width <= 0.0 || sdfRect.height <= 0.0)
+        return amb;
+
+    const Vector2D center = {sdfRect.x + (sdfRect.width * 0.5), sdfRect.y + (sdfRect.height * 0.5)};
+    const Vector2D delta  = pointerPx - center;
+    const double   dist   = std::hypot(delta.x, delta.y);
+    if (dist < 1e-3)
+        return amb;
+
+    const double   reach  = std::max(std::max(sdfRect.width, sdfRect.height) * 1.25, 400.0);
+    const double   weight = 0.42 * std::exp(-dist / reach);
+    const Vector2D dir    = {delta.x / dist, delta.y / dist};
+
+    Vector2D       blended = {
+        amb.x + ((dir.x - amb.x) * weight),
+        std::min(-0.25, amb.y + ((dir.y - amb.y) * weight)),
+    };
+    const double len = std::hypot(blended.x, blended.y);
+    return len > 1e-4 ? Vector2D{blended.x / len, blended.y / len} : amb;
+}
+
+int64_t Render::GL::liquidBlurPasses(float blurRadius) {
+    const float r = std::max(blurRadius, 0.0F);
+    return std::clamp<int64_t>(sc<int64_t>(std::ceil(std::log2(std::max(r, 1.0F) / 8.0F))) + 1, 1, 6);
+}
+
+float Render::GL::liquidBlurSize(float blurRadius, int64_t passes, float strength) {
+    const float    r       = std::max(blurRadius, 0.0F);
+    const uint64_t clamped = sc<uint64_t>(std::clamp<int64_t>(passes, 0, 16));
+    return (r / sc<float>(uint64_t{1} << clamped)) * std::clamp(strength, 0.0F, 1.0F);
+}
+
+int64_t Render::GL::liquidBlurSizeForDamage(float blurRadius) {
+    const float    r      = std::max(blurRadius, 0.0F);
+    const uint64_t passes = sc<uint64_t>(liquidBlurPasses(r));
+    return std::lround(std::ceil(r / sc<float>(uint64_t{1} << passes)));
+}
+
+float Render::GL::liquidSampleRadius(float strength, float thickness, float dispersion) {
+    if (strength <= 0.0F)
+        return 0.0F;
+
+    const float clampedThickness  = std::max(thickness, 0.0F);
+    const float clampedDispersion = std::clamp(dispersion, 0.0F, 0.5F);
+    return std::ceil(clampedThickness * LIQUID_DISPLACEMENT_SCALE * 5.0F * (1.0F + (clampedDispersion * 0.6F))) + 2.0F;
+}
+
+float Render::GL::liquidDamageRadius(float blurRadius, float strength, float thickness, float dispersion) {
+    return dualKawaseDamageRadius(liquidBlurSizeForDamage(blurRadius), liquidBlurPasses(blurRadius)) + liquidSampleRadius(strength, thickness, dispersion);
+}
+
+uint64_t Render::GL::liquidMaskBuildCount() {
+    return g_liquidMaskBuilds;
+}
+
+static bool matches(const SLiquidMaskCache& cache, const CBox& box, float maxDistance, float alphaThreshold, float coverageAlpha, uint64_t commitRev) {
+    return cache.valid && cache.finalFB && cache.finalFB->isAllocated() && cache.commitRevision == commitRev && std::abs(cache.renderBox.width - box.width) < 0.01 &&
+        std::abs(cache.renderBox.height - box.height) < 0.01 && std::abs(cache.maxDistance - maxDistance) < 1e-4F && std::abs(cache.alphaThreshold - alphaThreshold) < 1e-5F &&
+        std::abs(cache.coverageAlpha - coverageAlpha) < 1e-5F;
+}
+
+bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cache, SP<ITexture> surfaceTex, const CBox& box, float maxDistance, float alphaThreshold,
+                                    float coverageAlpha, uint64_t commitRev, const std::array<float, 4>& liquidKey) {
+    if (!impl.m_exts.EXT_color_buffer_half_float || !surfaceTex || !surfaceTex->ok() || surfaceTex->m_type == TEXTURE_EXTERNAL || box.width < 1.0 || box.height < 1.0) {
+        cache.valid = false;
+        return false;
+    }
+
+    const auto geom  = computeLiquidSdfGeometry(box);
+    const int  maskW = sc<int>(geom.maskSize.x);
+    const int  maskH = sc<int>(geom.maskSize.y);
+    if (maskW <= 0 || maskH <= 0) {
+        cache.valid = false;
+        return false;
+    }
+
+    if (matches(cache, box, maxDistance, alphaThreshold, coverageAlpha, commitRev)) {
+        cache.renderBox = box;
+        cache.sdfRect   = geom.sdfRect;
+        return true;
+    }
+
+    if (!cache.finalFB)
+        cache.finalFB = g_pHyprRenderer->createFB("liquid-sdf");
+    if (!cache.finalFB || !cache.finalFB->alloc(maskW, maskH, DRM_FORMAT_ABGR16161616F)) {
+        cache.valid = false;
+        return false;
+    }
+
+    auto finalGLFB = dynamicPointerCast<CGLFramebuffer>(cache.finalFB);
+    if (!finalGLFB) {
+        cache.valid = false;
+        return false;
+    }
+
+    std::array<SP<CGLFramebuffer>, 2> seedFBs;
+    for (size_t i = 0; i < seedFBs.size(); ++i) {
+        seedFBs[i] = dynamicPointerCast<CGLFramebuffer>(g_pHyprRenderer->createFB(i == 0 ? "liquid-jfa-0" : "liquid-jfa-1"));
+        if (!seedFBs[i] || !seedFBs[i]->alloc(maskW, maskH, DRM_FORMAT_ABGR16161616F)) {
+            cache.valid = false;
+            return false;
+        }
+    }
+
+    auto smoothFB = dynamicPointerCast<CGLFramebuffer>(g_pHyprRenderer->createFB("liquid-smooth"));
+    if (!smoothFB || !smoothFB->alloc(maskW, maskH, DRM_FORMAT_ABGR16161616F)) {
+        cache.valid = false;
+        return false;
+    }
+
+    CFramebufferBindingGuard bindings{g_pHyprOpenGL};
+    const bool               blendBefore = impl.blendEnabled();
+    const CScopeGuard        restoreState([&] {
+        impl.blend(blendBefore);
+        impl.setActiveTexture(GL_TEXTURE0);
+    });
+
+    impl.blend(false);
+    impl.setCapStatus(GL_STENCIL_TEST, false);
+    impl.disableScissor();
+
+    const auto proj = Mat3x3::outputProjection(geom.maskSize, HYPRUTILS_TRANSFORM_NORMAL).projectBox({0.0, 0.0, geom.maskSize.x, geom.maskSize.y}, HYPRUTILS_TRANSFORM_NORMAL, 0.0);
+
+    auto       drawQuad = [](WP<CShader> shader) {
+        glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glBindVertexArray(0);
+    };
+
+    // seed outside texels and record sub-texel coverage
+    seedFBs[0]->bind();
+    impl.disableScissor();
+    impl.setActiveTexture(GL_TEXTURE0);
+    surfaceTex->bind();
+    surfaceTex->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    surfaceTex->setTexParameter(GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    auto maskShader = impl.useShader(impl.getShaderVariant(SH_FRAG_LIQUIDMASK));
+    maskShader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, proj.getMatrix());
+    maskShader->setUniformInt(SHADER_TEX, 0);
+    maskShader->setUniformFloat2(SHADER_LIQUID_UV_PER_TEXEL, geom.texelPx / sc<float>(box.width), geom.texelPx / sc<float>(box.height));
+    maskShader->setUniformFloat(SHADER_LIQUID_MASK_PADDING, sc<float>(LIQUID_SDF_PADDING));
+    maskShader->setUniformFloat(SHADER_LIQUID_ALPHA_THRESHOLD, std::clamp(alphaThreshold, 0.0F, 1.0F));
+    maskShader->setUniformFloat(SHADER_LIQUID_COVERAGE_ALPHA, coverageAlpha);
+    maskShader->setUniformFloat4(SHADER_LIQUID_KEY, liquidKey[0], liquidKey[1], liquidKey[2], liquidKey[3]);
+    drawQuad(maskShader);
+    surfaceTex->setTexParameter(GL_TEXTURE_MIN_FILTER, surfaceTex->minFilter);
+    surfaceTex->setTexParameter(GL_TEXTURE_MAG_FILTER, surfaceTex->magFilter);
+    surfaceTex->unbind();
+
+    // jump flooding
+    int  srcIdx    = 0;
+    auto jfaShader = impl.useShader(impl.getShaderVariant(SH_FRAG_LIQUIDJFA));
+    jfaShader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, proj.getMatrix());
+    jfaShader->setUniformInt(SHADER_LIQUID_SEED_TEX, 0);
+    jfaShader->setUniformInt2(SHADER_LIQUID_MASK_SIZE, maskW, maskH);
+
+    for (int jumpStep = liquidJfaInitialStep(maxDistance, geom.texelPx); jumpStep >= 1; jumpStep /= 2) {
+        const int dstIdx = 1 - srcIdx;
+        seedFBs[dstIdx]->bind();
+        impl.disableScissor();
+        impl.setActiveTexture(GL_TEXTURE0);
+        auto srcTex = seedFBs[srcIdx]->getTexture();
+        srcTex->bind();
+        jfaShader->setUniformInt(SHADER_LIQUID_JUMP_STEP, jumpStep);
+        drawQuad(jfaShader);
+        srcTex->unbind();
+        srcIdx = dstIdx;
+    }
+
+    // sub-texel edge distance
+    finalGLFB->bind();
+    impl.disableScissor();
+    impl.setActiveTexture(GL_TEXTURE0);
+    auto finalSeedTex = seedFBs[srcIdx]->getTexture();
+    finalSeedTex->bind();
+
+    auto sdfShader = impl.useShader(impl.getShaderVariant(SH_FRAG_LIQUIDSDF));
+    sdfShader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, proj.getMatrix());
+    sdfShader->setUniformInt(SHADER_LIQUID_SEED_TEX, 0);
+    sdfShader->setUniformFloat(SHADER_LIQUID_TEXEL_SCALE, geom.texelPx);
+    sdfShader->setUniformFloat(SHADER_LIQUID_MAX_DISTANCE, maxDistance);
+    drawQuad(sdfShader);
+    finalSeedTex->unbind();
+
+    // separable gaussian on .r, .g stays sharp
+    auto smoothShader = impl.useShader(impl.getShaderVariant(SH_FRAG_LIQUIDSMOOTH));
+    smoothShader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, proj.getMatrix());
+    smoothShader->setUniformInt(SHADER_LIQUID_DIST_TEX, 0);
+    smoothShader->setUniformInt2(SHADER_LIQUID_MASK_SIZE, maskW, maskH);
+
+    smoothFB->bind();
+    impl.disableScissor();
+    impl.setActiveTexture(GL_TEXTURE0);
+    auto distTex = finalGLFB->getTexture();
+    distTex->bind();
+    smoothShader->setUniformInt2(SHADER_LIQUID_DIRECTION, 1, 0);
+    drawQuad(smoothShader);
+    distTex->unbind();
+
+    finalGLFB->bind();
+    impl.disableScissor();
+    impl.setActiveTexture(GL_TEXTURE0);
+    auto horizTex = smoothFB->getTexture();
+    horizTex->bind();
+    smoothShader->setUniformInt2(SHADER_LIQUID_DIRECTION, 0, 1);
+    drawQuad(smoothShader);
+    horizTex->unbind();
+
+    seedFBs[0]->release();
+    seedFBs[1]->release();
+    smoothFB->release();
+
+    cache.renderBox      = box;
+    cache.sdfRect        = geom.sdfRect;
+    cache.maxDistance    = maxDistance;
+    cache.alphaThreshold = alphaThreshold;
+    cache.coverageAlpha  = coverageAlpha;
+    cache.commitRevision = commitRev;
+    cache.valid          = true;
+
+    g_liquidMaskBuilds++;
+    return true;
+}
+
+CLiquidBlurMaterial::CLiquidBlurMaterial(CHyprOpenGLImpl& impl) : m_impl(impl) {
+    ;
+}
+
+eBlurType CLiquidBlurMaterial::type() const noexcept {
+    return eBlurType::BLUR_LIQUID;
+}
+
+SBlurMaterialRequirements CLiquidBlurMaterial::requirements() const noexcept {
+    return {
+        .finishFragment = SH_FRAG_LIQUIDFINISH,
+        .preparedInput  = false,
+        .liveBlur       = true,
+    };
+}
+
+int64_t CLiquidBlurMaterial::blurPasses(int64_t /*passes*/) const {
+    static auto PLIQUIDBLUR = CConfigValue<Config::FLOAT>("decoration:lume_liquid:blur");
+    return liquidBlurPasses(*PLIQUIDBLUR);
+}
+
+float CLiquidBlurMaterial::blurSize(int64_t /*size*/, float strength) const {
+    static auto PLIQUIDBLUR = CConfigValue<Config::FLOAT>("decoration:lume_liquid:blur");
+    const auto  passes      = liquidBlurPasses(*PLIQUIDBLUR);
+    return liquidBlurSize(*PLIQUIDBLUR, passes, strength);
+}
+
+int64_t CLiquidBlurMaterial::blurSizeForDamage(int64_t /*size*/) const {
+    static auto PLIQUIDBLUR = CConfigValue<Config::FLOAT>("decoration:lume_liquid:blur");
+    return liquidBlurSizeForDamage(*PLIQUIDBLUR);
+}
+
+float CLiquidBlurMaterial::sampleRadius() const {
+    static auto PLIQUIDSTRENGTH   = CConfigValue<Config::FLOAT>("decoration:lume_liquid:strength");
+    static auto PLIQUIDTHICKNESS  = CConfigValue<Config::FLOAT>("decoration:lume_liquid:thickness");
+    static auto PLIQUIDDISPERSION = CConfigValue<Config::FLOAT>("decoration:lume_liquid:dispersion");
+    return liquidSampleRadius(*PLIQUIDSTRENGTH, *PLIQUIDTHICKNESS, *PLIQUIDDISPERSION);
+}
+
+void CLiquidBlurMaterial::prepare(CRenderContext& /*ctx*/, const SBlurMaterialContext& context) {
+    if (!context.blurContext.liquid || !context.blurContext.liquidMaskCache)
+        return;
+
+    static auto PLIQUIDSTRENGTH = CConfigValue<Config::FLOAT>("decoration:lume_liquid:strength");
+    if (*PLIQUIDSTRENGTH <= 0.0F || context.strength <= 0.0F)
+        return;
+
+    static auto PLIQUIDBEZEL      = CConfigValue<Config::FLOAT>("decoration:lume_liquid:bezel_width");
+    static auto PLIQUIDSHAPECOLOR = CConfigValue<Config::INTEGER>("decoration:lume_liquid:shape_color");
+
+    const float                  alphaThreshold = std::clamp(context.blurContext.liquidIgnoreAlpha, 0.0F, 1.0F);
+    const auto                   shapeColor     = CHyprColor(*PLIQUIDSHAPECOLOR);
+    const float                  coverageAlpha  = shapeColor.a > 0.0F ? sc<float>(shapeColor.a) : std::clamp(alphaThreshold * 2.0F, 0.01F, 1.0F);
+    const std::array<float, 4>   liquidKey      = {sc<float>(shapeColor.r * shapeColor.a), sc<float>(shapeColor.g * shapeColor.a), sc<float>(shapeColor.b * shapeColor.a),
+                                                   sc<float>(shapeColor.a)};
+    const float                  sizeScale      = liquidSizeScale(context.blurContext.liquidBox);
+    const float                  effBezel       = std::max(*PLIQUIDBEZEL * sizeScale, 1.0F);
+    const float                  maxDistance    = liquidMaxDistance(effBezel);
+
+    buildLiquidSdfMask(m_impl, *context.blurContext.liquidMaskCache, context.blurContext.liquidSurfaceTex, context.blurContext.liquidBox, maxDistance, alphaThreshold,
+                       coverageAlpha, context.blurContext.liquidCommitRev, liquidKey);
+}
+
+void CLiquidBlurMaterial::bindFinish(CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context) const {
+    static auto PLIQUIDTINT       = CConfigValue<Config::FLOAT>("decoration:lume_liquid:tint");
+    static auto PLIQUIDTINTCOLOR  = CConfigValue<Config::INTEGER>("decoration:lume_liquid:tint_color");
+    static auto PLIQUIDSATURATION = CConfigValue<Config::FLOAT>("decoration:lume_liquid:saturation");
+    static auto PLIQUIDSTRENGTH   = CConfigValue<Config::FLOAT>("decoration:lume_liquid:strength");
+    static auto PLIQUIDBEZEL      = CConfigValue<Config::FLOAT>("decoration:lume_liquid:bezel_width");
+    static auto PLIQUIDTHICKNESS  = CConfigValue<Config::FLOAT>("decoration:lume_liquid:thickness");
+    static auto PLIQUIDDISPERSION = CConfigValue<Config::FLOAT>("decoration:lume_liquid:dispersion");
+    static auto PLIQUIDDARK       = CConfigValue<Config::INTEGER>("decoration:lume_liquid:dark");
+    static auto PLIQUIDRIM        = CConfigValue<Config::FLOAT>("decoration:lume_liquid:rim");
+    static auto PLIQUIDGRAIN      = CConfigValue<Config::FLOAT>("decoration:lume_liquid:grain");
+
+    const auto  tintColor = CHyprColor(*PLIQUIDTINTCOLOR);
+    shader->setUniformFloat(SHADER_LIQUID_TINT, std::clamp(*PLIQUIDTINT, 0.0F, 1.0F));
+    shader->setUniformFloat3(SHADER_LIQUID_TINT_COLOR, sc<float>(tintColor.r), sc<float>(tintColor.g), sc<float>(tintColor.b));
+    shader->setUniformFloat(SHADER_LIQUID_SATURATION, std::clamp(*PLIQUIDSATURATION, 0.0F, 2.0F));
+    shader->setUniformFloat(SHADER_LIQUID_DARK, *PLIQUIDDARK ? 1.0F : 0.0F);
+
+    const float effStrength = std::clamp(*PLIQUIDSTRENGTH, 0.0F, 1.0F) * std::clamp(context.strength, 0.0F, 1.0F);
+    const auto& cache       = context.blurContext.liquidMaskCache;
+    const auto  sdfTex =
+        (context.blurContext.liquid && effStrength > 0.0F && cache && cache->valid && cache->finalFB && cache->finalFB->isAllocated()) ? cache->finalFB->getTexture() : nullptr;
+
+    if (!sdfTex || !sdfTex->ok()) {
+        shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, 0.0F, 0.0F, 0.0F, 0.0F);
+        shader->setUniformFloat2(SHADER_LIQUID_LIGHT_DIR, -0.55F, -0.83F);
+        shader->setUniformFloat3(SHADER_LIQUID_POINTER, 0.0F, 0.0F, 0.0F);
+        return;
+    }
+
+    shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, sc<float>(cache->sdfRect.x), sc<float>(cache->sdfRect.y), sc<float>(cache->sdfRect.w), sc<float>(cache->sdfRect.h));
+
+    m_impl.setActiveTexture(GL_TEXTURE1);
+    sdfTex->bind();
+    sdfTex->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    sdfTex->setTexParameter(GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    sdfTex->setTexParameter(GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    sdfTex->setTexParameter(GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    m_impl.setActiveTexture(GL_TEXTURE0);
+    shader->setUniformInt(SHADER_LIQUID_SDF, 1);
+
+    const float sizeScale = liquidSizeScale(cache->renderBox);
+    shader->setUniformFloat(SHADER_LIQUID_BEZEL, std::max(*PLIQUIDBEZEL * sizeScale, 1.0F));
+    shader->setUniformFloat(SHADER_LIQUID_THICKNESS, std::max(*PLIQUIDTHICKNESS * sizeScale, 0.0F));
+    shader->setUniformFloat(SHADER_LIQUID_DISPERSION, std::clamp(*PLIQUIDDISPERSION, 0.0F, 0.5F));
+    shader->setUniformFloat(SHADER_LIQUID_RIM, std::clamp(*PLIQUIDRIM, 0.0F, 2.0F));
+    shader->setUniformFloat(SHADER_LIQUID_GRAIN, std::clamp(*PLIQUIDGRAIN, 0.0F, 0.5F));
+    shader->setUniformFloat(SHADER_LIQUID_STRENGTH, effStrength);
+
+    Vector2D pointerPx  = {};
+    bool     hasPointer = false;
+    if (g_pInputManager && ctx.m_data.pMonitor) {
+        const auto& mon   = ctx.m_data.pMonitor;
+        const auto  local = (g_pInputManager->getMouseCoordsInternal() - mon->m_position) * mon->m_scale;
+        if (local.x >= -200.0 && local.y >= -200.0 && local.x <= mon->m_transformedSize.x + 200.0 && local.y <= mon->m_transformedSize.y + 200.0) {
+            pointerPx  = local;
+            hasPointer = true;
+        }
+    }
+    const auto lightDir = liquidLightDirection(cache->sdfRect, pointerPx, hasPointer);
+    shader->setUniformFloat2(SHADER_LIQUID_LIGHT_DIR, sc<float>(lightDir.x), sc<float>(lightDir.y));
+    shader->setUniformFloat3(SHADER_LIQUID_POINTER, sc<float>(pointerPx.x), sc<float>(pointerPx.y), hasPointer ? 1.0F : 0.0F);
+}
+
+CLiquidBlurProvider::CLiquidBlurProvider(CHyprOpenGLImpl& impl) : CDualKawaseBlurProvider(impl, makeUnique<CLiquidBlurMaterial>(impl)) {
+    ;
+}

@@ -1,0 +1,54 @@
+#pragma once
+
+#include "Kawase.hpp"
+
+#include <array>
+#include <cstdint>
+
+namespace Render::GL {
+    constexpr int LIQUID_SDF_PADDING    = 6;
+    constexpr int LIQUID_SDF_MAX_TEXELS = 2048;
+
+    struct SLiquidSdfGeometry {
+        Vector2D maskSize;
+        CBox     sdfRect;
+        float    texelPx = 1.F;
+    };
+
+    SLiquidSdfGeometry computeLiquidSdfGeometry(const CBox& box);
+    int                liquidJfaInitialStep(float maxDistance, float texelPx);
+    float              liquidMaxDistance(float bezelWidth);
+    float              liquidSizeScale(const CBox& box);
+    Vector2D           liquidLightDirection(const CBox& sdfRect, const Vector2D& pointerPx, bool hasPointer);
+    int64_t            liquidBlurPasses(float blurRadius);
+    float              liquidBlurSize(float blurRadius, int64_t passes, float strength = 1.F);
+    int64_t            liquidBlurSizeForDamage(float blurRadius);
+    float              liquidSampleRadius(float strength, float thickness, float dispersion);
+    float              liquidDamageRadius(float blurRadius, float strength, float thickness, float dispersion);
+    uint64_t           liquidMaskBuildCount();
+
+    bool buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cache, SP<ITexture> surfaceTex, const CBox& box, float maxDistance, float alphaThreshold, float coverageAlpha,
+                            uint64_t commitRev, const std::array<float, 4>& liquidKey = {0.F, 0.F, 0.F, 0.F});
+
+    class CLiquidBlurMaterial final : public IGLBlurMaterial {
+      public:
+        explicit CLiquidBlurMaterial(CHyprOpenGLImpl& impl);
+
+        eBlurType                 type() const noexcept override;
+        SBlurMaterialRequirements requirements() const noexcept override;
+        int64_t                   blurPasses(int64_t passes) const override;
+        float                     blurSize(int64_t size, float strength) const override;
+        int64_t                   blurSizeForDamage(int64_t size) const override;
+        float                     sampleRadius() const override;
+        void                      prepare(CRenderContext& ctx, const SBlurMaterialContext& context) override;
+        void                      bindFinish(CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context) const override;
+
+      private:
+        CHyprOpenGLImpl& m_impl;
+    };
+
+    class CLiquidBlurProvider final : public CDualKawaseBlurProvider {
+      public:
+        explicit CLiquidBlurProvider(CHyprOpenGLImpl& impl);
+    };
+}

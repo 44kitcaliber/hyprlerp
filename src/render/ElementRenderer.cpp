@@ -379,6 +379,10 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
                             .clipRegion            = clipRegion,
                             .currentLS             = m_data.pLS,
                             .blurOwner             = m_data.pWindow,
+                            .liquid                = m_data.liquid,
+                            .liquidMaskCache       = m_data.liquidMaskCache,
+                            .liquidIgnoreAlpha     = m_data.liquidIgnoreAlpha,
+                            .liquidCommitRev       = m_data.liquidCommitRev,
                             .workspacePresentation = m_data.workspacePresentation,
                         }),
 
@@ -551,9 +555,24 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
                         .roundingPower = element->m_data.roundingPower,
                     };
             }
-            blurredFB = g_pHyprRenderer->blurMainFramebuffer(
-                ctx, element->m_data.a, inverseOpaque,
-                {.patternBox = patternBox, .owner = element->m_data.blurOwner, .shape = shape, .workspacePresentation = element->m_data.workspacePresentation});
+            CBox liquidBox;
+            if (element->m_data.liquid) {
+                liquidBox = box;
+                m_renderData.renderModif.applyToBox(liquidBox);
+            }
+            blurredFB                 = g_pHyprRenderer->blurMainFramebuffer(ctx, element->m_data.a, inverseOpaque,
+                                                                             {
+                                                                                 .patternBox            = patternBox,
+                                                                                 .owner                 = element->m_data.blurOwner,
+                                                                                 .shape                 = shape,
+                                                                                 .workspacePresentation = element->m_data.workspacePresentation,
+                                                                                 .liquid                = element->m_data.liquid,
+                                                                                 .liquidMaskCache       = element->m_data.liquidMaskCache,
+                                                                                 .liquidSurfaceTex      = element->m_data.tex,
+                                                                                 .liquidBox             = liquidBox,
+                                                                                 .liquidIgnoreAlpha     = element->m_data.liquidIgnoreAlpha,
+                                                                                 .liquidCommitRev       = element->m_data.liquidCommitRev,
+                                                                             });
             element->m_data.blurredBG = blurredFB ? blurredFB->getTexture() : nullptr;
         } else
             element->m_data.blurredBG = g_pHyprRenderer->getBlurTexture(ctx);

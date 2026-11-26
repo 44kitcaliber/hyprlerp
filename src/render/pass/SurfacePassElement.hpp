@@ -8,6 +8,7 @@
 class CWLSurfaceResource;
 namespace Render {
     class ITexture;
+    struct SLiquidMaskCache;
 }
 class CSyncTimeline;
 
@@ -52,6 +53,10 @@ class CSurfacePassElement : public IPassElement {
         float                             discardOpacity = 0.f;
 
         bool                              useNearestNeighbor = false;
+        bool                              liquid             = false;
+        SP<Render::SLiquidMaskCache>      liquidMaskCache;
+        float                             liquidIgnoreAlpha = 0.06F;
+        uint64_t                          liquidCommitRev   = 0;
         Render::SWindowRenderPresentation workspacePresentation;
     };
 

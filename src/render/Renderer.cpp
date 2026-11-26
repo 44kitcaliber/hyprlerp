@@ -508,63 +508,53 @@ void IHyprRenderer::renderWorkspaceWindows(CRenderContext& ctx, PHLMONITOR pMoni
     }
 
     if (Desktop::CWindowState::tiledAboveFloating(Desktop::windowState()->windows(), pWorkspace)) {
-        std::vector<PHLWINDOW> stack;
-        stack.reserve(windows.size());
-        for (auto const& wRef : windows) {
-            const auto w = wRef.lock();
-            if (!w)
-                continue;
-
+        std::erase_if(windows, [SPECIAL, &pWorkspace](const PHLWINDOWREF& w) {
             const bool IGNORE_SPECIAL_CHECK = w->presentation().movingFromMonitor() && (w->m_workspace && !w->m_workspace->visible());
             if (!IGNORE_SPECIAL_CHECK && SPECIAL != w->onSpecialWorkspace())
-                continue;
+                return true;
 
-            if (w->isFloating() && ((w->m_state & WINDOW_STATE_PINNED) || (SPECIAL && w->m_monitor != pWorkspace->m_monitor)))
-                continue;
-
-            stack.emplace_back(w);
-        }
+            return w->isFloating() && ((w->m_state & WINDOW_STATE_PINNED) || (SPECIAL && w->m_monitor != pWorkspace->m_monitor));
+        });
 
         const auto FOCUSED    = Desktop::focusState()->window();
         bool       fadedTiled = false;
 
-        for (auto run = stack.begin(); run != stack.end();) {
+        for (auto run = windows.begin(); run != windows.end();) {
             const bool TILED = !(*run)->isFloating();
-            const auto END   = std::find_if(run, stack.end(), [TILED](const PHLWINDOW& w) { return (!w->isFloating()) != TILED; });
+            const auto END   = std::find_if(run, windows.end(), [TILED](const PHLWINDOWREF& w) { return (!w->isFloating()) != TILED; });
 
             if (!TILED) {
-                for (auto it = run; it != END; ++it) {
-                    renderWindow(ctx, *it, pMonitor, (*it)->presentation().renderPresentation(mode), time, true, RENDER_PASS_ALL);
-                }
+                for (auto it = run; it != END; ++it)
+                    renderWindow(ctx, it->lock(), pMonitor, (*it)->presentation().renderPresentation(mode), time, true, RENDER_PASS_ALL);
             } else {
                 const auto LAST = std::find(run, END, FOCUSED);
 
                 for (auto it = run; it != END; ++it) {
                     if (it == LAST)
                         continue;
-                    renderWindow(ctx, *it, pMonitor, (*it)->presentation().renderPresentation(mode), time, true, RENDER_PASS_MAIN);
+                    renderWindow(ctx, it->lock(), pMonitor, (*it)->presentation().renderPresentation(mode), time, true, RENDER_PASS_MAIN);
                 }
 
                 if (LAST != END)
-                    renderWindow(ctx, *LAST, pMonitor, (*LAST)->presentation().renderPresentation(mode), time, true, RENDER_PASS_MAIN);
+                    renderWindow(ctx, LAST->lock(), pMonitor, (*LAST)->presentation().renderPresentation(mode), time, true, RENDER_PASS_MAIN);
 
-                if (!fadedTiled) {
+                if (std::none_of(END, windows.end(), [](const PHLWINDOWREF& w) { return !w->isFloating(); })) {
                     renderFadeouts(ctx, pMonitor, Desktop::FADEOUT_PLANE_WINDOW_TILED, pWorkspace, mode);
                     fadedTiled = true;
                 }
 
                 if (mode == eSceneMode::MONITOR) {
                     if (LAST != END)
-                        renderWindow(ctx, *LAST, pMonitor, (*LAST)->presentation().renderPresentation(mode), time, true, RENDER_PASS_POPUP);
+                        renderWindow(ctx, LAST->lock(), pMonitor, (*LAST)->presentation().renderPresentation(mode), time, true, RENDER_PASS_POPUP);
                 } else {
                     for (auto it = run; it != END; ++it) {
                         if (it == LAST)
                             continue;
-                        renderWindow(ctx, *it, pMonitor, (*it)->presentation().renderPresentation(mode), time, true, RENDER_PASS_POPUP);
+                        renderWindow(ctx, it->lock(), pMonitor, (*it)->presentation().renderPresentation(mode), time, true, RENDER_PASS_POPUP);
                     }
 
                     if (LAST != END)
-                        renderWindow(ctx, *LAST, pMonitor, (*LAST)->presentation().renderPresentation(mode), time, true, RENDER_PASS_POPUP);
+                        renderWindow(ctx, LAST->lock(), pMonitor, (*LAST)->presentation().renderPresentation(mode), time, true, RENDER_PASS_POPUP);
                 }
             }
 
@@ -1148,23 +1138,48 @@ void IHyprRenderer::renderLayer(CRenderContext& ctx, PHLLS pLayer, PHLMONITOR pM
         renderdata.discardOpacity = pLayer->m_ruleApplicator->ignoreAlpha().valueOrDefault();
     }
 
-    if (!popups)
+    if (!popups) {
+        static auto PLIQUIDENABLED = CConfigValue<Config::INTEGER>("decoration:lume_liquid:enabled");
+        const bool  LIQUID_RULE    = !ctx.m_renderingSnapshot && pLayer->m_ruleApplicator->liquid().valueOrDefault() && *PLIQUIDENABLED;
+
+        if (!LIQUID_RULE && !ctx.m_renderingSnapshot && pLayer->m_liquidMaskCache->finalFB) {
+            pLayer->m_liquidMaskCache->valid = false;
+            pLayer->m_liquidMaskCache->finalFB.reset();
+        }
+
         pLayer->wlSurface()->resource()->breadthfirst(
-            [this, &ctx, &renderdata, &pLayer](SP<CWLSurfaceResource> s, const Vector2D& offset, void* data) {
+            [this, &ctx, &renderdata, &pLayer, LIQUID_RULE](SP<CWLSurfaceResource> s, const Vector2D& offset, void* data) {
                 if (!s->m_current.texture)
                     return;
 
                 if (s->m_current.size.x < 1 || s->m_current.size.y < 1)
                     return;
 
-                renderdata.localPos    = offset;
-                renderdata.texture     = s->m_current.texture;
-                renderdata.surface     = s;
-                renderdata.mainSurface = s == pLayer->wlSurface()->resource();
+                const bool IS_MAIN_SURFACE = s == pLayer->wlSurface()->resource();
+                renderdata.localPos        = offset;
+                renderdata.texture         = s->m_current.texture;
+                renderdata.surface         = s;
+                renderdata.mainSurface     = IS_MAIN_SURFACE;
+                renderdata.liquid          = renderdata.blur && LIQUID_RULE && IS_MAIN_SURFACE;
+                if (renderdata.liquid) {
+                    renderdata.liquidMaskCache   = pLayer->m_liquidMaskCache;
+                    renderdata.liquidIgnoreAlpha = pLayer->m_ruleApplicator->ignoreAlpha().hasValue() ? pLayer->m_ruleApplicator->ignoreAlpha().valueOrDefault() : 0.06F;
+                    renderdata.liquidCommitRev   = pLayer->m_commitRevision;
+                } else {
+                    renderdata.liquidMaskCache.reset();
+                    renderdata.liquidIgnoreAlpha = 0.06F;
+                    renderdata.liquidCommitRev   = 0;
+                }
                 addPassElement(ctx, makeUnique<CSurfacePassElement>(renderdata));
                 renderdata.surfaceCounter++;
             },
             &renderdata);
+    }
+
+    renderdata.liquid = false;
+    renderdata.liquidMaskCache.reset();
+    renderdata.liquidIgnoreAlpha = 0.06F;
+    renderdata.liquidCommitRev   = 0;
 
     renderdata.squishOversized = false; // don't squish popups
     renderdata.dontRound       = true;
@@ -3716,7 +3731,7 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(WP<Desktop::View::CPopup> popup, 
 }
 
 void IHyprRenderer::renderFadeouts(CRenderContext& ctx, PHLMONITOR monitor, Desktop::eFadeoutPlane plane, PHLWORKSPACE workspace) {
-    renderFadeouts(ctx, monitor, plane, workspace, eSceneMode::MONITOR, eFadeoutFilter::ALL);
+    renderFadeouts(ctx, monitor, plane, workspace, eSceneMode::MONITOR);
 }
 
 void IHyprRenderer::renderFadeouts(CRenderContext& ctx, PHLMONITOR monitor, Desktop::eFadeoutPlane plane, PHLWORKSPACE workspace, eSceneMode mode, eFadeoutFilter filter) {

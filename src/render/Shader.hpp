@@ -158,6 +158,32 @@ enum eShaderUniform : uint8_t {
     SHADER_HAZE_INTENSITY,
     SHADER_HAZE_IRIDESCENCE,
     SHADER_HAZE_TRANSFER_FUNCTION,
+    SHADER_LIQUID_KEY,
+    SHADER_LIQUID_SDF,
+    SHADER_LIQUID_SDF_RECT,
+    SHADER_LIQUID_BEZEL,
+    SHADER_LIQUID_THICKNESS,
+    SHADER_LIQUID_DISPERSION,
+    SHADER_LIQUID_TINT,
+    SHADER_LIQUID_TINT_COLOR,
+    SHADER_LIQUID_SATURATION,
+    SHADER_LIQUID_DARK,
+    SHADER_LIQUID_RIM,
+    SHADER_LIQUID_GRAIN,
+    SHADER_LIQUID_STRENGTH,
+    SHADER_LIQUID_LIGHT_DIR,
+    SHADER_LIQUID_POINTER,
+    SHADER_LIQUID_UV_PER_TEXEL,
+    SHADER_LIQUID_MASK_PADDING,
+    SHADER_LIQUID_ALPHA_THRESHOLD,
+    SHADER_LIQUID_COVERAGE_ALPHA,
+    SHADER_LIQUID_SEED_TEX,
+    SHADER_LIQUID_MASK_SIZE,
+    SHADER_LIQUID_JUMP_STEP,
+    SHADER_LIQUID_TEXEL_SCALE,
+    SHADER_LIQUID_MAX_DISTANCE,
+    SHADER_LIQUID_DIST_TEX,
+    SHADER_LIQUID_DIRECTION,
 
     SHADER_LAST,
 };
@@ -169,6 +195,7 @@ class CShader {
 
     bool   createProgram(const std::string& vert, const std::string& frag, bool dynamic = false, bool silent = false);
     void   setUniformInt(eShaderUniform location, GLint v0);
+    void   setUniformInt2(eShaderUniform location, GLint v0, GLint v1);
     void   setUniformFloat(eShaderUniform location, GLfloat v0);
     void   setUniformFloat2(eShaderUniform location, GLfloat v0, GLfloat v1);
     void   setUniformFloat3(eShaderUniform location, GLfloat v0, GLfloat v1, GLfloat v2);
@@ -207,8 +234,8 @@ class CShader {
     };
 
     //
-    std::array<std::variant<std::monostate, GLint, GLfloat, std::array<GLfloat, 2>, std::array<GLfloat, 3>, std::array<GLfloat, 4>, SUniformMatrix3Data, SUniformMatrix4Data,
-                            SUniformVData>,
+    std::array<std::variant<std::monostate, GLint, std::array<GLint, 2>, GLfloat, std::array<GLfloat, 2>, std::array<GLfloat, 3>, std::array<GLfloat, 4>, SUniformMatrix3Data,
+                            SUniformMatrix4Data, SUniformVData>,
                SHADER_LAST>
         uniformStatus;
     //

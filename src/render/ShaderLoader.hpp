@@ -76,6 +76,11 @@ namespace Render {
         SH_FRAG_ACRYLICFINISH,
         SH_FRAG_AURORAFINISH,
         SH_FRAG_HAZEFINISH,
+        SH_FRAG_LIQUIDFINISH,
+        SH_FRAG_LIQUIDMASK,
+        SH_FRAG_LIQUIDJFA,
+        SH_FRAG_LIQUIDSDF,
+        SH_FRAG_LIQUIDSMOOTH,
 
         SH_FRAG_LAST,
     };

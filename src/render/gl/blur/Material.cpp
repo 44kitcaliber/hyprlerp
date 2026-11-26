@@ -20,6 +20,14 @@ bool IGLBlurMaterial::isAnimated(CRenderContext& ctx) const noexcept {
     return false;
 }
 
+int64_t IGLBlurMaterial::blurPasses(int64_t passes) const {
+    return std::clamp(passes, sc<int64_t>(1), sc<int64_t>(8));
+}
+
+float IGLBlurMaterial::blurSize(int64_t size, float strength) const {
+    return sc<float>(size) * strength;
+}
+
 int64_t IGLBlurMaterial::blurSizeForDamage(int64_t size) const {
     return size;
 }

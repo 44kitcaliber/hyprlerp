@@ -73,6 +73,7 @@ using namespace Hyprutils::String;
 #include "../../notification/NotificationOverlay.hpp"
 #include "../../render/Renderer.hpp"
 #include "../../render/OpenGL.hpp"
+#include "../../render/gl/blur/Liquid.hpp"
 #include "../../layout/space/Space.hpp"
 #include "../../layout/algorithm/Algorithm.hpp"
 #include "../../layout/algorithm/TiledAlgorithm.hpp"
@@ -2077,6 +2078,13 @@ static std::string reloadShaders(eHyprCtlOutputFormat format, std::string reques
         return format == FORMAT_JSON ? "{\"ok\": false}" : "error";
 }
 
+static std::string lumeLiquidStatsRequest(eHyprCtlOutputFormat format, std::string args) {
+    const uint64_t builds = Render::GL::liquidMaskBuildCount();
+    if (format == FORMAT_JSON)
+        return std::format(R"({{"mask_builds":{}}})", builds);
+    return std::format("mask_builds={}\n", builds);
+}
+
 template <typename F>
 static SCommand legacyCommand(std::string name, eCommandMatch match, F handler) {
     return SCommand{
@@ -2113,6 +2121,7 @@ void IPC::Socket1::registerBuiltinCommands(CSocket1& socket) {
     socket.registerCommand(legacyCommand("submap", COMMAND_MATCH_EXACT, submapRequest));
     socket.registerCommand(legacyCommand("status", COMMAND_MATCH_EXACT, statusRequest));
     socket.registerCommand(legacyCommand("deprecated-config", COMMAND_MATCH_EXACT, deprecatedConfigRequest));
+    socket.registerCommand(legacyCommand("lume-liquid-stats", COMMAND_MATCH_EXACT, lumeLiquidStatsRequest));
 
     socket.registerCommand(legacyCommand("reloadshaders", COMMAND_MATCH_PREFIX, reloadShaders));
     socket.registerCommand(legacyCommand("monitors", COMMAND_MATCH_PREFIX, monitorsRequest));

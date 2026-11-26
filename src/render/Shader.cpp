@@ -277,6 +277,32 @@ void CShader::getUniformLocations() {
     m_uniformLocations[SHADER_HAZE_INTENSITY]              = getUniform("hazeIntensity");
     m_uniformLocations[SHADER_HAZE_IRIDESCENCE]            = getUniform("hazeIridescence");
     m_uniformLocations[SHADER_HAZE_TRANSFER_FUNCTION]      = getUniform("hazeTransferFunction");
+    m_uniformLocations[SHADER_LIQUID_KEY]                  = getUniform("liquidKey");
+    m_uniformLocations[SHADER_LIQUID_SDF]                  = getUniform("liquidSdf");
+    m_uniformLocations[SHADER_LIQUID_SDF_RECT]             = getUniform("liquidSdfRect");
+    m_uniformLocations[SHADER_LIQUID_BEZEL]                = getUniform("liquidBezel");
+    m_uniformLocations[SHADER_LIQUID_THICKNESS]            = getUniform("liquidThickness");
+    m_uniformLocations[SHADER_LIQUID_DISPERSION]           = getUniform("liquidDispersion");
+    m_uniformLocations[SHADER_LIQUID_TINT]                 = getUniform("liquidTint");
+    m_uniformLocations[SHADER_LIQUID_TINT_COLOR]           = getUniform("liquidTintColor");
+    m_uniformLocations[SHADER_LIQUID_SATURATION]           = getUniform("liquidSaturation");
+    m_uniformLocations[SHADER_LIQUID_DARK]                 = getUniform("liquidDark");
+    m_uniformLocations[SHADER_LIQUID_RIM]                  = getUniform("liquidRim");
+    m_uniformLocations[SHADER_LIQUID_GRAIN]                = getUniform("liquidGrain");
+    m_uniformLocations[SHADER_LIQUID_STRENGTH]             = getUniform("liquidStrength");
+    m_uniformLocations[SHADER_LIQUID_LIGHT_DIR]            = getUniform("liquidLightDir");
+    m_uniformLocations[SHADER_LIQUID_POINTER]              = getUniform("liquidPointer");
+    m_uniformLocations[SHADER_LIQUID_UV_PER_TEXEL]         = getUniform("uvPerTexel");
+    m_uniformLocations[SHADER_LIQUID_MASK_PADDING]         = getUniform("maskPadding");
+    m_uniformLocations[SHADER_LIQUID_ALPHA_THRESHOLD]      = getUniform("alphaThreshold");
+    m_uniformLocations[SHADER_LIQUID_COVERAGE_ALPHA]       = getUniform("coverageAlpha");
+    m_uniformLocations[SHADER_LIQUID_SEED_TEX]             = getUniform("seedTex");
+    m_uniformLocations[SHADER_LIQUID_MASK_SIZE]            = getUniform("maskSize");
+    m_uniformLocations[SHADER_LIQUID_JUMP_STEP]            = getUniform("jumpStep");
+    m_uniformLocations[SHADER_LIQUID_TEXEL_SCALE]          = getUniform("texelScale");
+    m_uniformLocations[SHADER_LIQUID_MAX_DISTANCE]         = getUniform("maxDistance");
+    m_uniformLocations[SHADER_LIQUID_DIST_TEX]             = getUniform("distTex");
+    m_uniformLocations[SHADER_LIQUID_DIRECTION]            = getUniform("direction");
     m_uniformLocations[SHADER_POINTER]                     = getUniform("pointer_position");
     m_uniformLocations[SHADER_POINTER_SHAPE]               = getUniform("pointer_shape");
     m_uniformLocations[SHADER_POINTER_SWITCH_TIME]         = getUniform("pointer_switch_time");
@@ -353,6 +379,23 @@ void CShader::setUniformInt(eShaderUniform location, GLint v0) {
     cached = v0;
 
     GLCALL(glUniform1i(m_uniformLocations[location], v0));
+}
+
+void CShader::setUniformInt2(eShaderUniform location, GLint v0, GLint v1) {
+    if (m_uniformLocations.at(location) == -1)
+        return;
+
+    auto& cached = uniformStatus.at(location);
+
+    if (cached.index() != 0) {
+        const auto val = std::get<std::array<GLint, 2>>(cached);
+        if (val[0] == v0 && val[1] == v1)
+            return;
+    }
+
+    cached = std::array<GLint, 2>{v0, v1};
+
+    GLCALL(glUniform2i(m_uniformLocations[location], v0, v1));
 }
 
 void CShader::setUniformFloat(eShaderUniform location, GLfloat v0) {

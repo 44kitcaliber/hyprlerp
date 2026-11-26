@@ -6,6 +6,7 @@
 #include <render/gl/blur/FluidJar.hpp>
 #include <render/gl/blur/HeatShimmer.hpp>
 #include <render/gl/blur/Haze.hpp>
+#include <render/gl/blur/Liquid.hpp>
 #include <render/gl/blur/Prism.hpp>
 #include <render/gl/blur/Ripple.hpp>
 #include <render/gl/blur/Water.hpp>
@@ -292,4 +293,69 @@ TEST(FluidJar, WallVelocityRejectsInvalidIntervalsAndClampsSpikes) {
     EXPECT_FLOAT_EQ(velocity[1], 1.25F);
 
     EXPECT_EQ(fluidJarWallVelocities({0, 0, 800, 600}, {10, 0, 800, 600}, {200, 150}, 1.F / 60.F, 0.F), (std::array<float, 4>{}));
+}
+
+TEST(BlurDamage, LiquidPassCountAndKawaseSizes) {
+    EXPECT_EQ(liquidBlurPasses(0.F), 1);
+    EXPECT_EQ(liquidBlurPasses(4.F), 1);
+    EXPECT_EQ(liquidBlurPasses(8.F), 1);
+    EXPECT_EQ(liquidBlurPasses(16.F), 2);
+    EXPECT_EQ(liquidBlurPasses(32.F), 3);
+    EXPECT_EQ(liquidBlurPasses(100.F), 5);
+    EXPECT_EQ(liquidBlurPasses(1000.F), 6);
+
+    EXPECT_EQ(liquidBlurSizeForDamage(0.F), 0);
+    EXPECT_EQ(liquidBlurSizeForDamage(4.F), 2);
+    EXPECT_EQ(liquidBlurSizeForDamage(8.F), 4);
+    EXPECT_EQ(liquidBlurSizeForDamage(12.F), 3);
+    EXPECT_EQ(liquidBlurSizeForDamage(16.F), 4);
+
+    EXPECT_FLOAT_EQ(liquidBlurSize(4.F, 1, 1.F), 2.F);
+    EXPECT_FLOAT_EQ(liquidBlurSize(4.F, 1, 0.5F), 1.F);
+    EXPECT_FLOAT_EQ(liquidBlurSize(4.F, 1, 0.F), 0.F);
+    EXPECT_FLOAT_EQ(liquidBlurSize(16.F, 2, 1.F), 4.F);
+}
+
+TEST(BlurDamage, LiquidSampleRadiusAndDamageReach) {
+    EXPECT_FLOAT_EQ(liquidSampleRadius(0.F, 38.F, 0.5F), 0.F);
+    EXPECT_FLOAT_EQ(liquidSampleRadius(-1.F, 38.F, 0.5F), 0.F);
+    EXPECT_FLOAT_EQ(liquidSampleRadius(1.F, 0.F, 0.F), 2.F);
+    EXPECT_FLOAT_EQ(liquidSampleRadius(1.F, 38.F, 0.06F), 268.F);
+    EXPECT_FLOAT_EQ(liquidSampleRadius(1.F, 38.F, 5.F), 336.F);
+
+    EXPECT_FLOAT_EQ(liquidDamageRadius(4.F, 0.F, 38.F, 0.06F), dualKawaseDamageRadius(2, 1));
+    EXPECT_FLOAT_EQ(liquidDamageRadius(4.F, 1.F, 38.F, 0.06F), dualKawaseDamageRadius(2, 1) + 268.F);
+}
+
+TEST(BlurDamage, LiquidBezelReachAndSdfGeometry) {
+    EXPECT_FLOAT_EQ(liquidMaxDistance(26.F), 26.F * 1.45F * 1.4F);
+    EXPECT_FLOAT_EQ(liquidMaxDistance(0.F), 1.F * 1.45F * 1.4F);
+
+    const auto geom = computeLiquidSdfGeometry({10.0, 20.0, 400.0, 250.0});
+    EXPECT_FLOAT_EQ(geom.texelPx, 1.F);
+    EXPECT_EQ(geom.maskSize, Vector2D(412, 262));
+    EXPECT_EQ(geom.sdfRect, CBox(4.0, 14.0, 412.0, 262.0));
+    EXPECT_EQ(liquidJfaInitialStep(48.F, geom.texelPx), 32);
+
+    const auto large = computeLiquidSdfGeometry({0.0, 0.0, 5000.0, 1000.0});
+    EXPECT_FLOAT_EQ(large.texelPx, 3.F);
+    EXPECT_LE(large.maskSize.x, sc<double>(LIQUID_SDF_MAX_TEXELS));
+}
+
+TEST(BlurDamage, LiquidSizeScaleAndInteractiveLight) {
+    EXPECT_FLOAT_EQ(liquidSizeScale({0, 0, 1920, 28}), 0.45F);
+    EXPECT_FLOAT_EQ(liquidSizeScale({0, 0, 600, 90}), 0.5F);
+    EXPECT_FLOAT_EQ(liquidSizeScale({0, 0, 600, 400}), 1.0F);
+    EXPECT_FLOAT_EQ(liquidSizeScale({0, 0, 0, 0}), 1.0F);
+
+    const CBox rect      = {100.0, 100.0, 400.0, 300.0};
+    const auto ambient   = liquidLightDirection(rect, {0.0, 0.0}, false);
+    const auto rightSide = liquidLightDirection(rect, {500.0, 100.0}, true);
+    const auto lowPtr    = liquidLightDirection(rect, {300.0, 450.0}, true);
+
+    EXPECT_NEAR(std::hypot(ambient.x, ambient.y), 1.0, 1e-4);
+    EXPECT_NEAR(std::hypot(rightSide.x, rightSide.y), 1.0, 1e-4);
+    EXPECT_NEAR(std::hypot(lowPtr.x, lowPtr.y), 1.0, 1e-4);
+    EXPECT_GT(rightSide.x, ambient.x);
+    EXPECT_LE(lowPtr.y, -0.25);
 }

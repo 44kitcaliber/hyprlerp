@@ -9,6 +9,7 @@
 #include "../../managers/SeatManager.hpp"
 #include "../../animation/AnimationManager.hpp"
 #include "../../render/Renderer.hpp"
+#include "../../render/blur/Provider.hpp"
 #include "../../config/shared/animation/AnimationTree.hpp"
 #include "../../config/ConfigValue.hpp"
 #include "../../output/Monitor.hpp"
@@ -76,7 +77,8 @@ void CLayerSurface::registerCallbacks() {
     });
 }
 
-CLayerSurface::CLayerSurface(SP<CLayerShellResource> resource_) : IView(CWLSurface::create()), m_layerSurface(resource_), m_animationController(this), m_alpha(LS_ALPHA_LAST) {
+CLayerSurface::CLayerSurface(SP<CLayerShellResource> resource_) :
+    IView(CWLSurface::create()), m_layerSurface(resource_), m_animationController(this), m_liquidMaskCache(makeShared<Render::SLiquidMaskCache>()), m_alpha(LS_ALPHA_LAST) {
     m_listeners.commit   = m_layerSurface->m_events.commit.listen([this] { onCommit(); });
     m_listeners.map      = m_layerSurface->m_events.map.listen([this] { onMap(); });
     m_listeners.unmap    = m_layerSurface->m_events.unmap.listen([this] { onUnmap(); });
@@ -153,6 +155,10 @@ void CLayerSurface::onDestroy() {
     if (PMONITOR) {
         g_pHyprRenderer->arrangeLayersForMonitor(PMONITOR->m_id);
         PMONITOR->m_scheduledRecalc = true;
+
+        // and damage
+        CBox geomFixed = {m_geometry.x + PMONITOR->m_position.x, m_geometry.y + PMONITOR->m_position.y, m_geometry.width, m_geometry.height};
+        g_pHyprRenderer->damageBox(geomFixed);
     }
 
     m_layerSurface.reset();
@@ -227,6 +233,9 @@ void CLayerSurface::onMap() {
 
     m_position = Vector2D(m_geometry.x, m_geometry.y);
 
+    CBox geomFixed = {m_geometry.x + PMONITOR->m_position.x, m_geometry.y + PMONITOR->m_position.y, m_geometry.width, m_geometry.height};
+    g_pHyprRenderer->damageBox(geomFixed);
+
     m_realPosition->setConfig(Config::animationTree()->getAnimationPropertyConfig("layersIn"));
     m_realSize->setConfig(Config::animationTree()->getAnimationPropertyConfig("layersIn"));
     m_alpha.get(LS_ALPHA_FADE)->setConfig(Config::animationTree()->getAnimationPropertyConfig("fadeLayersIn"));
@@ -275,6 +284,10 @@ void CLayerSurface::onUnmap() {
     Desktop::fadingOutState()->add(CLayerFadeout::create(m_self.lock(), SNAPSHOT, SOURCEALPHA));
 
     m_mapped = false;
+    if (m_liquidMaskCache) {
+        m_liquidMaskCache->valid = false;
+        m_liquidMaskCache->finalFB.reset();
+    }
     if (m_layerSurface && m_layerSurface->m_surface)
         m_layerSurface->m_surface->unmap();
 
@@ -293,6 +306,13 @@ void CLayerSurface::onUnmap() {
             g_pInputManager->refocus();
     } else if (Desktop::focusState()->surface() && Desktop::focusState()->surface() != m_wlSurface->resource())
         g_pSeatManager->setKeyboardFocus(Desktop::focusState()->surface());
+
+    CBox geomFixed = {m_geometry.x + PMONITOR->m_position.x, m_geometry.y + PMONITOR->m_position.y, m_geometry.width, m_geometry.height};
+    g_pHyprRenderer->damageBox(geomFixed);
+
+    geomFixed = {m_geometry.x + sc<int>(PMONITOR->m_position.x), m_geometry.y + sc<int>(PMONITOR->m_position.y), sc<int>(m_layerSurface->m_surface->m_current.size.x),
+                 sc<int>(m_layerSurface->m_surface->m_current.size.y)};
+    g_pHyprRenderer->damageBox(geomFixed);
 
     g_pInputManager->simulateMouseMovement();
 
@@ -317,6 +337,8 @@ void CLayerSurface::onCommit() {
 
     if (!PMONITOR)
         return;
+
+    ++m_commitRevision;
 
     if (m_layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND || m_layer == ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM)
         PMONITOR->m_blurFBDirty = true;
@@ -512,7 +534,7 @@ bool CLayerSurface::shouldBlur() const {
     if (surface && surface->m_hasBackgroundEffect)
         return !surface->m_blurRegion.empty();
 
-    return m_ruleApplicator->blur().valueOrDefault();
+    return m_ruleApplicator->blur().valueOrDefault() || m_ruleApplicator->liquid().valueOrDefault();
 }
 
 bool CLayerSurface::cantLockCursor() const {

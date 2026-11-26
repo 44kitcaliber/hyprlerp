@@ -66,6 +66,7 @@ namespace Render::GL {
 
         UP<IElementRenderer> m_elementRenderer;
         UP<IGLBlurProvider>  m_blur;
+        UP<IGLBlurProvider>  m_liquidBlur;
         CHyprSignalListener  m_preRenderListener;
 
         // FULL_FAKE and aborted draws share this backend's EGL command stream.

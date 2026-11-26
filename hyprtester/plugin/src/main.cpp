@@ -5,6 +5,7 @@
 #include <any>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <vector>
 #include <array>
 #include <tuple>
@@ -19,6 +20,8 @@
 #include <src/pointer/cursor/CursorManager.hpp>
 #include <src/render/pass/TexPassElement.hpp>
 #include <src/render/Texture.hpp>
+#include <src/render/gl/GLFramebuffer.hpp>
+#include <src/render/pass/PassElement.hpp>
 #include <src/pointer/PointerController.hpp>
 #include <src/managers/SeatManager.hpp>
 #include <src/managers/input/trackpad/TrackpadGestures.hpp>
@@ -290,6 +293,134 @@ static SDispatchResult armCursorRender(const std::string& name, int pixels) {
 }
 
 static SDispatchResult probeWorkspaceBackground(Render::CRenderContext& ctx, PHLMONITOR monitor, bool withWorkspace);
+
+static SDispatchResult renderMonitorNow(const std::string& name) {
+    const auto MONITOR = State::monitorState()->query().name(name).run();
+    if (!MONITOR || !MONITOR->m_enabled)
+        return {.success = false, .error = std::format("No enabled monitor named '{}'", name)};
+
+    g_pHyprRenderer->renderMonitor(MONITOR, false);
+    return {};
+}
+
+// The render pass runs after RENDER_LAST_MOMENT, so the monitor's pixels only
+// exist once every element before this one has drawn. This element is added
+// last and reads the row from the framebuffer the pass draws into.
+class CProbeRowPassElement : public IPassElement {
+  public:
+    CProbeRowPassElement(int yTop, int x0, int width, std::string* out, bool* done) : m_y(yTop), m_x(x0), m_width(width), m_out(out), m_done(done) {}
+
+    std::vector<UP<IPassElement>> draw(Render::CRenderContext& ctx) override {
+        auto FB = dynamicPointerCast<Render::GL::CGLFramebuffer>(ctx.m_data.mainFB ? ctx.m_data.mainFB : ctx.m_data.currentFB);
+        if (!FB || !FB->isAllocated() || m_x + m_width > sc<int>(FB->m_size.x))
+            return {};
+
+        // Hyprland framebuffers are stored top row first, so a monitor-pixel row is the GL row.
+        const int GL_Y = std::clamp(m_y, 0, sc<int>(FB->m_size.y) - 1);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, FB->getFBID());
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        std::vector<uint8_t> px(sc<size_t>(m_width) * 4);
+        glReadPixels(m_x, GL_Y, m_width, 1, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+
+        m_out->clear();
+        for (const auto B : px)
+            *m_out += std::format("{:02x}", B);
+        *m_done = true;
+        return {};
+    }
+
+    bool needsLiveBlur(Render::CRenderContext&) override {
+        return false;
+    }
+    bool needsPrecomputeBlur(Render::CRenderContext&) override {
+        return false;
+    }
+    const char* passName() override {
+        return "CProbeRowPassElement";
+    }
+    ePassElementType type() override {
+        return EK_CUSTOM;
+    }
+    bool undiscardable(Render::CRenderContext&) override {
+        return true;
+    }
+    std::optional<CBox> boundingBox(Render::CRenderContext& ctx) override {
+        return CBox{{}, ctx.m_data.pMonitor->m_transformedSize};
+    }
+
+  private:
+    int          m_y, m_x, m_width;
+    std::string* m_out;
+    bool*        m_done;
+};
+
+static SDispatchResult probeRow(const std::string& name, int yTop, int x0, int width, std::string& out) {
+    const auto MONITOR = State::monitorState()->query().name(name).run();
+    if (!MONITOR || !MONITOR->m_enabled)
+        return {.success = false, .error = std::format("No enabled monitor named '{}'", name)};
+    if (width <= 0 || x0 < 0)
+        return {.success = false, .error = "Invalid probe rectangle"};
+
+    bool done     = false;
+    bool injected = false;
+    auto listener = Event::bus()->m_events.render.stage.listen([&](Event::SRenderStageEvent event) {
+        if (injected || event.stage != RENDER_LAST_MOMENT || event.monitor != MONITOR || !event.context)
+            return;
+        injected = true;
+        event.context->get().m_pass.add(makeUnique<CProbeRowPassElement>(yTop, x0, width, &out, &done));
+    });
+
+    MONITOR->addDamage(CBox{0, 0, MONITOR->m_transformedSize.x, MONITOR->m_transformedSize.y});
+    g_pHyprRenderer->renderMonitor(MONITOR, false);
+    if (!done)
+        return {.success = false, .error = "Probe could not read the rendered monitor"};
+
+    return {};
+}
+
+static int luaResult(lua_State* L, const SDispatchResult& result);
+
+// /eval only reports ok or an error, never a Lua return value, so probed rows
+// are kept here under a label and compared by expect_probe_diff.
+static std::map<std::string, std::string> g_probedRows;
+
+static int                                luaProbeRow(lua_State* L) {
+    const auto  NAME  = std::string{luaL_checkstring(L, 1)};
+    const int   Y     = sc<int>(luaL_checkinteger(L, 2));
+    const int   X     = sc<int>(luaL_checkinteger(L, 3));
+    const int   WIDTH = sc<int>(luaL_checkinteger(L, 4));
+    const auto  LABEL = std::string{luaL_checkstring(L, 5)};
+    std::string out;
+    const auto  RESULT = probeRow(NAME, Y, X, WIDTH, out);
+    if (!RESULT.success)
+        return luaResult(L, RESULT);
+    g_probedRows[LABEL] = out;
+    return 0;
+}
+
+// Fails unless the mean absolute RGB difference (0-255) of two probed rows
+// exceeds the minimum; the error text carries the measured value.
+static int luaExpectProbeDiff(lua_State* L) {
+    const auto A   = g_probedRows[luaL_checkstring(L, 1)];
+    const auto B   = g_probedRows[luaL_checkstring(L, 2)];
+    const auto MIN = luaL_checknumber(L, 3);
+    if (A.empty() || A.size() != B.size() || A.size() % 8 != 0)
+        return luaResult(L, {.success = false, .error = std::format("probe rows missing or of different size ({} vs {} hex chars)", A.size(), B.size())});
+
+    auto   byteAt = [](const std::string& s, size_t i) { return std::stoi(s.substr(i * 2, 2), nullptr, 16); };
+    double sum    = 0;
+    size_t n      = 0;
+    for (size_t px = 0; px < A.size() / 8; ++px)
+        for (size_t c = 0; c < 3; ++c) {
+            sum += std::abs(byteAt(A, px * 4 + c) - byteAt(B, px * 4 + c));
+            ++n;
+        }
+    const double MEAN = sum / n;
+    if (MEAN <= MIN)
+        return luaResult(L,
+                         {.success = false, .error = std::format("probe rows differ by {:.2f}, expected more than {:.2f} [{} / {}]", MEAN, MIN, A.substr(0, 48), B.substr(0, 48))});
+    return 0;
+}
 
 static SDispatchResult armMonitorRenderRecording(const std::string& name, std::optional<bool> workspaceProbe = std::nullopt) {
     g_monitorRenderRecording.reset();
@@ -1610,6 +1741,10 @@ static int luaExpectWorkspaceRenameEvent(lua_State* L) {
     return luaResult(L, ::expectWorkspaceRenameEvent(luaL_checkstring(L, 1), luaL_checkstring(L, 2)));
 }
 
+static int luaRenderMonitorNow(lua_State* L) {
+    return luaResult(L, ::renderMonitorNow(luaL_checkstring(L, 1)));
+}
+
 static int luaArmMonitorRenderRecording(lua_State* L) {
     std::optional<bool> workspaceProbe;
     if (lua_gettop(L) > 1) {
@@ -1858,8 +1993,7 @@ static int luaExpectEdgeTilePreview(lua_State* L) {
     return luaResult(L, {.success = HAS == EXPECT, .error = EXPECT ? "Expected an edge-tiling preview" : "Expected no edge-tiling preview"});
 }
 
-// the edge-tiling preview is animated. goalAlpha is where its alpha is heading, drawn whether it
-// would be drawn right now (current alpha above 0); the renderer skips it otherwise.
+// goalAlpha is where the animated preview alpha is heading, drawn whether it would be drawn now (alpha above 0)
 static int luaExpectEdgeTilePreviewState(lua_State* L) {
     const float GOAL_ALPHA = luaL_checknumber(L, 1);
     const bool  DRAWN      = lua_toboolean(L, 2);
@@ -1991,6 +2125,9 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     addLuaFn("expect_window_at_workspace", ::luaExpectWindowAtWorkspace);
     addLuaFn("expect_workspace_rename_event", ::luaExpectWorkspaceRenameEvent);
     addLuaFn("arm_monitor_render_recording", ::luaArmMonitorRenderRecording);
+    addLuaFn("render_monitor", ::luaRenderMonitorNow);
+    addLuaFn("probe_row", ::luaProbeRow);
+    addLuaFn("expect_probe_diff", ::luaExpectProbeDiff);
     addLuaFn("check_monitor_render_recording", ::luaCheckMonitorRenderRecording);
     addLuaFn("reset_monitor_render_recording", ::luaResetMonitorRenderRecording);
     addLuaFn("arm_popup_opacity", ::luaArmPopupOpacity);
@@ -2075,6 +2212,7 @@ APICALL EXPORT void PLUGIN_EXIT() {
     restoreCursorFixture();
     g_popupRenderRecording.reset();
     g_monitorRenderRecording.reset();
+    g_probedRows.clear();
     removeKeyboardEventRecorder("");
     g_keyboardEventRecorder.reset();
     g_mouse->destroy();

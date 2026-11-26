@@ -159,6 +159,7 @@ namespace Render::GL {
             int                    round            = 0;
             float                  roundingPower    = 2.F;
             bool                   blurProportional = false;
+            bool                   liquidUnblend    = false;
             bool                   discardActive    = false;
             bool                   allowCustomUV    = false;
             bool                   allowDim         = true;

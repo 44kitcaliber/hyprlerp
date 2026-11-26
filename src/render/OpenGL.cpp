@@ -58,6 +58,7 @@
 #include <cstring>
 #include "./shaders/Shaders.hpp"
 #include "ShaderLoader.hpp"
+#include "ShaderManifest.hpp"
 #include "Texture.hpp"
 #include "gl/GLFramebuffer.hpp"
 #include "gl/GLTexture.hpp"
@@ -944,47 +945,6 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
     }
 }
 
-static const std::vector<std::string> SHADER_INCLUDES = {
-    "defines.h",       "constants.h",      "cm_helpers.glsl", "rounding.glsl", "CM.glsl",         "tonemap.glsl",     "gain.glsl",     "border.glsl",      "shadow.glsl",
-    "inner_glow.glsl", "blurprepare.glsl", "blur1.glsl",      "blur2.glsl",    "blurFinish.glsl", "motion_blur.glsl", "gradient.glsl", "glassFinish.glsl", "fluidJar.glsl",
-};
-
-// order matters, see ePreparedFragmentShader
-const std::array<std::string, SH_FRAG_LAST> FRAG_SHADERS = {
-    "quad.frag",
-    "passthru.frag",
-    "rgbamatte.frag",
-    "ext.frag",
-    "blur1.frag",
-    "blur2.frag",
-    "blurprepare.frag",
-    "blurfinish.frag",
-    "shadow.frag",
-    "inner_glow.frag",
-    "surface.frag",
-    "border.frag",
-    "glitch.frag",
-    "frostfinish.frag",
-    "ripplefinish.frag",
-    "dropsfinish.frag",
-    "waterstep.frag",
-    "waterfinish.frag",
-    "fluidjarinit.frag",
-    "fluidjarstep.frag",
-    "fluidjargraph.frag",
-    "fluidjartrack.frag",
-    "fluidjarvisual.frag",
-    "fluidjarresample.frag",
-    "fluidjarhistoryresample.frag",
-    "fluidjartrackingresample.frag",
-    "fluidjarfinish.frag",
-    "prismfinish.frag",
-    "heatshimmerfinish.frag",
-    "acrylicfinish.frag",
-    "aurorafinish.frag",
-    "hazefinish.frag",
-};
-
 bool CHyprOpenGLImpl::initShaders(const std::string& path) {
     auto              shaders = makeShared<SPreparedShaders>();
     static const auto PCM     = CConfigValue<Config::INTEGER>("render:cm_enabled");
@@ -1551,6 +1511,14 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
 
     shader->setUniformFloat(SHADER_ALPHA, alpha);
 
+    static auto PLIQUIDENABLED    = CConfigValue<Config::INTEGER>("decoration:lume_liquid:enabled");
+    static auto PLIQUIDSHAPECOLOR = CConfigValue<Config::INTEGER>("decoration:lume_liquid:shape_color");
+    if (data.liquidUnblend && *PLIQUIDENABLED) {
+        const auto keyCol = CHyprColor(*PLIQUIDSHAPECOLOR);
+        shader->setUniformFloat4(SHADER_LIQUID_KEY, sc<float>(keyCol.r * keyCol.a), sc<float>(keyCol.g * keyCol.a), sc<float>(keyCol.b * keyCol.a), sc<float>(keyCol.a));
+    } else
+        shader->setUniformFloat4(SHADER_LIQUID_KEY, 0.F, 0.F, 0.F, 0.F);
+
     if (shaderFeatures & SH_FEAT_BLUR) {
         const auto BLURUV = resolveBlurUV(newBox, data.blurredBG->m_size);
 
@@ -1986,6 +1954,7 @@ void CHyprOpenGLImpl::renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITex
                               .round            = data.round,
                               .roundingPower    = data.roundingPower,
                               .blurProportional = *PPROPORTIONAL,
+                              .liquidUnblend    = data.liquidUnblend,
                               .discardActive    = SHADERBLEND && NEEDS_STENCIL,
                               .allowCustomUV    = true,
                               .allowDim         = true,

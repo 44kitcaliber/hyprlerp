@@ -22,10 +22,10 @@ TEST(Config, blurVariantsMatchRendererTypes) {
 
     EXPECT_EQ(INT_VALUE->defaultVal(), sc<Config::INTEGER>(eBlurType::BLUR_DUAL_KAWASE));
     EXPECT_EQ(*INT_VALUE->m_min, sc<Config::INTEGER>(eBlurType::BLUR_DUAL_KAWASE));
-    EXPECT_EQ(*INT_VALUE->m_max, sc<Config::INTEGER>(eBlurType::BLUR_HAZE));
+    EXPECT_EQ(*INT_VALUE->m_max, sc<Config::INTEGER>(eBlurType::BLUR_LIQUID));
 
     const auto& MAP = *INT_VALUE->m_map;
-    EXPECT_EQ(MAP.size(), 11);
+    EXPECT_EQ(MAP.size(), 12);
     EXPECT_EQ(MAP.at("kawase"), sc<Config::INTEGER>(eBlurType::BLUR_DUAL_KAWASE));
     EXPECT_EQ(MAP.at("frost"), sc<Config::INTEGER>(eBlurType::BLUR_FROST));
     EXPECT_FALSE(MAP.contains("fluted"));
@@ -39,6 +39,7 @@ TEST(Config, blurVariantsMatchRendererTypes) {
     EXPECT_EQ(MAP.at("acrylic"), sc<Config::INTEGER>(eBlurType::BLUR_ACRYLIC));
     EXPECT_EQ(MAP.at("aurora"), sc<Config::INTEGER>(eBlurType::BLUR_AURORA));
     EXPECT_EQ(MAP.at("haze"), sc<Config::INTEGER>(eBlurType::BLUR_HAZE));
+    EXPECT_EQ(MAP.at("liquid"), sc<Config::INTEGER>(eBlurType::BLUR_LIQUID));
     EXPECT_EQ(INT_VALUE->refreshBits(), Config::Supplementary::REFRESH_BLUR_FB);
 }
 
@@ -239,6 +240,78 @@ TEST(Config, fluidJarSettingsAreBounded) {
     };
 
     for (const auto& setting : SETTINGS) {
+        const auto VALUE = std::ranges::find_if(CONFIG_VALUES, [&setting](const auto& value) { return std::string_view{value->name()} == setting.name; });
+        ASSERT_NE(VALUE, CONFIG_VALUES.end());
+
+        const auto FLOAT_VALUE = dynamicPointerCast<CFloatValue>(*VALUE);
+        ASSERT_TRUE(FLOAT_VALUE);
+        ASSERT_TRUE(FLOAT_VALUE->m_min.has_value());
+        ASSERT_TRUE(FLOAT_VALUE->m_max.has_value());
+
+        EXPECT_FLOAT_EQ(FLOAT_VALUE->defaultVal(), setting.defaultValue);
+        EXPECT_FLOAT_EQ(*FLOAT_VALUE->m_min, setting.min);
+        EXPECT_FLOAT_EQ(*FLOAT_VALUE->m_max, setting.max);
+        EXPECT_EQ(FLOAT_VALUE->refreshBits(), Config::Supplementary::REFRESH_BLUR_FB);
+    }
+}
+
+TEST(Config, lumeLiquidSettingsAreBounded) {
+    struct SLiquidBoolSetting {
+        std::string_view name;
+        bool             defaultValue;
+    };
+
+    constexpr std::array BOOL_SETTINGS = {
+        SLiquidBoolSetting{"decoration:lume_liquid:enabled", false},
+        SLiquidBoolSetting{"decoration:lume_liquid:dark", true},
+    };
+
+    for (const auto& setting : BOOL_SETTINGS) {
+        const auto VALUE = std::ranges::find_if(CONFIG_VALUES, [&setting](const auto& value) { return std::string_view{value->name()} == setting.name; });
+        ASSERT_NE(VALUE, CONFIG_VALUES.end());
+
+        const auto BOOL_VALUE = dynamicPointerCast<CBoolValue>(*VALUE);
+        ASSERT_TRUE(BOOL_VALUE);
+        EXPECT_EQ(BOOL_VALUE->defaultVal(), setting.defaultValue);
+        EXPECT_EQ(BOOL_VALUE->refreshBits(), Config::Supplementary::REFRESH_BLUR_FB);
+    }
+
+    struct SLiquidColorSetting {
+        std::string_view name;
+        int64_t          defaultValue;
+    };
+
+    constexpr std::array COLOR_SETTINGS = {
+        SLiquidColorSetting{"decoration:lume_liquid:shape_color", 0x3D808080},
+        SLiquidColorSetting{"decoration:lume_liquid:tint_color", 0xFF17171A},
+    };
+
+    for (const auto& setting : COLOR_SETTINGS) {
+        const auto VALUE = std::ranges::find_if(CONFIG_VALUES, [&setting](const auto& value) { return std::string_view{value->name()} == setting.name; });
+        ASSERT_NE(VALUE, CONFIG_VALUES.end());
+
+        const auto COLOR_VALUE = dynamicPointerCast<CColorValue>(*VALUE);
+        ASSERT_TRUE(COLOR_VALUE);
+        EXPECT_EQ(COLOR_VALUE->defaultVal(), setting.defaultValue);
+        EXPECT_EQ(COLOR_VALUE->refreshBits(), Config::Supplementary::REFRESH_BLUR_FB);
+    }
+
+    struct SLiquidFloatSetting {
+        std::string_view name;
+        float            defaultValue;
+        float            min;
+        float            max;
+    };
+
+    constexpr std::array FLOAT_SETTINGS = {
+        SLiquidFloatSetting{"decoration:lume_liquid:strength", 1.0F, 0.F, 1.F},       SLiquidFloatSetting{"decoration:lume_liquid:rim", 0.45F, 0.F, 2.F},
+        SLiquidFloatSetting{"decoration:lume_liquid:bezel_width", 26.0F, 1.F, 256.F}, SLiquidFloatSetting{"decoration:lume_liquid:thickness", 38.0F, 0.F, 64.F},
+        SLiquidFloatSetting{"decoration:lume_liquid:dispersion", 0.06F, 0.F, 0.5F},   SLiquidFloatSetting{"decoration:lume_liquid:blur", 4.0F, 0.F, 100.F},
+        SLiquidFloatSetting{"decoration:lume_liquid:tint", 0.35F, 0.F, 1.F},          SLiquidFloatSetting{"decoration:lume_liquid:saturation", 1.25F, 0.F, 2.F},
+        SLiquidFloatSetting{"decoration:lume_liquid:grain", 0.0F, 0.F, 0.5F},
+    };
+
+    for (const auto& setting : FLOAT_SETTINGS) {
         const auto VALUE = std::ranges::find_if(CONFIG_VALUES, [&setting](const auto& value) { return std::string_view{value->name()} == setting.name; });
         ASSERT_NE(VALUE, CONFIG_VALUES.end());
 

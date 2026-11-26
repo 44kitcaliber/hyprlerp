@@ -15,11 +15,28 @@ namespace Render {
         float roundingPower = 2.F;
     };
 
+    struct SLiquidMaskCache {
+        SP<IFramebuffer> finalFB;
+        CBox             renderBox;
+        CBox             sdfRect;
+        float            maxDistance    = 0.F;
+        float            alphaThreshold = 0.06F;
+        float            coverageAlpha  = 1.F;
+        uint64_t         commitRevision = 0;
+        bool             valid          = false;
+    };
+
     struct SBlurContext {
         std::optional<CBox>               patternBox;
         PHLWINDOWREF                      owner;
         std::optional<SBlurShape>         shape;
         Render::SWindowRenderPresentation workspacePresentation;
+        bool                              liquid = false;
+        SP<SLiquidMaskCache>              liquidMaskCache;
+        SP<ITexture>                      liquidSurfaceTex;
+        CBox                              liquidBox;
+        float                             liquidIgnoreAlpha = 0.06F;
+        uint64_t                          liquidCommitRev   = 0;
     };
 
     enum class eBlurType : uint8_t {
@@ -34,6 +51,7 @@ namespace Render {
         BLUR_ACRYLIC      = 8,
         BLUR_AURORA       = 9,
         BLUR_HAZE         = 10,
+        BLUR_LIQUID       = 11,
     };
 
     // "Jaki kurwa provident????"

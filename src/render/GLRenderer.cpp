@@ -358,6 +358,12 @@ void CHyprGLRenderer::drawGlow(CRenderContext& ctx, const CBox& box, int round, 
 }
 
 SP<IFramebuffer> CHyprGLRenderer::blurFramebuffer(CRenderContext& ctx, SP<IFramebuffer> source, float strength, const CRegion& originalDamage, const SBlurContext& context) {
+    if (context.liquid) {
+        if (!m_liquidBlur)
+            m_liquidBlur = createBlurProvider(eBlurType::BLUR_LIQUID, *g_pHyprOpenGL);
+        return m_liquidBlur->blur(ctx, source, strength, originalDamage, context);
+    }
+
     RASSERT(m_blur, "Cannot blur without a blur provider");
     return m_blur->blur(ctx, source, strength, originalDamage, context);
 }
@@ -374,6 +380,14 @@ void CHyprGLRenderer::refreshBlurProvider() {
 
 void CHyprGLRenderer::expandBlurDamage(CRegion& damage, float multiplier) const {
     RASSERT(m_blur, "Cannot expand blur damage without a blur provider");
+    if (m_liquidBlur) {
+        CRegion liquidDamage = damage.copy();
+        m_liquidBlur->expandDamage(liquidDamage, multiplier);
+        m_blur->expandDamage(damage, multiplier);
+        damage.add(liquidDamage);
+        return;
+    }
+
     m_blur->expandDamage(damage, multiplier);
 }
 

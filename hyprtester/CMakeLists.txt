@@ -114,6 +114,7 @@ protocolnew("${HYPRLAND_PROTOCOLS}/protocols" "hyprland-toplevel-export-v1" true
 protocolnew("${HYPRLAND_PROTOCOLS}/protocols" "hyprland-global-shortcuts-v1" true)
 protocolnew("../protocols" "wlr-screencopy-unstable-v1" true)
 protocolnew("../protocols" "kde-server-decoration" true)
+protocolnew("../protocols" "wlr-layer-shell-unstable-v1" true)
 
 clientNew("pointer-warp" PROTOS "pointer-warp-v1" "xdg-shell")
 clientNew("pointer-constraints" PROTOS "pointer-constraints-unstable-v1" "xdg-shell")
@@ -135,3 +136,4 @@ clientNew("xdg-geometry" PROTOS "xdg-shell" "wlr-screencopy-unstable-v1" "fracti
 clientNew("xdg-slow-resize" PROTOS "xdg-shell" "xdg-decoration-unstable-v1" "wlr-screencopy-unstable-v1" "viewporter")
 clientNew("kde-decoration" PROTOS "xdg-shell" "kde-server-decoration")
 clientNew("global-shortcut" PROTOS "hyprland-global-shortcuts-v1")
+clientNew("liquid-layer" PROTOS "wlr-layer-shell-unstable-v1" "xdg-shell")

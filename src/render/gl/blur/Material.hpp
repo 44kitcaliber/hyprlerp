@@ -29,6 +29,8 @@ namespace Render::GL {
         virtual eBlurType                 type() const noexcept         = 0;
         virtual SBlurMaterialRequirements requirements() const noexcept = 0;
         virtual bool                      isAnimated(CRenderContext& ctx) const noexcept;
+        virtual int64_t                   blurPasses(int64_t passes) const;
+        virtual float                     blurSize(int64_t size, float strength) const;
         virtual int64_t                   blurSizeForDamage(int64_t size) const;
         virtual float                     sampleRadius() const;
         void                              prepareForFrame(CRenderContext& ctx, const SBlurMaterialContext& context);

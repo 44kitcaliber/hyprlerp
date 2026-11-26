@@ -3,8 +3,12 @@
 #include "tests.hpp"
 #include "../../shared.hpp"
 #include "../../hyprctlCompat.hpp"
+#include "../clients/build.hpp"
 #include <chrono>
+#include <csignal>
+#include <cstdio>
 #include <format>
+#include <print>
 #include <string_view>
 #include <thread>
 #include <hyprutils/os/Process.hpp>
@@ -84,6 +88,118 @@ TEST_CASE(plugin_layerrules) {
     Tests::waitUntilLayersN(2);
 
     OK(getFromSocket("/eval hl.plugin.test.check_layer_rule()"));
+}
+
+static uint64_t liquidMaskBuilds() {
+    const auto REPLY = getFromSocket("/lume-liquid-stats");
+    const auto POS   = REPLY.find("mask_builds=");
+    if (POS == std::string::npos)
+        return 0;
+    try {
+        return std::stoull(REPLY.substr(POS + std::string_view{"mask_builds="}.size()));
+    } catch (std::exception&) { return 0; }
+}
+
+struct SLayerBox {
+    int x = 0, y = 0, w = 400, h = 200;
+};
+
+static SLayerBox liquidLayerBox() {
+    const auto LAYERS = getFromSocket("/layers");
+    const auto NS     = LAYERS.find("namespace: liquid-test");
+    if (NS == std::string::npos)
+        return {};
+    const auto XY = LAYERS.rfind("xywh:", NS);
+    if (XY == std::string::npos)
+        return {};
+    SLayerBox box;
+    std::sscanf(LAYERS.c_str() + XY, "xywh: %d %d %d %d", &box.x, &box.y, &box.w, &box.h);
+    return box;
+}
+
+TEST_CASE(liquidLayerRuleAndMaskCache) {
+    CProcess client(std::format("{}/liquid-layer", binaryDir), {});
+    client.addEnv("WAYLAND_DISPLAY", WLDISPLAY);
+
+    CScopeGuard cleanup([&] {
+        if (Tests::processAlive(client.pid()))
+            kill(client.pid(), SIGKILL);
+        EXPECT(Tests::killAllLayers(), true);
+        getFromSocket("/eval hl.config({ decoration = { lume_liquid = { enabled = false, strength = 1 } } })");
+    });
+
+    OK(getFromSocket("/eval hl.monitor({ output = 'HEADLESS-2', mode = '1920x1080@60', position = '0x0', scale = 1.5 })"));
+    OK(getFromSocket("/eval hl.config({ decoration = { blur = { enabled = true, size = 4, passes = 2 }, lume_liquid = { enabled = true, strength = 1, blur = 4, thickness = 38.4, "
+                     "bezel_width = 26, dispersion = 0.078, tint = 0.231, saturation = 1.25, rim = 0.45, dark = true } } })"));
+    OK(getFromSocket("/eval hl.layer_rule({ name = 'liquid-test', match = { namespace = 'liquid-test' }, blur = true, liquid = true, ignore_alpha = 0.2, no_anim = true })"));
+
+    ASSERT(client.runAsync(), true);
+    ASSERT(Tests::processAlive(client.pid()), true);
+
+    for (int i = 0; i < 100 && !getFromSocket("/layers").contains("namespace: liquid-test"); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+    ASSERT_CONTAINS(getFromSocket("/layers"), "namespace: liquid-test");
+    OK(getFromSocket("/eval hl.plugin.test.render_monitor('HEADLESS-2')"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    uint64_t builds = 0;
+    for (int i = 0; i < 100 && builds == 0; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        builds = liquidMaskBuilds();
+    }
+    EXPECT(builds > 0, true);
+    std::println("liquid mask builds after first frame: {}", builds);
+
+    // No commit, no rebuild: the cached SDF is reused.
+    const auto STABLE = liquidMaskBuilds();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    EXPECT(liquidMaskBuilds(), STABLE);
+
+    // An empty commit (no attach, no damage) must not rebuild either.
+    kill(client.pid(), SIGUSR2);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    EXPECT(liquidMaskBuilds(), STABLE);
+
+    // A new buffer is a real content change and rebuilds exactly once.
+    kill(client.pid(), SIGUSR1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    OK(getFromSocket("/eval hl.plugin.test.render_monitor('HEADLESS-2')"));
+    uint64_t afterCommit = STABLE;
+    for (int i = 0; i < 100 && afterCommit == STABLE; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        afterCommit = liquidMaskBuilds();
+    }
+    EXPECT(afterCommit, STABLE + 1);
+
+    // End-to-end refraction over the striped backdrop. The client's top-left
+    // pane is layer-local (20,20)-(620,120), HEADLESS-2 is scale 1.5. Probe a
+    // row through the pane's vertical middle starting at its left edge.
+    const auto BOX  = liquidLayerBox();
+    const int  X0   = sc<int>((BOX.x + 20) * 1.5);
+    const int  Y0   = sc<int>((BOX.y + 70) * 1.5);
+    const int  ROWW = 90;
+
+    OK(getFromSocket("/eval hl.plugin.test.render_monitor('HEADLESS-2')"));
+    OK(getFromSocket(std::format("/eval hl.plugin.test.probe_row('HEADLESS-2', {}, {}, {}, 'liquid')", Y0, X0, ROWW)));
+
+    // Frost mode (strength = 0) performs zero mask builds even on a fresh buffer commit,
+    // yet differs visually from both Liquid refraction and plain un-tinted blur.
+    OK(getFromSocket("/eval hl.config({ decoration = { lume_liquid = { enabled = true, strength = 0 } } })"));
+    kill(client.pid(), SIGUSR1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    OK(getFromSocket("/eval hl.plugin.test.render_monitor('HEADLESS-2')"));
+    EXPECT(liquidMaskBuilds(), afterCommit);
+    OK(getFromSocket(std::format("/eval hl.plugin.test.probe_row('HEADLESS-2', {}, {}, {}, 'frost')", Y0, X0, ROWW)));
+
+    OK(getFromSocket("/eval hl.config({ decoration = { lume_liquid = { enabled = false } } })"));
+    OK(getFromSocket("/eval hl.plugin.test.render_monitor('HEADLESS-2')"));
+    OK(getFromSocket(std::format("/eval hl.plugin.test.probe_row('HEADLESS-2', {}, {}, {}, 'plain')", Y0, X0, ROWW)));
+
+    // mean |delta| over RGB, 0-255
+    OK(getFromSocket("/eval hl.plugin.test.expect_probe_diff('liquid', 'plain', 20)"));
+    OK(getFromSocket("/eval hl.plugin.test.expect_probe_diff('frost', 'plain', 5)"));
+    OK(getFromSocket("/eval hl.plugin.test.expect_probe_diff('liquid', 'frost', 5)"));
 }
 
 TEST_CASE(layerPointerFocusPreservedOnKeyboardRefocus) {

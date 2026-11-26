@@ -3,6 +3,7 @@
 #include "../decorations/CHyprDropShadowDecoration.hpp"
 #include "../OpenGL.hpp"
 #include "../decorations/CHyprInnerGlowDecoration.hpp"
+#include "../../config/ConfigValue.hpp"
 #include <cstdint>
 
 using namespace Render::GL;
@@ -83,12 +84,17 @@ void CGLElementRenderer::draw(CRenderContext& ctx, WP<CInnerGlowPassElement> ele
 void CGLElementRenderer::draw(CRenderContext& ctx, WP<CTexPassElement> element, const CRegion& damage) {
     const auto& m_data = element->m_data;
 
+    static auto PPROPORTIONAL         = CConfigValue<Config::INTEGER>("decoration:blur:proportional");
+    const bool  LIQUID_ACTIVE         = m_data.liquid && m_data.blur && m_data.blurredBG;
+    const bool  FORCE_BLUR_BLEND      = m_data.forceBlurBlend || LIQUID_ACTIVE;
+    const bool  BYPASSES_BLUR_WRAPPER = m_data.blur && FORCE_BLUR_BLEND;
+
     g_pHyprOpenGL->renderTexture(ctx, //
                                  m_data.tex, m_data.box,
                                  {
                                      // blur settings for m_data.blur == true
                                      .blur                  = m_data.blur,
-                                     .forceBlurBlend        = m_data.forceBlurBlend,
+                                     .forceBlurBlend        = FORCE_BLUR_BLEND,
                                      .blurA                 = m_data.blurA,
                                      .overallA              = m_data.overallA,
                                      .blockBlurOptimization = m_data.blockBlurOptimization.value_or(false),
@@ -96,20 +102,22 @@ void CGLElementRenderer::draw(CRenderContext& ctx, WP<CTexPassElement> element, 
                                      .blurAlphaMatte        = m_data.blurAlphaMatte,
 
                                      // common settings
-                                     .damage         = m_data.damage.empty() ? &damage : &m_data.damage,
-                                     .surface        = m_data.surface,
-                                     .a              = m_data.a,
-                                     .round          = m_data.round,
-                                     .roundingPower  = m_data.roundingPower,
-                                     .discardActive  = m_data.discardActive,
-                                     .allowCustomUV  = m_data.allowCustomUV,
-                                     .wrapX          = m_data.wrapX,
-                                     .wrapY          = m_data.wrapY,
-                                     .cmBackToSRGB   = m_data.cmBackToSRGB,
-                                     .discardMode    = m_data.ignoreAlpha.has_value() ? sc<uint32_t>(DISCARD_ALPHA) : m_data.discardMode,
-                                     .discardOpacity = m_data.ignoreAlpha.has_value() ? *m_data.ignoreAlpha : m_data.discardOpacity,
-                                     .clipRegion     = m_data.clipRegion,
-                                     .currentLS      = m_data.currentLS,
+                                     .damage           = m_data.damage.empty() ? &damage : &m_data.damage,
+                                     .surface          = m_data.surface,
+                                     .a                = BYPASSES_BLUR_WRAPPER ? (m_data.a * m_data.overallA) : m_data.a,
+                                     .round            = m_data.round,
+                                     .roundingPower    = m_data.roundingPower,
+                                     .blurProportional = BYPASSES_BLUR_WRAPPER && (*PPROPORTIONAL != 0),
+                                     .liquidUnblend    = LIQUID_ACTIVE,
+                                     .discardActive    = m_data.discardActive || (LIQUID_ACTIVE && ((m_data.discardMode & DISCARD_ALPHA) || m_data.ignoreAlpha.has_value())),
+                                     .allowCustomUV    = m_data.allowCustomUV,
+                                     .wrapX            = m_data.wrapX,
+                                     .wrapY            = m_data.wrapY,
+                                     .cmBackToSRGB     = m_data.cmBackToSRGB,
+                                     .discardMode      = m_data.ignoreAlpha.has_value() ? sc<uint32_t>(DISCARD_ALPHA) : m_data.discardMode,
+                                     .discardOpacity   = m_data.ignoreAlpha.has_value() ? *m_data.ignoreAlpha : m_data.discardOpacity,
+                                     .clipRegion       = m_data.clipRegion,
+                                     .currentLS        = m_data.currentLS,
 
                                      .primarySurfaceUVTopLeft     = ctx.m_data.primarySurfaceUVTopLeft,
                                      .primarySurfaceUVBottomRight = ctx.m_data.primarySurfaceUVBottomRight,
