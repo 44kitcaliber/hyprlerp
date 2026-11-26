@@ -3,6 +3,7 @@
 #include <config/lua/ConfigManager.hpp>
 #include <config/shared/inotify/ConfigWatcher.hpp>
 #include <managers/input/trackpad/gestures/LuaFunctionGesture.hpp>
+#include <protocols/GlobalShortcuts.hpp>
 
 #include <Compositor.hpp>
 
@@ -10,12 +11,19 @@
 #include <config/values/types/IntValue.hpp>
 
 #include <gtest/gtest.h>
+#include <hyprutils/os/FileDescriptor.hpp>
+#include <hyprutils/utils/ScopeGuard.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <memory>
+#include <sys/socket.h>
+#include <vector>
 
 extern "C" {
 #include <lualib.h>
@@ -848,6 +856,94 @@ TEST(ConfigLuaBindingsInternal, bindResultReadsWhatResultWritersWrite) {
     lua_pop(L, 1);
 
     EXPECT_EQ(lua_gettop(L), 0);
+}
+
+TEST_F(CConfigLuaDispatchers, GlobalShortcutRegisteredChecksProtocolAndArgs) {
+    EXPECT_EQ(PROTO::globalShortcuts, nullptr);
+    const auto withoutProtocol = m_manager->eval(R"(
+        assert(hl.global_shortcut_registered('lume.test', 'query') == false)
+    )");
+    EXPECT_FALSE(withoutProtocol.has_value()) << withoutProtocol.value_or("");
+    EXPECT_EQ(lua_gettop(m_lua), 0);
+
+    std::unique_ptr<wl_display, decltype(&wl_display_destroy)> display{wl_display_create(), wl_display_destroy};
+    ASSERT_NE(display, nullptr);
+
+    std::array<int, 2> sockets = {-1, -1};
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets.data()), 0);
+    Hyprutils::OS::CFileDescriptor server{sockets[0]};
+    Hyprutils::OS::CFileDescriptor clientSocket{sockets[1]};
+    wl_client*                     client = wl_client_create(display.get(), server.get());
+    ASSERT_NE(client, nullptr);
+    server.take();
+
+    auto                          prevDisplay         = g_pCompositor->m_wlDisplay;
+    auto                          prevGlobalShortcuts = std::move(PROTO::globalShortcuts);
+
+    Hyprutils::Utils::CScopeGuard cleanup([&] {
+        if (display)
+            wl_display_destroy_clients(display.get());
+        clientSocket.reset();
+        PROTO::globalShortcuts.reset();
+        display.reset();
+        g_pCompositor->m_wlDisplay = prevDisplay;
+        PROTO::globalShortcuts     = std::move(prevGlobalShortcuts);
+    });
+
+    g_pCompositor->m_wlDisplay = display.get();
+    PROTO::globalShortcuts     = makeUnique<CGlobalShortcutsProtocol>(&hyprland_global_shortcuts_manager_v1_interface, 1, "lua-global-shortcuts-test");
+
+    constexpr uint32_t MANAGER_ID  = 2;
+    constexpr uint32_t SHORTCUT_ID = 3;
+    PROTO::globalShortcuts->bindManager(client, nullptr, 1, MANAGER_ID);
+    ASSERT_NE(wl_client_get_object(client, MANAGER_ID), nullptr);
+
+    auto appendWireString = [](std::vector<uint32_t>& words, std::string_view value) {
+        const uint32_t byteLen  = sc<uint32_t>(value.size() + 1);
+        const size_t   wordLen  = (byteLen + sizeof(uint32_t) - 1) / sizeof(uint32_t);
+        const size_t   oldWords = words.size();
+        words.push_back(byteLen);
+        words.resize(oldWords + 1 + wordLen, 0);
+        if (!value.empty())
+            std::memcpy(words.data() + oldWords + 1, value.data(), value.size());
+    };
+
+    std::vector<uint32_t> payload{SHORTCUT_ID};
+    appendWireString(payload, "query");
+    appendWireString(payload, "lume.test");
+    appendWireString(payload, "Lua test shortcut");
+    appendWireString(payload, "");
+
+    std::vector<uint32_t> msg{MANAGER_ID, (sc<uint32_t>((2 + payload.size()) * sizeof(uint32_t)) << 16) | 0U};
+    msg.insert(msg.end(), payload.begin(), payload.end());
+    const auto bytes = msg.size() * sizeof(uint32_t);
+    ASSERT_EQ(send(clientSocket.get(), msg.data(), bytes, MSG_NOSIGNAL | MSG_DONTWAIT), sc<ssize_t>(bytes));
+    ASSERT_EQ(wl_event_loop_dispatch(wl_display_get_event_loop(display.get()), 0), 0);
+
+    const auto activeResult = m_manager->eval(R"(
+        assert(hl.global_shortcut_registered('lume.test', 'query') == true)
+        assert(hl.global_shortcut_registered('lume.test', 'other') == false)
+        assert(hl.global_shortcut_registered('other.app', 'query') == false)
+        assert(hl.global_shortcut_registered('query', 'lume.test') == false)
+    )");
+    EXPECT_FALSE(activeResult.has_value()) << activeResult.value_or("");
+    EXPECT_EQ(lua_gettop(m_lua), 0);
+
+    for (const auto* badCall : {"hl.global_shortcut_registered()", "hl.global_shortcut_registered({}, 'query')"}) {
+        SCOPED_TRACE(badCall);
+        const auto errResult = m_manager->eval(std::format("assert({} == nil)", badCall));
+        ASSERT_TRUE(errResult.has_value());
+        EXPECT_NE(errResult->find("hl.global_shortcut_registered: bad argument 1:"), std::string::npos) << *errResult;
+        EXPECT_EQ(lua_gettop(m_lua), 0);
+    }
+
+    for (const auto* badCall : {"hl.global_shortcut_registered('lume.test')", "hl.global_shortcut_registered('lume.test', {})"}) {
+        SCOPED_TRACE(badCall);
+        const auto errResult = m_manager->eval(std::format("assert({} == nil)", badCall));
+        ASSERT_TRUE(errResult.has_value());
+        EXPECT_NE(errResult->find("hl.global_shortcut_registered: bad argument 2:"), std::string::npos) << *errResult;
+        EXPECT_EQ(lua_gettop(m_lua), 0);
+    }
 }
 
 TEST(ConfigLuaBindingsInternal, bindResultIgnoresMetamethods) {

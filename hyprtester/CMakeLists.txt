@@ -111,6 +111,7 @@ protocolnew("unstable/keyboard-shortcuts-inhibit" "keyboard-shortcuts-inhibit-un
 protocolnew("unstable/xdg-decoration" "xdg-decoration-unstable-v1" false)
 protocolnew("../protocols" "wlr-foreign-toplevel-management-unstable-v1" true)
 protocolnew("${HYPRLAND_PROTOCOLS}/protocols" "hyprland-toplevel-export-v1" true)
+protocolnew("${HYPRLAND_PROTOCOLS}/protocols" "hyprland-global-shortcuts-v1" true)
 protocolnew("../protocols" "wlr-screencopy-unstable-v1" true)
 protocolnew("../protocols" "kde-server-decoration" true)
 
@@ -133,3 +134,4 @@ clientNew("xdg-decoration" PROTOS "xdg-shell" "xdg-decoration-unstable-v1")
 clientNew("xdg-geometry" PROTOS "xdg-shell" "wlr-screencopy-unstable-v1" "fractional-scale-v1" "viewporter")
 clientNew("xdg-slow-resize" PROTOS "xdg-shell" "xdg-decoration-unstable-v1" "wlr-screencopy-unstable-v1" "viewporter")
 clientNew("kde-decoration" PROTOS "xdg-shell" "kde-server-decoration")
+clientNew("global-shortcut" PROTOS "hyprland-global-shortcuts-v1")
