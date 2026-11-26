@@ -59,13 +59,25 @@ static std::optional<Vector2D> getSurfaceExpectedSize(PHLWINDOW pWindow, SP<CWLS
     return std::nullopt;
 }
 
-static void applyGeometryCropUV(Vector2D& uvTL, Vector2D& uvBR, const CBox& crop, const SP<CWLSurfaceResource>& surface, const PHLMONITOR& monitor, const Vector2D& projSize) {
+static bool isCompositorSizeAnimating(const PHLWINDOW& window) {
+    if (!window || !window->sizeChangeAnimationActive())
+        return false;
+
+    if (g_layoutManager && g_layoutManager->dragController() && g_layoutManager->dragController()->target() && g_layoutManager->dragController()->target()->window() == window &&
+        g_layoutManager->dragController()->mode() == MBIND_RESIZE)
+        return false;
+
+    return true;
+}
+
+static void applyGeometryCropUV(Vector2D& uvTL, Vector2D& uvBR, const CBox& crop, const SP<CWLSurfaceResource>& surface, const PHLMONITOR& monitor, const Vector2D& projSize,
+                                bool allowPixelSnap) {
     const auto& BUFFER_SIZE = surface->m_current.bufferSize;
     const auto& SURF_SIZE   = surface->m_current.size;
     const auto  UV_SPAN     = uvBR - uvTL;
 
-    const bool  CAN_SNAP = surface->m_current.transform == WL_OUTPUT_TRANSFORM_NORMAL && BUFFER_SIZE.x >= 1 && BUFFER_SIZE.y >= 1 && SURF_SIZE.x >= 1 && SURF_SIZE.y >= 1 &&
-        UV_SPAN.x > 0 && UV_SPAN.y > 0 && projSize.x >= 1 && projSize.y >= 1;
+    const bool  CAN_SNAP = allowPixelSnap && surface->m_current.transform == WL_OUTPUT_TRANSFORM_NORMAL && BUFFER_SIZE.x >= 1 && BUFFER_SIZE.y >= 1 && SURF_SIZE.x >= 1 &&
+        SURF_SIZE.y >= 1 && UV_SPAN.x > 0 && UV_SPAN.y > 0 && projSize.x >= 1 && projSize.y >= 1;
 
     if (CAN_SNAP) {
         const Vector2D DENSITY = (UV_SPAN * BUFFER_SIZE) / SURF_SIZE;
@@ -123,9 +135,10 @@ void IElementRenderer::calculateUVForSurface(CRenderContext& ctx, PHLWINDOW pWin
             }
         }
 
-        const auto CROP = (main && pWindow) ? pWindow->clientGeometryCrop() : std::nullopt;
+        const bool COMPOSITOR_SIZE_ANIM = isCompositorSizeAnimating(pWindow);
+        const auto CROP                 = (main && pWindow) ? pWindow->clientGeometryCrop() : std::nullopt;
         if (CROP.has_value())
-            applyGeometryCropUV(uvTL, uvBR, *CROP, pSurface, pMonitor, projSize);
+            applyGeometryCropUV(uvTL, uvBR, *CROP, pSurface, pMonitor, projSize, !COMPOSITOR_SIZE_ANIM);
         else if (projSize != Vector2D{} && fixMisalignedFSV1) {
             // instead of nearest_neighbor (we will repeat / skip)
             // just cut off / expand surface
@@ -147,7 +160,7 @@ void IElementRenderer::calculateUVForSurface(CRenderContext& ctx, PHLWINDOW pWin
             const auto EXPECTED_SIZE    = getSurfaceExpectedSize(pWindow, pSurface, pMonitor, main).value_or((projSize * pMonitor->m_scale).round());
 
             const auto RATIO = projSize / EXPECTED_SIZE;
-            if (!SCALE_UNAWARE || MONITOR_WL_SCALE == 1) {
+            if (!COMPOSITOR_SIZE_ANIM && (!SCALE_UNAWARE || MONITOR_WL_SCALE == 1)) {
                 if (*PEXPANDEDGES && !SCALE_UNAWARE && (RATIO.x > 1 || RATIO.y > 1)) {
                     const auto FIX = RATIO.clamp(Vector2D{1, 1}, Vector2D{1000000, 1000000});
                     uvBR           = uvBR * FIX;

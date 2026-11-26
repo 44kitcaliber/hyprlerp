@@ -7,7 +7,9 @@ namespace Desktop {
       public:
         static SP<CWindowFadeout>     create(PHLWINDOW window, SP<Render::IFramebuffer> snapshot, float sourceAlpha, SP<Render::IFramebuffer> workspaceSnapshot = nullptr);
         static SP<CWindowFadeout>     createForMinimize(PHLWINDOW window, SP<Render::IFramebuffer> snapshot, float sourceAlpha, const CBox& sourceBox, const CBox& targetBox);
+        static SP<CWindowFadeout>     createForSizeChange(PHLWINDOW window, SP<Render::IFramebuffer> snapshot, const CBox& sourceBox);
 
+        void                          startSizeChange();
         void                          cancel();
 
         virtual PHLMONITORREF         monitor() const override;
@@ -17,12 +19,10 @@ namespace Desktop {
         virtual float                 alpha() const override;
         virtual bool                  done() const override;
         virtual SFadeoutRenderEffects effects() const override;
+        virtual PHLWINDOW             followedWindow() const override;
 
       private:
         CWindowFadeout() = default;
-
-        static SP<CWindowFadeout> createBase(PHLWINDOW window, SP<Render::IFramebuffer> snapshot, SP<Render::IFramebuffer> workspaceSnapshot,
-                                             std::optional<CBox> sourceBox = std::nullopt);
 
         PHLMONITORREF             m_monitor;
         eFadeoutPlane             m_plane  = FADEOUT_PLANE_WINDOW_TILED;
@@ -35,6 +35,12 @@ namespace Desktop {
         bool                      m_blurXray      = false;
         int                       m_rounding      = 0;
         float                     m_roundingPower = 2.F;
-        bool                      m_cancelled     = false;
+
+        static SP<CWindowFadeout> createBase(PHLWINDOW window, SP<Render::IFramebuffer> snapshot, SP<Render::IFramebuffer> workspaceSnapshot,
+                                             std::optional<CBox> sourceBox = std::nullopt);
+        CBox                      currentBox() const;
+
+        PHLWINDOWREF              m_window;
+        bool                      m_cancelled = false;
     };
 }

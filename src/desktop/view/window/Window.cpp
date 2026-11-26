@@ -171,6 +171,7 @@ void CWindow::attachBackendListeners() {
         if (popupHead())
             popupHead()->onNewPopup(popup);
     });
+    m_backendListeners.resizeSettled     = m_backend->m_events.resizeSettled.listen([this] { onSizeChangeResizeSettled(); });
 }
 
 CWindow::CWindow(UP<IWindowBackend> backend) :
@@ -187,6 +188,7 @@ SP<CWindow> CWindow::fromView(SP<IView> v) {
 }
 
 CWindow::~CWindow() {
+    cancelSizeChangeTimer();
     m_swallowing->onDestroy();
 
     if (Desktop::focusState()->window() == m_self) {
@@ -293,7 +295,7 @@ SBoxExtents CWindow::getFullWindowExtents() const {
 
     if (m_wlSurface->exists() && !m_backend->isX11()) {
         const auto GEOM = m_backend->geometry().box;
-        if (!clientGeometryCrop().has_value() && GEOM.pos() != Vector2D{} && m_wlSurface->resource()) {
+        if (!clientGeometryCrop().has_value() && GEOM.pos() != Vector2D{}) {
             const CBox     TREE_BOX = m_wlSurface->resource()->extends().translate(-GEOM.pos());
             const Vector2D WIN_SIZE = size(GEOMETRIC_CURRENT);
 
@@ -306,20 +308,20 @@ SBoxExtents CWindow::getFullWindowExtents() const {
             if (TREE_BOX.y + TREE_BOX.h > WIN_SIZE.y)
                 maxExtents.bottomRight.y = std::max(TREE_BOX.y + TREE_BOX.h - WIN_SIZE.y + 2.0, maxExtents.bottomRight.y);
         }
+    }
 
-        if (popupHead()) {
-            const auto& surfaceExtents = popupHead()->popupTreeExtents();
+    if (m_wlSurface->exists() && !m_backend->isX11() && popupHead()) {
+        const auto& surfaceExtents = popupHead()->popupTreeExtents();
 
-            maxExtents.topLeft.x = std::max(-surfaceExtents.x, maxExtents.topLeft.x);
+        maxExtents.topLeft.x = std::max(-surfaceExtents.x, maxExtents.topLeft.x);
 
-            maxExtents.topLeft.y = std::max(-surfaceExtents.y, maxExtents.topLeft.y);
+        maxExtents.topLeft.y = std::max(-surfaceExtents.y, maxExtents.topLeft.y);
 
-            if (surfaceExtents.x + surfaceExtents.width > m_wlSurface->resource()->m_current.size.x + maxExtents.bottomRight.x)
-                maxExtents.bottomRight.x = surfaceExtents.x + surfaceExtents.width - m_wlSurface->resource()->m_current.size.x;
+        if (surfaceExtents.x + surfaceExtents.width > m_wlSurface->resource()->m_current.size.x + maxExtents.bottomRight.x)
+            maxExtents.bottomRight.x = surfaceExtents.x + surfaceExtents.width - m_wlSurface->resource()->m_current.size.x;
 
-            if (surfaceExtents.y + surfaceExtents.height > m_wlSurface->resource()->m_current.size.y + maxExtents.bottomRight.y)
-                maxExtents.bottomRight.y = surfaceExtents.y + surfaceExtents.height - m_wlSurface->resource()->m_current.size.y;
-        }
+        if (surfaceExtents.y + surfaceExtents.height > m_wlSurface->resource()->m_current.size.y + maxExtents.bottomRight.y)
+            maxExtents.bottomRight.y = surfaceExtents.y + surfaceExtents.height - m_wlSurface->resource()->m_current.size.y;
     }
 
     return maxExtents;
@@ -490,6 +492,8 @@ void CWindow::moveToWorkspace(PHLWORKSPACE pWorkspace) {
     if (!pWorkspace || m_workspace == pWorkspace)
         return;
 
+    abortSizeChangeAnimation();
+
     syncInitialWorkspaceToken(pWorkspace);
 
     static auto PCLOSEONLASTSPECIAL = CConfigValue<Config::INTEGER>("misc:close_special_on_empty");
@@ -591,6 +595,9 @@ void CWindow::onUnmap() {
 }
 
 void CWindow::onMap() {
+    m_unmapping = false;
+    abortSizeChangeAnimation();
+
     // JIC, reset the callbacks. If any are set, we'll make sure they are cleared so we don't accidentally unset them. (In case a window got remapped)
     m_realPosition->resetAllCallbacks();
     m_realSize->resetAllCallbacks();
@@ -730,19 +737,164 @@ SP<Desktop::CWindowFadeout> CWindow::minimizeGhost() const {
 }
 
 bool CWindow::canAnimateMinimize() const {
+    static auto PANIMATE = CConfigValue<Config::INTEGER>("animations:enabled");
+    return *PANIMATE && !m_monitor.expired() && Config::animationTree()->getAnimationPropertyConfig("windowsMinimize")->pValues->internalEnabled > 0 &&
+        !m_ruleApplicator->noAnim().valueOrDefault() && g_pHyprRenderer->shouldRenderWindow(m_self.lock());
+}
+
+bool CWindow::canAnimateSizeChange() const {
+    if (!m_isMapped || isHidden() || m_unmapping || m_monitor.expired())
+        return false;
+
+    if (m_backend->traits().overrideRedirect || m_presentation->animatingIn())
+        return false;
+
     static auto PANIMENABLED = CConfigValue<Config::INTEGER>("animations:enabled");
-    if (!*PANIMENABLED || m_monitor.expired())
+    if (!*PANIMENABLED)
         return false;
 
-    const auto MINIMIZE_CFG = Config::animationTree()->getAnimationPropertyConfig("windowsMinimize");
-    if (!MINIMIZE_CFG || !MINIMIZE_CFG->pValues || MINIMIZE_CFG->pValues->internalEnabled <= 0)
+    if (Config::animationTree()->getAnimationPropertyConfig("windowsMove")->pValues->internalEnabled <= 0 || !m_realPosition->enabled() || !m_realSize->enabled())
         return false;
 
-    if (m_ruleApplicator->noAnim().valueOrDefault())
+    if (m_ruleApplicator->noAnim().valueOrDefault() || !g_pHyprRenderer->shouldRenderWindow(m_self.lock()))
         return false;
 
-    const auto SELF = m_self.lock();
-    return SELF && g_pHyprRenderer && g_pHyprRenderer->shouldRenderWindow(SELF);
+    const auto DRAGTARGET = g_layoutManager->dragController()->target();
+    return !DRAGTARGET || DRAGTARGET->window() != m_self.lock();
+}
+
+std::optional<CWindow::SSizeChangeSnapshot> CWindow::captureSizeChangeSnapshot() {
+    if (!canAnimateSizeChange())
+        return std::nullopt;
+
+    const CBox OLD_BOX = geometricBox(GEOMETRIC_CURRENT);
+    if (OLD_BOX.w < 1 || OLD_BOX.h < 1)
+        return std::nullopt;
+
+    auto snapshot = g_pHyprRenderer->makeSnapshotFB(m_self.lock());
+    if (!snapshot)
+        return std::nullopt;
+
+    return SSizeChangeSnapshot{
+        .oldBox   = OLD_BOX,
+        .snapshot = std::move(snapshot),
+    };
+}
+
+void CWindow::beginSizeChangeTransition(SSizeChangeSnapshot capture) {
+    if (!capture.snapshot || !m_isMapped || m_unmapping || isHidden() || m_monitor.expired())
+        return;
+
+    const CBox GOAL_BOX = geometricBox(GEOMETRIC_GOAL);
+    if (GOAL_BOX.pos() == capture.oldBox.pos() && GOAL_BOX.size() == capture.oldBox.size())
+        return;
+
+    auto ghost = Desktop::CWindowFadeout::createForSizeChange(m_self.lock(), capture.snapshot, capture.oldBox);
+    if (!ghost)
+        return;
+
+    if (const auto EXISTING = m_sizeChangeGhost.lock())
+        EXISTING->cancel();
+
+    m_sizeChangeOldBox  = capture.oldBox;
+    m_sizeChangeGhost   = ghost;
+    m_sizeChangePending = true;
+    Desktop::fadingOutState()->add(ghost);
+
+    if (m_backend->hasPendingResize()) {
+        m_realPosition->setValue(capture.oldBox.pos());
+        m_realPosition->disconnectFromActive();
+        m_realSize->setValue(capture.oldBox.size());
+        m_realSize->disconnectFromActive();
+
+        cancelSizeChangeTimer();
+        m_sizeChangeTimer = makeShared<CEventLoopTimer>(
+            std::chrono::milliseconds(250),
+            [this, self = m_self](SP<CEventLoopTimer>, void*) {
+                if (self && m_sizeChangePending)
+                    startSizeChangeCrossFade();
+            },
+            nullptr);
+        g_pEventLoopManager->addTimer(m_sizeChangeTimer);
+        return;
+    }
+
+    startSizeChangeCrossFade();
+}
+
+void CWindow::abortSizeChangeAnimation() {
+    const bool WAS_PENDING = m_sizeChangePending;
+    m_sizeChangePending    = false;
+    cancelSizeChangeTimer();
+
+    if (const auto GHOST = m_sizeChangeGhost.lock())
+        GHOST->cancel();
+    m_sizeChangeGhost.reset();
+
+    if (WAS_PENDING) {
+        m_realPosition->warp();
+        m_realSize->warp();
+        g_pHyprRenderer->damageWindow(m_self.lock());
+    }
+}
+
+bool CWindow::isSizeChangePending() const {
+    return m_sizeChangePending;
+}
+
+SP<Desktop::CWindowFadeout> CWindow::sizeChangeGhost() const {
+    return m_sizeChangeGhost.lock();
+}
+
+bool CWindow::sizeChangeAnimationActive() const {
+    const auto GHOST = m_sizeChangeGhost.lock();
+    return GHOST && !m_sizeChangePending && !GHOST->done();
+}
+
+void CWindow::onSizeChangeResizeSettled() {
+    if (!m_sizeChangePending)
+        return;
+
+    startSizeChangeCrossFade();
+}
+
+void CWindow::startSizeChangeCrossFade() {
+    if (!m_sizeChangePending)
+        return;
+
+    if (!m_isMapped || m_unmapping || isHidden()) {
+        abortSizeChangeAnimation();
+        return;
+    }
+
+    m_sizeChangePending = false;
+    cancelSizeChangeTimer();
+
+    const Vector2D GOAL_POS  = position(GEOMETRIC_GOAL);
+    const Vector2D GOAL_SIZE = size(GEOMETRIC_GOAL);
+
+    m_presentation->setAnimationsToMove();
+    m_realSize->setConfig(Config::animationTree()->getAnimationPropertyConfig("windowsMove"));
+
+    m_realPosition->setValueAndWarp(m_sizeChangeOldBox.pos());
+    *m_realPosition = GOAL_POS;
+
+    m_realSize->setValueAndWarp(m_sizeChangeOldBox.size());
+    *m_realSize = GOAL_SIZE;
+
+    if (const auto GHOST = m_sizeChangeGhost.lock())
+        GHOST->startSizeChange();
+
+    g_pHyprRenderer->damageWindow(m_self.lock());
+}
+
+void CWindow::cancelSizeChangeTimer() {
+    if (!m_sizeChangeTimer)
+        return;
+
+    m_sizeChangeTimer->cancel();
+    g_pEventLoopManager->removeTimer(m_sizeChangeTimer);
+    m_sizeChangeTimer.reset();
 }
 
 void CWindow::setMinimized(bool minimized) {
@@ -1325,11 +1477,12 @@ void CWindow::mapWindow() {
         LOG(Log::ERR, "mapWindow: no valid monitor/workspace, aborting map for {:x}", (uintptr_t)this);
         return;
     }
-    auto PWORKSPACE           = PMONITOR->m_activeSpecialWorkspace ? PMONITOR->m_activeSpecialWorkspace : PMONITOR->m_activeWorkspace;
-    m_monitor                 = PMONITOR;
-    m_workspace               = PWORKSPACE;
-    m_isMapped                = true;
-    m_minimized               = false;
+    auto PWORKSPACE = PMONITOR->m_activeSpecialWorkspace ? PMONITOR->m_activeSpecialWorkspace : PMONITOR->m_activeWorkspace;
+    m_monitor       = PMONITOR;
+    m_workspace     = PWORKSPACE;
+    m_isMapped      = true;
+    m_minimized     = false;
+    m_backend->setMinimized(false);
     m_minimizeVisualTakenOver = false;
     m_minimizeSnapshot.reset();
     m_minimizeGhost.reset();
@@ -1779,6 +1932,9 @@ void CWindow::unmapWindow() {
         return;
     }
 
+    m_unmapping = true;
+    abortSizeChangeAnimation();
+
     const auto PMONITOR = m_monitor.lock();
 
     m_stateTracker->stop();
@@ -1995,6 +2151,7 @@ void CWindow::destroyWindow() {
 
     m_backendListeners = {};
 
+    abortSizeChangeAnimation();
     m_minimizeSnapshot.reset();
 
     g_layoutManager->removeTarget(m_target);
@@ -2021,6 +2178,7 @@ void CWindow::minimizeWindow(const PHLWINDOW& self) {
         m_realPosition->warp();
         m_realSize->warp();
     }
+    abortSizeChangeAnimation();
 
     if (layoutTarget() && layoutTarget() == g_layoutManager->dragController()->target())
         g_layoutManager->endDragTarget();
@@ -2030,6 +2188,7 @@ void CWindow::minimizeWindow(const PHLWINDOW& self) {
     m_minimized = true;
     m_backend->setMinimized(true);
 
+    const auto ALGO = m_workspace && m_workspace->space() ? m_workspace->space()->algorithm() : nullptr;
     if (const auto GROUP = m_grouping->group()) {
         PHLWINDOW nextGroupSibling;
         for (const auto& wref : GROUP->windows()) {
@@ -2043,10 +2202,10 @@ void CWindow::minimizeWindow(const PHLWINDOW& self) {
         if (nextGroupSibling) {
             if (GROUP->current() == self)
                 GROUP->setCurrent(nextGroupSibling);
-        } else if (m_workspace && m_workspace->space() && m_workspace->space()->algorithm() && layoutTarget())
-            m_workspace->space()->algorithm()->setTargetMinimized(layoutTarget(), true);
-    } else if (m_workspace && m_workspace->space() && m_workspace->space()->algorithm() && layoutTarget() && layoutTarget()->window() == self)
-        m_workspace->space()->algorithm()->setTargetMinimized(layoutTarget(), true);
+        } else if (ALGO && layoutTarget())
+            ALGO->setTargetMinimized(layoutTarget(), true);
+    } else if (ALGO && layoutTarget() && layoutTarget()->window() == self)
+        ALGO->setTargetMinimized(layoutTarget(), true);
 
     if (PRESERVE_FLOATING_MAXIMIZED && m_workspace)
         Animation::Workspace::setFullscreenFadeAnimation(
@@ -2063,7 +2222,7 @@ void CWindow::minimizeWindow(const PHLWINDOW& self) {
 
     m_events.hide.emit();
 
-    if (Desktop::focusState()->window() == m_self) {
+    if (Desktop::focusState()->window() == self) {
         const auto TARGET = layoutTarget();
         PHLWINDOW  candidate;
         if (m_workspace && m_workspace->space()) {
@@ -2080,7 +2239,7 @@ void CWindow::minimizeWindow(const PHLWINDOW& self) {
             g_pInputManager->sendMotionEventsToFocused();
         }
 
-        if (Desktop::focusState()->window() == m_self) {
+        if (Desktop::focusState()->window() == self) {
             Desktop::focusState()->rawWindowFocus(nullptr, FOCUS_REASON_OTHER);
             g_pInputManager->refocus();
         }
@@ -2105,16 +2264,14 @@ void CWindow::minimizeWindow(const PHLWINDOW& self) {
 
     auto snapshot = std::move(m_minimizeSnapshot);
 
-    if (m_minimizeVisualTakenOver) {
-        if (const auto GHOST = m_minimizeGhost.lock())
-            GHOST->cancel();
-        m_minimizeGhost.reset();
+    if (const auto GHOST = m_minimizeGhost.lock())
+        GHOST->cancel();
+    m_minimizeGhost.reset();
+
+    if (m_minimizeVisualTakenOver)
         return;
-    }
 
     if (snapshot) {
-        if (const auto GHOST = m_minimizeGhost.lock())
-            GHOST->cancel();
         auto ghost      = CWindowFadeout::createForMinimize(self, std::move(snapshot), fadeoutAlpha, snapshotBox, TARGET_BOX);
         m_minimizeGhost = ghost;
         Desktop::fadingOutState()->add(ghost);
@@ -2132,8 +2289,9 @@ void CWindow::restoreMinimizedWindow(const PHLWINDOW& self) {
     m_minimized = false;
     m_backend->setMinimized(false);
 
-    if (m_workspace && m_workspace->space() && m_workspace->space()->algorithm() && layoutTarget() && (m_grouping->group() || layoutTarget()->window() == self))
-        m_workspace->space()->algorithm()->setTargetMinimized(layoutTarget(), false);
+    const auto ALGO = m_workspace && m_workspace->space() ? m_workspace->space()->algorithm() : nullptr;
+    if (ALGO && layoutTarget() && (m_grouping->group() || layoutTarget()->window() == self))
+        ALGO->setTargetMinimized(layoutTarget(), false);
 
     if (const auto GROUP = m_grouping->group())
         GROUP->setCurrent(self);

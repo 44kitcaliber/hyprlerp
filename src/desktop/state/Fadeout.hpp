@@ -77,6 +77,7 @@ namespace Desktop {
         virtual bool                  done() const      = 0;
         virtual SFadeoutRenderEffects effects() const;
         virtual SFadeoutSource        source() const;
+        virtual PHLWINDOW             followedWindow() const;
 
       protected:
         IFadeout() = default;

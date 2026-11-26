@@ -150,11 +150,44 @@ SP<CWindowFadeout> CWindowFadeout::createForMinimize(PHLWINDOW window, SP<Render
     return fadeout;
 }
 
+SP<CWindowFadeout> CWindowFadeout::createForSizeChange(PHLWINDOW window, SP<Render::IFramebuffer> snapshot, const CBox& sourceBox) {
+    auto fadeout = createBase(window, std::move(snapshot), nullptr, sourceBox);
+    if (!fadeout)
+        return nullptr;
+
+    fadeout->m_window = window;
+    if (window->isFloating() && Fullscreen::controller()->isFullscreen(window) && !Fullscreen::controller()->isFullscreen(window, Fullscreen::FSMODE_MAXIMIZED))
+        fadeout->m_plane = FADEOUT_PLANE_WINDOW_FLOATING;
+
+    const auto MOVE_CFG = Config::animationTree()->getAnimationPropertyConfig("windowsMove");
+
+    Animation::mgr()->createAnimation(sourceBox.pos(), fadeout->m_realPosition, MOVE_CFG, AVARDAMAGE_NONE);
+    Animation::mgr()->createAnimation(sourceBox.size(), fadeout->m_realSize, MOVE_CFG, AVARDAMAGE_NONE);
+    Animation::mgr()->createAnimation(1.F, fadeout->m_alpha, MOVE_CFG, AVARDAMAGE_NONE);
+
+    const WP<CWindowFadeout> WEAK = fadeout;
+    fadeout->m_alpha->setUpdateCallback([WEAK](auto) { damageWeakFadeout(WEAK); });
+
+    fadeout->m_realPosition->setValueAndWarp(sourceBox.pos());
+    fadeout->m_realSize->setValueAndWarp(sourceBox.size());
+    fadeout->m_alpha->setValueAndWarp(1.F);
+
+    return fadeout;
+}
+
+void CWindowFadeout::startSizeChange() {
+    if (m_cancelled || !m_alpha)
+        return;
+
+    *m_alpha = 0.F;
+}
+
 void CWindowFadeout::cancel() {
     if (m_cancelled)
         return;
 
     m_cancelled = true;
+    m_window.reset();
     damageFadeoutMonitor(m_monitor);
 
     if (m_alpha) {
@@ -188,15 +221,23 @@ int CWindowFadeout::zIndex() const {
     return m_zIndex;
 }
 
+CBox CWindowFadeout::currentBox() const {
+    if (const auto WINDOW = m_window.lock())
+        return WINDOW->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+
+    return {m_realPosition->value(), m_realSize->value()};
+}
+
 CBox CWindowFadeout::renderBox() const {
     const auto MONITOR = m_monitor.lock();
-    if (!MONITOR || m_sourceSize.x == 0 || m_sourceSize.y == 0)
+    if (!MONITOR || m_sourceSize.x <= 0 || m_sourceSize.y <= 0)
         return {};
 
-    const Vector2D SCALE = {m_realSize->value().x / m_sourceSize.x, m_realSize->value().y / m_sourceSize.y};
+    const CBox     BOX   = currentBox();
+    const Vector2D SCALE = {BOX.w / m_sourceSize.x, BOX.h / m_sourceSize.y};
 
-    return {((m_realPosition->value().x - MONITOR->m_position.x) * MONITOR->m_scale) - ((m_sourcePos.x * MONITOR->m_scale) * SCALE.x),
-            ((m_realPosition->value().y - MONITOR->m_position.y) * MONITOR->m_scale) - ((m_sourcePos.y * MONITOR->m_scale) * SCALE.y), MONITOR->m_transformedSize.x * SCALE.x,
+    return {((BOX.x - MONITOR->m_position.x) * MONITOR->m_scale) - ((m_sourcePos.x * MONITOR->m_scale) * SCALE.x),
+            ((BOX.y - MONITOR->m_position.y) * MONITOR->m_scale) - ((m_sourcePos.y * MONITOR->m_scale) * SCALE.y), MONITOR->m_transformedSize.x * SCALE.x,
             MONITOR->m_transformedSize.y * SCALE.y};
 }
 
@@ -215,7 +256,7 @@ SFadeoutRenderEffects CWindowFadeout::effects() const {
     const auto MONITOR = m_monitor.lock();
     if (m_blur && MONITOR) {
         effects.preBlur = SFadeoutPreBlur{
-            .box           = CBox{m_realPosition->value(), m_realSize->value()}.translate(-MONITOR->m_position).scale(MONITOR->m_scale).round(),
+            .box           = currentBox().translate(-MONITOR->m_position).scale(MONITOR->m_scale).round(),
             .round         = m_rounding,
             .roundingPower = m_roundingPower,
             .xray          = m_blurXray,
@@ -224,4 +265,8 @@ SFadeoutRenderEffects CWindowFadeout::effects() const {
     }
 
     return effects;
+}
+
+PHLWINDOW CWindowFadeout::followedWindow() const {
+    return m_window.lock();
 }

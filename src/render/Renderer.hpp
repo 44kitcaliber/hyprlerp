@@ -340,11 +340,18 @@ namespace Render {
         friend class CMonitorScene;
 
       private:
+        enum class eFadeoutFilter : uint8_t {
+            ALL = 0,
+            EXCLUDE_WORKSPACE_FS,
+            ONLY_WORKSPACE_FS,
+        };
+
         bool m_renderingMonitor = false;
 
         bool shouldRenderWindowInScene(PHLWINDOW window, PHLMONITOR monitor, PHLWORKSPACE workspace, eSceneMode mode);
         void renderMonitorBackground(CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& time, PHLWORKSPACE workspace, eSceneMode mode);
-        void renderFadeouts(CRenderContext& ctx, PHLMONITOR monitor, Desktop::eFadeoutPlane plane, PHLWORKSPACE workspace, eSceneMode mode);
+        void renderFadeouts(CRenderContext& ctx, PHLMONITOR monitor, Desktop::eFadeoutPlane plane, PHLWORKSPACE workspace, eSceneMode mode,
+                            eFadeoutFilter filter = eFadeoutFilter::ALL);
         bool bindOffMain(CRenderContext& ctx);
         void bindBackOnMain(CRenderContext& ctx);
     };

@@ -1,0 +1,601 @@
+#include <includes.hpp>
+#include <gtest/gtest.h>
+#include <sys/socket.h>
+
+#define private public
+#include <desktop/state/WindowFadeout.hpp>
+#include <desktop/view/window/Window.hpp>
+#undef private
+
+#include <Compositor.hpp>
+#include <animation/AnimationManager.hpp>
+#include <config/ConfigValue.hpp>
+#include <config/lua/ConfigManager.hpp>
+#include <config/shared/animation/AnimationTree.hpp>
+#include <config/shared/inotify/ConfigWatcher.hpp>
+#include <config/shared/workspace/WorkspaceRuleManager.hpp>
+#include <desktop/state/FadingOutState.hpp>
+#include <desktop/state/WindowState.hpp>
+#include <desktop/view/window/WindowBackend.hpp>
+#include <event/EventBus.hpp>
+#include <layout/LayoutManager.hpp>
+#include <managers/SeatManager.hpp>
+#include <managers/SessionLockManager.hpp>
+#include <managers/eventLoop/EventLoopManager.hpp>
+#include <managers/fullscreen/FullscreenController.hpp>
+#include <managers/input/InputManager.hpp>
+#include <output/Monitor.hpp>
+#include <pointer/PointerManager.hpp>
+#include <protocols/CursorShape.hpp>
+#include <protocols/IdleInhibit.hpp>
+#include <protocols/IdleNotify.hpp>
+#include <protocols/InputMethodV2.hpp>
+#include <protocols/PresentationTime.hpp>
+#include <protocols/SessionLock.hpp>
+#include <protocols/TextInputV1.hpp>
+#include <protocols/TextInputV3.hpp>
+#include <protocols/VirtualKeyboard.hpp>
+#include <protocols/VirtualPointer.hpp>
+#include <protocols/XDGShell.hpp>
+#include <protocols/core/Compositor.hpp>
+#include <protocols/core/Seat.hpp>
+#include <protocols/types/Buffer.hpp>
+#include <render/ElementRenderer.hpp>
+#include <render/Framebuffer.hpp>
+#include <render/Renderer.hpp>
+#include <render/decorations/DecorationPositioner.hpp>
+#include <render/scene/SceneSelection.hpp>
+#include <state/MonitorState.hpp>
+#include <workspace/RegularWorkspace.hpp>
+
+using namespace Desktop;
+using namespace Desktop::View;
+using namespace Hyprutils::OS;
+using namespace Render;
+
+namespace {
+    class CSizeChangeFadeoutOutput : public Aquamarine::IOutput {
+      public:
+        bool commit() override {
+            return false;
+        }
+        bool test() override {
+            return false;
+        }
+        SP<Aquamarine::IBackendImplementation> getBackend() override {
+            return nullptr;
+        }
+        std::vector<SDRMFormat> getRenderFormats() override {
+            return {};
+        }
+        bool pendingPageFlip() override {
+            return false;
+        }
+        bool pendingIdleFrame() override {
+            return false;
+        }
+    };
+
+    class CSizeChangeFadeoutFB : public IFramebuffer {
+      public:
+        void release() override {}
+        bool readPixels(CHLBufferReference, uint32_t, uint32_t, uint32_t, uint32_t) override {
+            return false;
+        }
+        void bind() override {}
+        void addStencil(SP<ITexture>) override {}
+
+      private:
+        bool internalAlloc(int, int, DRMFormat) override {
+            return true;
+        }
+    };
+
+    class CSizeChangeFadeoutBackend : public IWindowBackend {
+      public:
+        bool valid() const override {
+            return true;
+        }
+        bool isMapped() const override {
+            return true;
+        }
+        eBackendType type() const override {
+            return eBackendType::WINDOW_BACKEND_WAYLAND;
+        }
+        pid_t pid() const override {
+            return 1001;
+        }
+        SP<CWLSurfaceResource> surface() const override {
+            return nullptr;
+        }
+        PHLWINDOW parent() const override {
+            return nullptr;
+        }
+        SBackendClientID clientID() const override {
+            return {.type = eBackendType::WINDOW_BACKEND_WAYLAND, .id = 1};
+        }
+        bool initialCommit() const override {
+            return false;
+        }
+        bool clientDecorated() const override {
+            return false;
+        }
+        bool hasPendingResize() const override {
+            return false;
+        }
+        SClientGeometry geometry() const override {
+            return {};
+        }
+        SGeometryHints geometryHints(eBackendState) const override {
+            return {};
+        }
+        SBackendMetadata metadata() const override {
+            return {};
+        }
+        SBackendTraits traits() const override {
+            return {};
+        }
+        double surfaceScale() const override {
+            return 1.0;
+        }
+        Vector2D reportedSize() const override {
+            return {400, 300};
+        }
+        CBox clientToLogical(const CBox& box, PHLMONITOR) const override {
+            return box;
+        }
+        CBox logicalToClient(const CBox& box, PHLMONITOR) const override {
+            return box;
+        }
+        Vector2D surfaceLocalToBuffer(const Vector2D& local) const override {
+            return local;
+        }
+        Vector2D bufferToSurfaceLocal(const Vector2D& buffer) const override {
+            return buffer;
+        }
+        void configure(const CBox&, PHLMONITOR, bool) override {}
+        void acknowledgeConfigure(const CBox&) override {}
+        void setActive(bool) override {}
+        void setFullscreen(bool) override {}
+        void setMaximized(bool) override {}
+        void setTiled(bool) override {}
+        void setResizing(bool) override {}
+        bool setSuspended(bool) override {
+            return true;
+        }
+        void setMinimized(bool) override {}
+        void restackToTop() override {}
+        void close() override {}
+        void ping() override {}
+        void attach(PHLWINDOWREF) override {}
+    };
+
+    class CSizeChangeFadeoutElementRenderer : public IElementRenderer {
+      private:
+        void draw(CRenderContext&, WP<CBorderPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CClearPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CFramebufferElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CPreBlurElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CRectPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CShadowPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CInnerGlowPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CTexPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CTextureMatteElement>, const CRegion&) override {}
+    };
+
+    class CSizeChangeFadeoutRenderer : public IHyprRenderer {
+      public:
+        CSizeChangeFadeoutRenderer() : m_elements(makeUnique<CSizeChangeFadeoutElementRenderer>()) {}
+
+        eType type() override {
+            return RT_GL;
+        }
+        SRenderResult endRender(const std::function<void()>&) override {
+            return {};
+        }
+        SP<ITexture> renderText(const std::string&, CHyprColor, int, bool, const std::string&, int, int) override {
+            return nullptr;
+        }
+        UP<ISyncFDManager> createSyncFDManager() override {
+            return nullptr;
+        }
+        WP<IElementRenderer> elementRenderer() override {
+            return m_elements;
+        }
+        SP<ITexture> createStencilTexture(int, int) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(bool) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(uint32_t, uint8_t*, uint32_t, const Vector2D&, bool, bool) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(const Aquamarine::SDMABUFAttrs&, bool) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(int, int, unsigned char*) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(cairo_surface_t*) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(std::span<const float>, size_t) override {
+            return nullptr;
+        }
+        bool explicitSyncSupported() override {
+            return false;
+        }
+        bool fp16Supported() override {
+            return false;
+        }
+        std::vector<SDRMFormat> getDRMFormats() override {
+            return {};
+        }
+        std::vector<uint64_t> getDRMFormatModifiers(DRMFormat) override {
+            return {};
+        }
+        SP<IFramebuffer> createFB(const std::string&) override {
+            return makeShared<CSizeChangeFadeoutFB>();
+        }
+        void             disableScissor() override {}
+        void             blend(bool) override {}
+        void             drawShadow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, float, const SWindowRenderPresentation&) override {}
+        void             drawShadow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float,
+                                    const SWindowRenderPresentation&) override {}
+        void             drawGlow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, float) override {}
+        void             drawGlow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float) override {}
+        void             setViewport(int, int, int, int) override {}
+        SP<IFramebuffer> blurFramebuffer(CRenderContext&, SP<IFramebuffer>, float, const CRegion&, const SBlurContext&) override {
+            return nullptr;
+        }
+        void refreshBlurProvider() override {}
+        void expandBlurDamage(CRegion&, float) const override {}
+        bool blurProviderIsAnimated(CRenderContext&) const override {
+            return false;
+        }
+        bool blurProviderRequiresLiveBlur() const override {
+            return false;
+        }
+        bool reloadShaders(const std::string&) override {
+            return false;
+        }
+        void              renderOffToMain(CRenderContext&, SP<IFramebuffer>) override {}
+        SP<IRenderbuffer> getOrCreateRenderbufferInternal(SP<Aquamarine::IBuffer>, uint32_t) override {
+            return nullptr;
+        }
+        bool initRenderBuffer(CRenderContext&, SP<Aquamarine::IBuffer>, uint32_t) override {
+            return false;
+        }
+        bool beginRenderInternal(CRenderContext&, PHLMONITOR, CRegion&, bool) override {
+            return false;
+        }
+        bool beginFullFakeRenderInternal(CRenderContext&, PHLMONITOR, CRegion&, SP<IFramebuffer>, bool) override {
+            return false;
+        }
+
+        UP<CSizeChangeFadeoutElementRenderer> m_elements;
+    };
+
+    class WindowFadeoutSizeChangeUnit : public ::testing::Test {
+      protected:
+        void SetUp() override {
+            m_display.reset(wl_display_create());
+            ASSERT_TRUE(m_display);
+            std::array<int, 2> sockets = {-1, -1};
+            ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets.data()), 0);
+            CFileDescriptor server{sockets[0]};
+            m_socket = CFileDescriptor{sockets[1]};
+            m_client = wl_client_create(m_display.get(), server.get());
+            ASSERT_NE(m_client, nullptr);
+            server.take();
+
+            m_previousWindows         = std::move(Desktop::windowState());
+            m_previousFadingOut       = std::move(Desktop::fadingOutState());
+            m_previousFullscreen      = std::move(Fullscreen::controller());
+            m_previousEventBus        = std::move(Event::bus());
+            Event::bus()              = makeUnique<Event::CEventBus>();
+            m_previousMonitors        = std::move(State::monitorState());
+            State::monitorState()     = makeUnique<State::CMonitorStateTracker>();
+            m_previousCompositor      = std::move(g_pCompositor);
+            m_previousEventLoop       = std::move(g_pEventLoopManager);
+            m_previousRenderer        = std::move(g_pHyprRenderer);
+            m_previousDecoPositioner  = std::move(g_pDecorationPositioner);
+            m_previousWatcher         = std::move(Config::watcher());
+            m_previousConfig          = std::move(Config::mgr());
+            m_previousAnimations      = std::move(Animation::mgr());
+            m_previousTree            = std::move(Config::animationTree());
+            m_previousWorkspaceRules  = std::move(Config::workspaceRuleMgr());
+            m_previousLayout          = std::move(g_layoutManager);
+            m_previousSeatMgr         = std::move(g_pSeatManager);
+            m_previousInputMgr        = std::move(g_pInputManager);
+            m_previousSessionLockMgr  = std::move(g_pSessionLockManager);
+            m_previousPointerMgr      = std::move(Pointer::mgr());
+            m_previousSeat            = std::move(PROTO::seat);
+            m_previousCursorShape     = std::move(PROTO::cursorShape);
+            m_previousIdleInhibit     = std::move(PROTO::idleInhibit);
+            m_previousIdle            = std::move(PROTO::idle);
+            m_previousSessionLock     = std::move(PROTO::sessionLock);
+            m_previousVirtualKeyboard = std::move(PROTO::virtualKeyboard);
+            m_previousVirtualPointer  = std::move(PROTO::virtualPointer);
+            m_previousTextInputV1     = std::move(PROTO::textInputV1);
+            m_previousTextInputV3     = std::move(PROTO::textInputV3);
+            m_previousIme             = std::move(PROTO::ime);
+            m_previousPresentation    = std::move(PROTO::presentation);
+            m_previousCoreCompositor  = std::move(PROTO::compositor);
+            m_previousXdgShell        = std::move(PROTO::xdgShell);
+            m_installedGlobals        = true;
+
+            Desktop::windowState()            = makeUnique<Desktop::CWindowState>();
+            Desktop::fadingOutState()         = makeUnique<Desktop::CFadingOutState>();
+            Fullscreen::controller()          = makeUnique<Fullscreen::CFullscreenController>();
+            g_pCompositor                     = makeUnique<CCompositor>(true);
+            g_pCompositor->m_wlDisplay        = m_display.get();
+            g_pCompositor->m_wlEventLoop      = wl_display_get_event_loop(m_display.get());
+            g_pCompositor->m_drm.fd           = -1;
+            g_pCompositor->m_drmRenderNode.fd = -1;
+            g_pCompositor->m_instancePath     = std::string(128, 'x');
+            Aquamarine::SBackendImplementationOptions backendOpts;
+            backendOpts.backendType    = Aquamarine::AQ_BACKEND_NULL;
+            g_pCompositor->m_aqBackend = Aquamarine::CBackend::create({backendOpts}, Aquamarine::SBackendOptions{});
+            ASSERT_TRUE(g_pCompositor->m_aqBackend);
+            g_pEventLoopManager = makeUnique<CEventLoopManager>(m_display.get(), g_pCompositor->m_wlEventLoop);
+            Config::watcher()   = makeUnique<Config::CConfigWatcher>();
+            Config::mgr()       = makeUnique<Config::Lua::CConfigManager>();
+            CConfigValueBase::flushCaches();
+            Animation::mgr()           = makeUnique<Animation::CHyprAnimationManager>();
+            Config::animationTree()    = makeUnique<Config::CAnimationTreeController>();
+            Config::workspaceRuleMgr() = makeUnique<Config::CWorkspaceRuleManager>();
+            g_layoutManager            = makeUnique<Layout::CLayoutManager>();
+            g_pDecorationPositioner    = makeUnique<CDecorationPositioner>();
+            g_pHyprRenderer            = makeUnique<CSizeChangeFadeoutRenderer>();
+            if (g_pHyprRenderer->m_cursorTicker)
+                wl_event_source_timer_update(g_pHyprRenderer->m_cursorTicker, 0);
+
+            PROTO::presentation    = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "sc-fadeout-pres");
+            PROTO::compositor      = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "sc-fadeout-comp");
+            PROTO::xdgShell        = makeUnique<CXDGShellProtocol>(&xdg_wm_base_interface, 6, "sc-fadeout-xdg");
+            PROTO::seat            = makeUnique<CWLSeatProtocol>(&wl_seat_interface, 9, "sc-fadeout-seat");
+            PROTO::cursorShape     = makeUnique<CCursorShapeProtocol>(&wp_cursor_shape_manager_v1_interface, 2, "sc-fadeout-cs");
+            PROTO::idleInhibit     = makeUnique<CIdleInhibitProtocol>(&zwp_idle_inhibit_manager_v1_interface, 1, "sc-fadeout-ii");
+            PROTO::idle            = makeUnique<CIdleNotifyProtocol>(&ext_idle_notifier_v1_interface, 2, "sc-fadeout-idle");
+            PROTO::sessionLock     = makeUnique<CSessionLockProtocol>(&ext_session_lock_manager_v1_interface, 1, "sc-fadeout-sl");
+            PROTO::virtualKeyboard = makeUnique<CVirtualKeyboardProtocol>(&zwp_virtual_keyboard_manager_v1_interface, 1, "sc-fadeout-vkb");
+            PROTO::virtualPointer  = makeUnique<CVirtualPointerProtocol>(&zwlr_virtual_pointer_manager_v1_interface, 2, "sc-fadeout-vp");
+            PROTO::textInputV1     = makeUnique<CTextInputV1Protocol>(&zwp_text_input_manager_v1_interface, 1, "sc-fadeout-ti1");
+            PROTO::textInputV3     = makeUnique<CTextInputV3Protocol>(&zwp_text_input_manager_v3_interface, 1, "sc-fadeout-ti3");
+            PROTO::ime             = makeUnique<CInputMethodV2Protocol>(&zwp_input_method_manager_v2_interface, 1, "sc-fadeout-ime");
+
+            g_pSeatManager        = makeUnique<CSeatManager>();
+            g_pInputManager       = makeUnique<CInputManager>();
+            g_pSessionLockManager = makeUnique<CSessionLockManager>();
+            Pointer::mgr()        = makeUnique<Pointer::CPointerManager>();
+
+            auto output            = makeShared<CSizeChangeFadeoutOutput>();
+            output->name           = "sc-fadeout-mon";
+            m_monitor              = makeShared<Monitor::CMonitor>(output);
+            m_monitor->m_self      = m_monitor;
+            m_monitor->m_position  = {100, 50};
+            m_monitor->m_scale     = 2.0F;
+            m_monitor->m_size      = {1920, 1080};
+            m_monitor->m_pixelSize = m_monitor->m_transformedSize = {3840, 2160};
+
+            m_workspace = Workspace::CRegularWorkspace::create(Workspace::SWorkspaceNumberedID{1}, m_monitor, "1");
+            ASSERT_TRUE(m_workspace);
+            m_workspace->setVisible(true);
+        }
+
+        void TearDown() override {
+            if (Desktop::fadingOutState())
+                Desktop::fadingOutState()->clear();
+            if (Desktop::windowState())
+                Desktop::windowState()->clear();
+            m_windows.clear();
+            m_workspace.reset();
+            m_monitor.reset();
+            if (m_display)
+                wl_display_destroy_clients(m_display.get());
+            if (!m_installedGlobals)
+                return;
+
+            Pointer::mgr()             = std::move(m_previousPointerMgr);
+            g_pSessionLockManager      = std::move(m_previousSessionLockMgr);
+            g_pInputManager            = std::move(m_previousInputMgr);
+            g_pSeatManager             = std::move(m_previousSeatMgr);
+            PROTO::ime                 = std::move(m_previousIme);
+            PROTO::textInputV3         = std::move(m_previousTextInputV3);
+            PROTO::textInputV1         = std::move(m_previousTextInputV1);
+            PROTO::virtualPointer      = std::move(m_previousVirtualPointer);
+            PROTO::virtualKeyboard     = std::move(m_previousVirtualKeyboard);
+            PROTO::sessionLock         = std::move(m_previousSessionLock);
+            PROTO::idle                = std::move(m_previousIdle);
+            PROTO::idleInhibit         = std::move(m_previousIdleInhibit);
+            PROTO::cursorShape         = std::move(m_previousCursorShape);
+            PROTO::seat                = std::move(m_previousSeat);
+            PROTO::xdgShell            = std::move(m_previousXdgShell);
+            PROTO::compositor          = std::move(m_previousCoreCompositor);
+            PROTO::presentation        = std::move(m_previousPresentation);
+            g_layoutManager            = std::move(m_previousLayout);
+            Config::workspaceRuleMgr() = std::move(m_previousWorkspaceRules);
+            g_pDecorationPositioner    = std::move(m_previousDecoPositioner);
+            g_pHyprRenderer            = std::move(m_previousRenderer);
+            Animation::mgr()           = std::move(m_previousAnimations);
+            Config::animationTree()    = std::move(m_previousTree);
+            Config::mgr()              = std::move(m_previousConfig);
+            Config::watcher()          = std::move(m_previousWatcher);
+            if (Config::mgr())
+                CConfigValueBase::flushCaches();
+            g_pEventLoopManager       = std::move(m_previousEventLoop);
+            g_pCompositor             = std::move(m_previousCompositor);
+            Fullscreen::controller()  = std::move(m_previousFullscreen);
+            Desktop::fadingOutState() = std::move(m_previousFadingOut);
+            Desktop::windowState()    = std::move(m_previousWindows);
+            State::monitorState()     = std::move(m_previousMonitors);
+            Event::bus()              = std::move(m_previousEventBus);
+        }
+
+        PHLWINDOW createWindow(const CBox& box) {
+            auto win         = CWindow::create(makeUnique<CSizeChangeFadeoutBackend>());
+            win->m_isMapped  = true;
+            win->m_workspace = m_workspace;
+            win->m_monitor   = m_monitor;
+            win->positionAnimation()->setValueAndWarp(box.pos());
+            win->sizeAnimation()->setValueAndWarp(box.size());
+            m_windows.emplace_back(win);
+            return win;
+        }
+
+        std::unique_ptr<wl_display, decltype(&wl_display_destroy)> m_display{nullptr, wl_display_destroy};
+        CFileDescriptor                                            m_socket;
+        wl_client*                                                 m_client = nullptr;
+        PHLMONITOR                                                 m_monitor;
+        PHLWORKSPACE                                               m_workspace;
+        std::vector<PHLWINDOW>                                     m_windows;
+
+        bool                                                       m_installedGlobals = false;
+        UP<CCompositor>                                            m_previousCompositor;
+        UP<CEventLoopManager>                                      m_previousEventLoop;
+        UP<IHyprRenderer>                                          m_previousRenderer;
+        UP<CDecorationPositioner>                                  m_previousDecoPositioner;
+        UP<Desktop::CWindowState>                                  m_previousWindows;
+        UP<Desktop::CFadingOutState>                               m_previousFadingOut;
+        UP<State::CMonitorStateTracker>                            m_previousMonitors;
+        UP<Fullscreen::CFullscreenController>                      m_previousFullscreen;
+        UP<Event::CEventBus>                                       m_previousEventBus;
+        UP<Config::CConfigWatcher>                                 m_previousWatcher;
+        UP<Config::IConfigManager>                                 m_previousConfig;
+        UP<Animation::CHyprAnimationManager>                       m_previousAnimations;
+        UP<Config::CAnimationTreeController>                       m_previousTree;
+        UP<Config::CWorkspaceRuleManager>                          m_previousWorkspaceRules;
+        UP<Layout::CLayoutManager>                                 m_previousLayout;
+        UP<CSeatManager>                                           m_previousSeatMgr;
+        UP<CInputManager>                                          m_previousInputMgr;
+        UP<CSessionLockManager>                                    m_previousSessionLockMgr;
+        UP<Pointer::CPointerManager>                               m_previousPointerMgr;
+        UP<CWLSeatProtocol>                                        m_previousSeat;
+        UP<CCursorShapeProtocol>                                   m_previousCursorShape;
+        UP<CIdleInhibitProtocol>                                   m_previousIdleInhibit;
+        UP<CIdleNotifyProtocol>                                    m_previousIdle;
+        UP<CSessionLockProtocol>                                   m_previousSessionLock;
+        UP<CVirtualKeyboardProtocol>                               m_previousVirtualKeyboard;
+        UP<CVirtualPointerProtocol>                                m_previousVirtualPointer;
+        UP<CTextInputV1Protocol>                                   m_previousTextInputV1;
+        UP<CTextInputV3Protocol>                                   m_previousTextInputV3;
+        UP<CInputMethodV2Protocol>                                 m_previousIme;
+        UP<CPresentationProtocol>                                  m_previousPresentation;
+        UP<CWLCompositorProtocol>                                  m_previousCoreCompositor;
+        UP<CXDGShellProtocol>                                      m_previousXdgShell;
+    };
+}
+
+TEST_F(WindowFadeoutSizeChangeUnit, HoldsAlphaAtOneUntilStartedThenFadesOnWindowsMove) {
+    Config::animationTree()->setConfigForNode("windowsMove", true, 10.F, "default");
+    const CBox SOURCE_BOX{300, 200, 400, 300};
+    auto       win      = createWindow(SOURCE_BOX);
+    auto       snapshot = makeShared<CSizeChangeFadeoutFB>();
+
+    auto       fadeout = CWindowFadeout::createForSizeChange(win, snapshot, SOURCE_BOX);
+    ASSERT_TRUE(fadeout);
+
+    EXPECT_FLOAT_EQ(fadeout->alpha(), 1.0F);
+    EXPECT_FALSE(fadeout->done());
+    EXPECT_FALSE(fadeout->m_alpha->isBeingAnimated());
+    EXPECT_EQ(fadeout->followedWindow(), win);
+
+    // Tick animations before startSizeChange(): alpha stays 1.0F.
+    Animation::mgr()->tick();
+    EXPECT_FLOAT_EQ(fadeout->alpha(), 1.0F);
+    EXPECT_FALSE(fadeout->done());
+
+    fadeout->startSizeChange();
+    EXPECT_FLOAT_EQ(fadeout->m_alpha->goal(), 0.0F);
+    EXPECT_TRUE(fadeout->m_alpha->isBeingAnimated());
+    EXPECT_FALSE(fadeout->done());
+    EXPECT_EQ(fadeout->m_alpha->getConfig(), Config::animationTree()->getAnimationPropertyConfig("windowsMove"));
+
+    fadeout->m_alpha->warp();
+    EXPECT_FLOAT_EQ(fadeout->alpha(), 0.0F);
+    EXPECT_TRUE(fadeout->done());
+}
+
+TEST_F(WindowFadeoutSizeChangeUnit, RenderBoxTracksLiveWindowWithMonitorOffsetAndScale) {
+    // Monitor at (100, 50), scale 2.0, transformedSize (3840, 2160).
+    // Source window box: (300, 200, 400, 300) -> sourcePos = (200, 150).
+    const CBox SOURCE_BOX{300, 200, 400, 300};
+    auto       win      = createWindow(SOURCE_BOX);
+    auto       snapshot = makeShared<CSizeChangeFadeoutFB>();
+
+    auto       fadeout = CWindowFadeout::createForSizeChange(win, snapshot, SOURCE_BOX);
+    ASSERT_TRUE(fadeout);
+
+    // At initial box: SCALE = {1, 1}, origin = (300 - 100)*2 - 200*2*1 = 0, (200 - 50)*2 - 150*2*1 = 0, size = 3840x2160.
+    const CBox INITIAL_RB = fadeout->renderBox();
+    EXPECT_DOUBLE_EQ(INITIAL_RB.x, 0.0);
+    EXPECT_DOUBLE_EQ(INITIAL_RB.y, 0.0);
+    EXPECT_DOUBLE_EQ(INITIAL_RB.w, 3840.0);
+    EXPECT_DOUBLE_EQ(INITIAL_RB.h, 2160.0);
+
+    // Move and stretch live window to (200, 100, 800, 600) -> SCALE = {2.0, 2.0}.
+    // Expected:
+    //   x = (200 - 100)*2 - (200*2)*2 = 200 - 800 = -600
+    //   y = (100 - 50)*2  - (150*2)*2 = 100 - 600 = -500
+    //   w = 3840 * 2 = 7680, h = 2160 * 2 = 4320
+    win->positionAnimation()->setValueAndWarp({200, 100});
+    win->sizeAnimation()->setValueAndWarp({800, 600});
+
+    const CBox SCALED_RB = fadeout->renderBox();
+    EXPECT_DOUBLE_EQ(SCALED_RB.x, -600.0);
+    EXPECT_DOUBLE_EQ(SCALED_RB.y, -500.0);
+    EXPECT_DOUBLE_EQ(SCALED_RB.w, 7680.0);
+    EXPECT_DOUBLE_EQ(SCALED_RB.h, 4320.0);
+
+    // Pre-blur effect box also tracks live window in monitor-local scaled pixels.
+    const auto FX = fadeout->effects();
+    ASSERT_TRUE(FX.preBlur.has_value());
+    EXPECT_EQ(FX.preBlur->box, CBox(200, 100, 1600, 1200));
+
+    // If weak window reference expires, renderBox() falls back safely to stored m_realPosition/m_realSize.
+    fadeout->m_window.reset();
+    EXPECT_EQ(fadeout->followedWindow(), nullptr);
+    EXPECT_EQ(fadeout->renderBox(), INITIAL_RB);
+}
+
+TEST_F(WindowFadeoutSizeChangeUnit, WorkspaceCaptureScenesReturnNullFramebuffer) {
+    const CBox SOURCE_BOX{200, 150, 400, 300};
+    auto       win      = createWindow(SOURCE_BOX);
+    auto       snapshot = makeShared<CSizeChangeFadeoutFB>();
+
+    auto       fadeout = CWindowFadeout::createForSizeChange(win, snapshot, SOURCE_BOX);
+    ASSERT_TRUE(fadeout);
+
+    EXPECT_EQ(fadeout->framebuffer(eSceneMode::MONITOR), snapshot);
+    EXPECT_EQ(fadeout->framebuffer(eSceneMode::WORKSPACE_WINDOWS), nullptr);
+    EXPECT_EQ(fadeout->framebuffer(eSceneMode::WORKSPACE_WITH_SHELL), nullptr);
+}
+
+TEST_F(WindowFadeoutSizeChangeUnit, CancelClearsImmediatelyAndRemovesFromFadingOutState) {
+    Config::animationTree()->setConfigForNode("windowsMove", true, 10.F, "default");
+    const CBox SOURCE_BOX{200, 150, 400, 300};
+    auto       win      = createWindow(SOURCE_BOX);
+    auto       snapshot = makeShared<CSizeChangeFadeoutFB>();
+
+    auto       fadeout = CWindowFadeout::createForSizeChange(win, snapshot, SOURCE_BOX);
+    ASSERT_TRUE(fadeout);
+    Desktop::fadingOutState()->add(fadeout);
+    ASSERT_EQ(Desktop::fadingOutState()->fadeouts().size(), 1U);
+
+    fadeout->startSizeChange();
+    EXPECT_TRUE(fadeout->m_alpha->isBeingAnimated());
+    EXPECT_FALSE(fadeout->done());
+
+    fadeout->cancel();
+    EXPECT_FLOAT_EQ(fadeout->alpha(), 0.0F);
+    EXPECT_TRUE(fadeout->done());
+    EXPECT_FALSE(fadeout->m_alpha->isBeingAnimated());
+    EXPECT_EQ(fadeout->followedWindow(), nullptr);
+    EXPECT_TRUE(Desktop::fadingOutState()->fadeouts().empty());
+
+    // Idempotent second cancel is safe.
+    fadeout->cancel();
+    EXPECT_TRUE(fadeout->done());
+}

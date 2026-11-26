@@ -360,6 +360,8 @@ void CFullscreenController::setFullscreenMode(const PHLWINDOW window, std::optio
             return;
     }
 
+    std::optional<Desktop::View::CWindow::SSizeChangeSnapshot> sizeChangeCapture;
+
     /*
         Handle moving the window from one handler to another if needed
     */
@@ -369,6 +371,11 @@ void CFullscreenController::setFullscreenMode(const PHLWINDOW window, std::optio
         stateChanged = true;
 
         computeClientInternalValues(OLD_FS_MODES, true, targetInternalMode, targetClientMode);
+
+        if (context == FULLSCREEN_MUTATION_NORMAL && OLD_FS_MODES.internal != resolvedInternalMode) {
+            window->abortSizeChangeAnimation();
+            sizeChangeCapture = window->captureSizeChangeSnapshot();
+        }
 
         /* Remove Window from Old handler */
 
@@ -438,8 +445,14 @@ void CFullscreenController::setFullscreenMode(const PHLWINDOW window, std::optio
     }
 
     if (stateChanged) {
+        if (!SWITCHING_HANDLER && context == FULLSCREEN_MUTATION_NORMAL && OLD_FS_MODES.internal != targetInternalMode) {
+            window->abortSizeChangeAnimation();
+            sizeChangeCapture = window->captureSizeChangeSnapshot();
+        }
         setWindowFullscreenModeClient(window, targetClientMode, layoutAware.value_or(WAS_LAYOUT_HANDLED));
         setWindowFullscreenModeInternal(window, targetInternalMode, layoutAware.value_or(WAS_LAYOUT_HANDLED), context);
+        if (sizeChangeCapture.has_value() && OLD_FS_MODES.internal != targetInternalMode)
+            window->beginSizeChangeTransition(std::move(*sizeChangeCapture));
     }
     if (context == FULLSCREEN_MUTATION_NORMAL && window->fullscreenPolicy().restoreClientMaximized() && getFullscreenModes(window).internal != FSMODE_FULLSCREEN)
         window->fullscreenPolicy().setRestoreClientMaximized(false);

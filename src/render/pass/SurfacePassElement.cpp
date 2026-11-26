@@ -13,6 +13,37 @@
 #include <hyprutils/utils/ScopeGuard.hpp>
 using namespace Hyprutils::Utils;
 
+static bool isInteractiveResize(const PHLWINDOW& window) {
+    if (!window || !g_layoutManager || !g_layoutManager->dragController())
+        return false;
+
+    const auto TARGET = g_layoutManager->dragController()->target();
+    return TARGET && TARGET->window() == window && g_layoutManager->dragController()->mode() == MBIND_RESIZE;
+}
+
+static std::optional<CBox> activeStretchCrop(const CSurfacePassElement::SRenderData& data) {
+    if (data.popup || !data.pWindow || !data.pWindow->sizeAnimation() || !data.pWindow->sizeAnimation()->isBeingAnimated())
+        return std::nullopt;
+
+    if (isInteractiveResize(data.pWindow))
+        return std::nullopt;
+
+    const auto CROP = data.pWindow->clientGeometryCrop();
+    if (!CROP.has_value() || CROP->w < 1 || CROP->h < 1 || data.w < 1 || data.h < 1)
+        return std::nullopt;
+
+    if (CROP->w == data.w && CROP->h == data.h)
+        return std::nullopt;
+
+    return CROP;
+}
+
+static Vector2D stretchedSubsurfaceOrigin(const CSurfacePassElement::SRenderData& data, const CBox& crop) {
+    const Vector2D K           = {data.w / crop.w, data.h / crop.h};
+    const Vector2D CROP_ORIGIN = crop.pos() - data.pWindow->backend().geometry().box.pos();
+    return CROP_ORIGIN + ((data.localPos - CROP_ORIGIN) * K);
+}
+
 CSurfacePassElement::CSurfacePassElement(const CSurfacePassElement::SRenderData& data_) : m_data(data_) {
     ;
 }
@@ -23,8 +54,10 @@ CBox CSurfacePassElement::getTexBox() {
 
     const double outputX = -m_data.pMonitor->m_position.x, outputY = -m_data.pMonitor->m_position.y;
 
-    const auto   INTERACTIVERESIZEINPROGRESS = m_data.pWindow && g_layoutManager->dragController()->target() && g_layoutManager->dragController()->mode() == MBIND_RESIZE;
+    const bool   INTERACTIVERESIZEINPROGRESS = isInteractiveResize(m_data.pWindow);
     auto         PSURFACE                    = Desktop::View::CWLSurface::fromResource(m_data.surface);
+    const auto   CROP                        = m_data.pWindow ? m_data.pWindow->clientGeometryCrop() : std::nullopt;
+    const auto   STRETCH_CROP                = activeStretchCrop(m_data);
 
     CBox         windowBox;
     if (m_data.surface && m_data.mainSurface) {
@@ -32,11 +65,12 @@ CBox CSurfacePassElement::getTexBox() {
 
         // however, if surface buffer w / h < box, we need to adjust them
         const auto PWINDOW = PSURFACE ? Desktop::View::CWindow::fromView(PSURFACE->view()) : nullptr;
-        const auto CROP    = m_data.pWindow ? m_data.pWindow->clientGeometryCrop() : std::nullopt;
 
         if (CROP.has_value()) {
-            windowBox.width  = std::min(CROP->w, m_data.w);
-            windowBox.height = std::min(CROP->h, m_data.h);
+            if (!STRETCH_CROP.has_value()) {
+                windowBox.width  = std::min(CROP->w, m_data.w);
+                windowBox.height = std::min(CROP->h, m_data.h);
+            }
         } else if (PSURFACE && !PSURFACE->m_fillIgnoreSmall && PSURFACE->small() /* guarantees PWINDOW */) {
             const auto CORRECT  = PSURFACE->correctSmallVec();
             const auto SIZE     = PSURFACE->resource()->m_current.size;
@@ -57,15 +91,23 @@ CBox CSurfacePassElement::getTexBox() {
 
         const auto SURFSIZE = m_data.surface->m_current.size;
 
-        windowBox = {sc<int>(outputX) + m_data.pos.x + m_data.localPos.x, sc<int>(outputY) + m_data.pos.y + m_data.localPos.y, std::max(sc<float>(SURFSIZE.x), 2.F),
-                     std::max(sc<float>(SURFSIZE.y), 2.F)};
-        if (m_data.pWindow && m_data.pWindow->sizeAnimation()->isBeingAnimated() && m_data.surface && !m_data.mainSurface && m_data.squishOversized /* subsurface */) {
-            // adjust subsurfaces to the window
-            const auto REPORTED = m_data.pWindow->backend().reportedSize();
-            if (REPORTED.x != 0 && REPORTED.y != 0) {
-                const auto REALSIZE = m_data.pWindow->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
-                windowBox.width     = (windowBox.width / REPORTED.x) * REALSIZE.x;
-                windowBox.height    = (windowBox.height / REPORTED.y) * REALSIZE.y;
+        if (STRETCH_CROP.has_value()) {
+            const Vector2D K             = {m_data.w / STRETCH_CROP->w, m_data.h / STRETCH_CROP->h};
+            const Vector2D SCALED_ORIGIN = stretchedSubsurfaceOrigin(m_data, *STRETCH_CROP);
+            windowBox = {sc<int>(outputX) + m_data.pos.x + SCALED_ORIGIN.x, sc<int>(outputY) + m_data.pos.y + SCALED_ORIGIN.y, std::max(sc<double>(SURFSIZE.x) * K.x, 2.0),
+                         std::max(sc<double>(SURFSIZE.y) * K.y, 2.0)};
+        } else {
+            windowBox = {sc<int>(outputX) + m_data.pos.x + m_data.localPos.x, sc<int>(outputY) + m_data.pos.y + m_data.localPos.y, std::max(sc<float>(SURFSIZE.x), 2.F),
+                         std::max(sc<float>(SURFSIZE.y), 2.F)};
+            if (m_data.pWindow && m_data.pWindow->sizeAnimation() && m_data.pWindow->sizeAnimation()->isBeingAnimated() && m_data.surface && !m_data.mainSurface &&
+                m_data.squishOversized /* subsurface */) {
+                // adjust subsurfaces to the window
+                const auto REPORTED = m_data.pWindow->backend().reportedSize();
+                if (REPORTED.x != 0 && REPORTED.y != 0) {
+                    const auto REALSIZE = m_data.pWindow->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+                    windowBox.width     = (windowBox.width / REPORTED.x) * REALSIZE.x;
+                    windowBox.height    = (windowBox.height / REPORTED.y) * REALSIZE.y;
+                }
             }
         }
     }
@@ -185,7 +227,13 @@ CRegion CSurfacePassElement::visibleRegion(Render::CRenderContext& ctx, bool& ca
     texBox.round();
 
     visibleRegion.scale((Vector2D(1, 1) / (uvBR - uvTL)) * (texBox.size() / bufferSize));
-    visibleRegion.translate((m_data.pos + m_data.localPos - m_data.pMonitor->m_position) * m_data.pMonitor->m_scale);
+
+    Vector2D surfaceOrigin = m_data.localPos;
+    if (!m_data.mainSurface) {
+        if (const auto STRETCH_CROP = activeStretchCrop(m_data); STRETCH_CROP.has_value())
+            surfaceOrigin = stretchedSubsurfaceOrigin(m_data, *STRETCH_CROP);
+    }
+    visibleRegion.translate((m_data.pos + surfaceOrigin - m_data.pMonitor->m_position) * m_data.pMonitor->m_scale);
 
     return visibleRegion;
 }

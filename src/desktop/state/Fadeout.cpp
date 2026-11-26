@@ -45,3 +45,7 @@ SFadeoutSource IFadeout::source() const {
         default: return {};
     }
 }
+
+PHLWINDOW IFadeout::followedWindow() const {
+    return nullptr;
+}

@@ -154,6 +154,7 @@ namespace Desktop::View {
             CSignalT<eBackendResizeEdge>     resizeRequest;
             CSignalT<>                       pong;
             CSignalT<SP<IPopupBackend>>      newPopup;
+            CSignalT<>                       resizeSettled;
         } m_events;
 
         IWindowBackend(const IWindowBackend&)            = delete;

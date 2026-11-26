@@ -1,6 +1,5 @@
-// Interactive resize pacing: while the client has not acked and committed the previous size,
-// the compositor must not apply another one, and it must still end up at the final cursor position.
-// Uses the xdg-slow-resize client, which logs every configure and commit and answers slowly or not at all.
+// interactive resize pacing: no new size is applied until the client acks the previous one, and the final cursor position is reached
+// uses the xdg-slow-resize client
 #include "../../hyprctlCompat.hpp"
 #include "../../shared.hpp"
 #include "../shared.hpp"
@@ -310,9 +309,8 @@ TEST_CASE(resizeFinalSizeAppliedOnRelease) {
     cleanup();
 }
 
-// a window whose client has not drawn the new size yet shows the desktop behind it, never a blur-filled panel.
-// Backdrop: pure red | pure blue windows side by side. Foreground: a blurred (opacity < 1) window whose client refuses to grow, placed
-// (server-decorated: client-decorated windows never blur) so the red/blue edge runs through the part of its box that is not covered by its surface. With a blur fill the edge is smeared.
+// a window whose client lags behind shows the desktop behind it, never a blur-filled panel
+// red|blue backdrop, blurred opacity < 1 window refusing to grow; a blur fill would smear the red/blue edge
 TEST_CASE(blurFillAbsentWhileClientLags) {
     // wide blur, no border / rounding / shadow so nothing else touches the edge
     OK(getFromSocket(
@@ -401,4 +399,478 @@ TEST_CASE(blurFillAbsentWhileClientLags) {
 
     getFromSocket("r/reload");
     Tests::killAllWindows();
+}
+
+// during a size animation the client's content, border and rounding must share one box
+// a CSD window with a shadow margin used to leave a gap inside the animated frame
+namespace {
+    struct SBox {
+        int  minX = INT_MAX, minY = INT_MAX, maxX = -1, maxY = -1, count = 0;
+        void add(int x, int y) {
+            minX = std::min(minX, x);
+            minY = std::min(minY, y);
+            maxX = std::max(maxX, x);
+            maxY = std::max(maxY, y);
+            count++;
+        }
+        int w() const {
+            return count ? maxX - minX + 1 : 0;
+        }
+        int h() const {
+            return count ? maxY - minY + 1 : 0;
+        }
+    };
+
+    struct SRestoreSample {
+        int  greenW = 0, redCount = 0, borderCount = 0;
+        bool filled = false; // green reaches the border on all four sides
+    };
+
+    // floats the client at 640x400, maximizes it, restores it, and samples the screen while it animates back
+    std::optional<std::vector<SRestoreSample>> sampleRestore(bool ssd, int& floatW, int& maxW) {
+        struct SReset {
+            ~SReset() {
+                getFromSocket("r/reload");
+                Tests::killAllWindows();
+            }
+        } reset;
+
+        if (getFromSocket("r/eval hl.config({ animations = { enabled = true }, general = { border_size = 2, col = { active_border = 'rgba(0000ffff)' } }, "
+                          "decoration = { rounding = 0, shadow = { enabled = false }, blur = { enabled = false } } })") != "ok" ||
+            getFromSocket("r/eval hl.animation({ leaf = 'windowsMove', enabled = true, speed = 40, bezier = 'default' })") != "ok")
+            return std::nullopt;
+
+        std::optional<CSlowResizeClient> client;
+        try {
+            client.emplace("xdg-slow-resize", "00ff00", 1, ssd, !ssd);
+        } catch (...) { return std::nullopt; }
+
+        std::string monName;
+        {
+            const auto  MONITORS = getFromSocket("/monitors");
+            std::smatch m;
+            if (!std::regex_search(MONITORS, m, std::regex(R"(Monitor (\S+) \(ID \d+\):)")))
+                return std::nullopt;
+            monName = m[1];
+        }
+
+        getFromSocket("/dispatch hl.dsp.window.float({ action = 'set', window = 'class:xdg-slow-resize' })");
+        getFromSocket("/dispatch hl.dsp.window.resize({ x = 640, y = 400, window = 'class:xdg-slow-resize' })");
+        getFromSocket("/dispatch hl.dsp.window.move({ x = 100, y = 100, window = 'class:xdg-slow-resize' })");
+        getFromSocket("/dispatch hl.dsp.focus({ window = 'class:xdg-slow-resize' })");
+        std::this_thread::sleep_for(std::chrono::milliseconds(4500));
+
+        constexpr SRGB GREEN = {0, 255, 0}, BLUE = {0, 0, 255}, RED = {255, 0, 0};
+        auto           measure = [&](const SImage& img) {
+            SBox green, blue;
+            int  reds = 0;
+            for (int y = 0; y < img.h; ++y)
+                for (int x = 0; x < img.w; ++x) {
+                    const auto P = img.at(x, y);
+                    if (P == GREEN)
+                        green.add(x, y);
+                    else if (P == BLUE)
+                        blue.add(x, y);
+                    else if (P == RED)
+                        reds++;
+                }
+            SRestoreSample r;
+            r.greenW          = green.w();
+            r.redCount        = reds;
+            r.borderCount     = blue.count;
+            constexpr int TOL = 3;
+            r.filled =
+                green.count && blue.count && green.minX - blue.minX <= TOL && blue.maxX - green.maxX <= TOL && green.minY - blue.minY <= TOL && blue.maxY - green.maxY <= TOL;
+            return r;
+        };
+
+        const auto REST = client->capture(monName);
+        if (!REST)
+            return std::nullopt;
+        floatW = measure(*REST).greenW;
+
+        getFromSocket("/dispatch hl.dsp.window.fullscreen({ mode = 'maximized', action = 'set', window = 'class:xdg-slow-resize' })");
+        std::this_thread::sleep_for(std::chrono::milliseconds(4500));
+        const auto MAX = client->capture(monName);
+        if (!MAX)
+            return std::nullopt;
+        maxW = measure(*MAX).greenW;
+
+        std::vector<SRestoreSample> samples;
+        getFromSocket("/dispatch hl.dsp.window.fullscreen({ mode = 'maximized', action = 'unset', window = 'class:xdg-slow-resize' })");
+        for (int i = 0; i < 6; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(120));
+            const auto IMG = client->capture(monName);
+            if (!IMG)
+                return std::nullopt;
+            samples.push_back(measure(*IMG));
+            NLog::log("{}{} restore sample {}: green width {}, border px {}, red px {}, filled {}", Colors::YELLOW, ssd ? "ssd" : "margin", i, samples.back().greenW,
+                      samples.back().borderCount, samples.back().redCount, samples.back().filled);
+        }
+        return samples;
+    }
+
+}
+
+TEST_CASE(restoreAnimationFillsFrameWithMargin) {
+    int        floatW = 0, maxW = 0;
+    const auto S = sampleRestore(false, floatW, maxW);
+    if (!S)
+        FAIL_TEST("could not run the restore probe");
+
+    NLog::log("{}floating width {}, maximized width {}", Colors::YELLOW, floatW, maxW);
+    EXPECT(maxW > floatW + 300, true);
+
+    bool intermediate = false;
+    for (const auto& s : *S) {
+        if (s.greenW > floatW + 40 && s.greenW < maxW - 40) {
+            intermediate = true;
+            // the client colour reaches the animated frame on every side, and the shadow margin never shows
+            EXPECT(s.borderCount > 0, true);
+            EXPECT(s.filled, true);
+            EXPECT(s.redCount, 0);
+        }
+    }
+    EXPECT(intermediate, true);
+}
+
+TEST_CASE(restoreAnimationFillsFrameServerDecorated) {
+    int        floatW = 0, maxW = 0;
+    const auto S = sampleRestore(true, floatW, maxW);
+    if (!S)
+        FAIL_TEST("could not run the restore probe");
+
+    NLog::log("{}floating width {}, maximized width {}", Colors::YELLOW, floatW, maxW);
+    EXPECT(maxW > floatW + 300, true);
+
+    bool intermediate = false;
+    for (const auto& s : *S) {
+        if (s.greenW > floatW + 40 && s.greenW < maxW - 40) {
+            intermediate = true;
+            // the client colour reaches the animated frame on every side, and the shadow margin never shows
+            EXPECT(s.borderCount > 0, true);
+            EXPECT(s.filled, true);
+            EXPECT(s.redCount, 0);
+        }
+    }
+    EXPECT(intermediate, true);
+}
+
+// maximize / unmaximize / fullscreen play one size-change animation: old frame fades out over the live window while both stretch
+// every window animates alike, however fast its client redraws
+namespace {
+    using SteadyTp = std::chrono::steady_clock::time_point;
+
+    long msSince(const SteadyTp& t) {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t).count();
+    }
+
+    struct SFrame {
+        SBox green, blue;
+        long requestedMs = 0, returnedMs = 0; // relative to the size-change dispatch
+        SRGB centre;
+    };
+
+    constexpr SRGB SC_GREEN = {0, 255, 0}, SC_BLUE = {0, 0, 255};
+    constexpr int  CENTRE_X = 250, CENTRE_Y = 200; // inside the 640x400 window at 100,100, so inside every frame of the animation
+
+    // the common set-up: slow windowsMove (1s) so a few frames of the animation can be captured, blue border, no rounding
+    struct SSizeChangeProbe {
+        std::optional<CSlowResizeClient> client;
+        std::string                      monName;
+        SteadyTp                         t0 = std::chrono::steady_clock::now();
+
+        ~SSizeChangeProbe() {
+            getFromSocket("r/reload");
+            Tests::killAllWindows();
+        }
+
+        bool setup(bool ssd, const std::string& color = "00ff00") {
+            if (getFromSocket("r/eval hl.config({ animations = { enabled = true }, general = { border_size = 2, col = { active_border = 'rgba(0000ffff)' } }, "
+                              "decoration = { rounding = 0, shadow = { enabled = false }, blur = { enabled = false } } })") != "ok" ||
+                getFromSocket("r/eval hl.animation({ leaf = 'windowsMove', enabled = true, speed = 10, bezier = 'default' })") != "ok")
+                return false;
+
+            try {
+                client.emplace("xdg-slow-resize", color, 1, ssd);
+            } catch (...) { return false; }
+
+            const auto  MONITORS = getFromSocket("/monitors");
+            std::smatch m;
+            if (!std::regex_search(MONITORS, m, std::regex(R"(Monitor (\S+) \(ID \d+\):)")))
+                return false;
+            monName = m[1];
+
+            getFromSocket("/dispatch hl.dsp.window.float({ action = 'set', window = 'class:xdg-slow-resize' })");
+            getFromSocket("/dispatch hl.dsp.window.resize({ x = 640, y = 400, window = 'class:xdg-slow-resize' })");
+            getFromSocket("/dispatch hl.dsp.window.move({ x = 100, y = 100, window = 'class:xdg-slow-resize' })");
+            getFromSocket("/dispatch hl.dsp.focus({ window = 'class:xdg-slow-resize' })");
+            std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+            return true;
+        }
+
+        std::optional<SFrame> frame() {
+            SFrame f;
+            f.requestedMs  = msSince(t0);
+            const auto IMG = client->capture(monName);
+            f.returnedMs   = msSince(t0);
+            if (!IMG)
+                return std::nullopt;
+            for (int y = 0; y < IMG->h; ++y)
+                for (int x = 0; x < IMG->w; ++x) {
+                    const auto P = IMG->at(x, y);
+                    if (P == SC_GREEN)
+                        f.green.add(x, y);
+                    else if (P == SC_BLUE)
+                        f.blue.add(x, y);
+                }
+            f.centre = IMG->at(CENTRE_X, CENTRE_Y);
+            return f;
+        }
+
+        // the client asks (set_maximized / unset_maximized) instead of the compositor's dispatcher
+        bool clientRequests = false;
+
+        void dispatchFullscreen(bool set) {
+            t0 = std::chrono::steady_clock::now();
+            if (clientRequests) {
+                client->command(set ? "maximize" : "unmaximize");
+                return;
+            }
+            getFromSocket(std::format("/dispatch hl.dsp.window.fullscreen({{ mode = 'maximized', action = '{}', window = 'class:xdg-slow-resize' }})", set ? "set" : "unset"));
+        }
+    };
+
+    // the client answers 200ms after each configure; the window must not change before that, then animate to the new size
+#define SIZE_CHANGE_WAITS_FOR_COMMIT(ssd)                                                                                                                                          \
+    {                                                                                                                                                                              \
+        SSizeChangeProbe P;                                                                                                                                                        \
+        if (!P.setup(ssd))                                                                                                                                                         \
+            FAIL_TEST("could not set up the probe");                                                                                                                               \
+                                                                                                                                                                                   \
+        const auto REST = P.frame();                                                                                                                                               \
+        if (!REST)                                                                                                                                                                 \
+            FAIL_TEST("capture failed");                                                                                                                                           \
+        const int FLOATW = REST->green.w(), FLOATX = REST->green.minX;                                                                                                             \
+        NLog::log("{}floating: green width {} at x {}", Colors::YELLOW, FLOATW, FLOATX);                                                                                           \
+        EXPECT(FLOATW > 300, true);                                                                                                                                                \
+                                                                                                                                                                                   \
+        P.client->command("delay 200");                                                                                                                                            \
+        P.dispatchFullscreen(true);                                                                                                                                                \
+                                                                                                                                                                                   \
+        int              early = 0, maxW = 0;                                                                                                                                      \
+        bool             intermediate = false;                                                                                                                                     \
+        std::vector<int> afterCommit;                                                                                                                                              \
+        while (msSince(P.t0) < 3200) {                                                                                                                                             \
+            const auto F = P.frame();                                                                                                                                              \
+            if (!F)                                                                                                                                                                \
+                FAIL_TEST("capture failed");                                                                                                                                       \
+            NLog::log("{}t={}..{}ms green width {} at x {}, blue px {}", Colors::YELLOW, F->requestedMs, F->returnedMs, F->green.w(), F->green.minX, F->blue.count);               \
+            if (F->returnedMs < 180) {                                                                                                                                             \
+                                                                                                                                                                                   \
+                early++;                                                                                                                                                           \
+                EXPECT(F->green.w(), FLOATW);                                                                                                                                      \
+                EXPECT(F->green.minX, FLOATX);                                                                                                                                     \
+            }                                                                                                                                                                      \
+            if (F->requestedMs > 300)                                                                                                                                              \
+                afterCommit.push_back(F->green.w());                                                                                                                               \
+            maxW = F->green.w();                                                                                                                                                   \
+        }                                                                                                                                                                          \
+        for (const int W : afterCommit)                                                                                                                                            \
+            intermediate = intermediate || (W > FLOATW + 40 && W < maxW - 40);                                                                                                     \
+        EXPECT(early > 0, true);                                                                                                                                                   \
+                                                                                                                                                                                   \
+        EXPECT(intermediate, true);                                                                                                                                                \
+        EXPECT(maxW > FLOATW + 300, true);                                                                                                                                         \
+                                                                                                                                                                                   \
+        const auto END = P.frame();                                                                                                                                                \
+        if (!END)                                                                                                                                                                  \
+            FAIL_TEST("capture failed");                                                                                                                                           \
+        constexpr int TOL = 3;                                                                                                                                                     \
+        EXPECT(END->blue.count > 0, true);                                                                                                                                         \
+        EXPECT(END->green.minX - END->blue.minX <= TOL && END->blue.maxX - END->green.maxX <= TOL && END->green.minY - END->blue.minY <= TOL &&                                    \
+                   END->blue.maxY - END->green.maxY <= TOL,                                                                                                                        \
+               true);                                                                                                                                                              \
+    }
+
+    bool isBlend(const SRGB& c, bool oldIsRed) {
+        // old frame green fading over a new yellow one: (0..255, 255, 0); the other way round it is the reverse
+        (void)oldIsRed;
+        return c.g > 240 && c.b < 10 && c.r > 10 && c.r < 245;
+    }
+
+    // changes the client's colour, plays the size change, and watches one pixel inside every frame of the animation
+#define SIZE_CHANGE_CROSS_FADES(ssd, restoreDirection)                                                                                                                             \
+    {                                                                                                                                                                              \
+        SSizeChangeProbe P;                                                                                                                                                        \
+        if (!P.setup(ssd))                                                                                                                                                         \
+            FAIL_TEST("could not set up the probe");                                                                                                                               \
+                                                                                                                                                                                   \
+        constexpr SRGB YELLOW = {255, 255, 0};                                                                                                                                     \
+        if (const auto BEFORE = P.frame(); BEFORE)                                                                                                                                 \
+            NLog::log("{}before: centre {},{},{}", Colors::YELLOW, BEFORE->centre.r, BEFORE->centre.g, BEFORE->centre.b);                                                          \
+        if (restoreDirection) {                                                                                                                                                    \
+            P.client->command("color ffff00");                                                                                                                                     \
+            P.dispatchFullscreen(true);                                                                                                                                            \
+            std::this_thread::sleep_for(std::chrono::milliseconds(3000));                                                                                                          \
+            const auto MAXED = P.frame();                                                                                                                                          \
+            if (!MAXED)                                                                                                                                                            \
+                FAIL_TEST("capture failed");                                                                                                                                       \
+            EXPECT(MAXED->centre == YELLOW, true);                                                                                                                                 \
+            P.client->command("color 00ff00");                                                                                                                                     \
+            P.dispatchFullscreen(false);                                                                                                                                           \
+        } else {                                                                                                                                                                   \
+            P.client->command("color ffff00");                                                                                                                                     \
+            P.dispatchFullscreen(true);                                                                                                                                            \
+        }                                                                                                                                                                          \
+                                                                                                                                                                                   \
+        const SRGB NEWCOLOR = restoreDirection ? SC_GREEN : YELLOW;                                                                                                                \
+        int        blends   = 0;                                                                                                                                                   \
+        SRGB       last;                                                                                                                                                           \
+        while (msSince(P.t0) < 2500) {                                                                                                                                             \
+            const auto F = P.frame();                                                                                                                                              \
+            if (!F)                                                                                                                                                                \
+                FAIL_TEST("capture failed");                                                                                                                                       \
+            NLog::log("{}t={}ms centre {},{},{}", Colors::YELLOW, F->requestedMs, F->centre.r, F->centre.g, F->centre.b);                                                          \
+            if (isBlend(F->centre, false))                                                                                                                                         \
+                blends++;                                                                                                                                                          \
+            last = F->centre;                                                                                                                                                      \
+        }                                                                                                                                                                          \
+        EXPECT(blends > 0, true);                                                                                                                                                  \
+        EXPECT(last == NEWCOLOR, true);                                                                                                                                            \
+    }
+}
+
+TEST_CASE(sizeChangeWaitsForClientCommit){SIZE_CHANGE_WAITS_FOR_COMMIT(false)}
+
+TEST_CASE(sizeChangeWaitsForClientCommitServerDecorated){SIZE_CHANGE_WAITS_FOR_COMMIT(true)}
+
+TEST_CASE(sizeChangeCrossFadesOldAndNewFrame){SIZE_CHANGE_CROSS_FADES(false, false)}
+
+TEST_CASE(sizeChangeCrossFadesOnRestore){SIZE_CHANGE_CROSS_FADES(true, true)}
+
+// a client that never answers the configure: the animation still starts after the timeout and finishes
+// the client's own maximize button / title-bar double click: xdg_toplevel.set_maximized, not the dispatcher
+TEST_CASE(sizeChangeOnClientRequestedMaximize) {
+    SSizeChangeProbe P;
+    P.clientRequests = true;
+    if (!P.setup(false))
+        FAIL_TEST("could not set up the probe");
+
+    const auto REST = P.frame();
+    if (!REST)
+        FAIL_TEST("capture failed");
+    const int FLOATW = REST->green.w(), FLOATX = REST->green.minX;
+
+    P.client->command("delay 200");
+    P.client->command("color ffff00");
+    P.dispatchFullscreen(true);
+
+    int              early = 0, blends = 0, maxW = 0;
+    bool             intermediate = false;
+    std::vector<int> widths;
+    while (msSince(P.t0) < 2500) {
+        const auto F = P.frame();
+        if (!F)
+            FAIL_TEST("capture failed");
+        NLog::log("{}t={}..{}ms green width {} at x {}, centre {},{},{}", Colors::YELLOW, F->requestedMs, F->returnedMs, F->green.w(), F->green.minX, F->centre.r, F->centre.g,
+                  F->centre.b);
+        if (F->returnedMs < 180) {
+            early++;
+            EXPECT(F->green.w(), FLOATW);
+            EXPECT(F->green.minX, FLOATX);
+        }
+        if (isBlend(F->centre, false))
+            blends++;
+        widths.push_back(F->green.w());
+        maxW = F->green.w();
+    }
+    // the unmaximize below needs the maximized size, so measure the blend on the (yellow) frame count only
+    for (const int W : widths)
+        intermediate = intermediate || (W > FLOATW + 40 && W < 1800);
+    EXPECT(early > 0, true);
+    EXPECT(intermediate || blends > 0, true);
+    EXPECT(blends > 0, true);
+
+    // unmaximize: waits for the commit, then restores
+    P.client->command("color 00ff00");
+    P.dispatchFullscreen(false);
+    int lateGreenW = 0;
+    while (msSince(P.t0) < 2500) {
+        const auto F = P.frame();
+        if (!F)
+            FAIL_TEST("capture failed");
+        lateGreenW = F->green.w();
+    }
+    NLog::log("{}restored width {} (was {})", Colors::YELLOW, lateGreenW, FLOATW);
+    EXPECT(lateGreenW, FLOATW);
+    (void)maxW;
+}
+
+TEST_CASE(sizeChangeStartsWithoutClientCommit) {
+    SSizeChangeProbe P;
+    if (!P.setup(true))
+        FAIL_TEST("could not set up the probe");
+
+    const auto REST = P.frame();
+    if (!REST)
+        FAIL_TEST("capture failed");
+    const int FLOATW = REST->green.w();
+
+    P.client->command("delay 60000");
+    P.dispatchFullscreen(true);
+
+    // the frame grows (the box animates to the maximized size even though the client still shows its old buffer)
+    int maxBlueW = 0;
+    while (msSince(P.t0) < 2800) {
+        const auto F = P.frame();
+        if (!F)
+            FAIL_TEST("capture failed");
+        NLog::log("{}t={}ms blue width {}", Colors::YELLOW, F->requestedMs, F->blue.w());
+        maxBlueW = F->blue.w();
+    }
+    EXPECT(maxBlueW > FLOATW + 300, true);
+}
+
+// Chromium/Electron keep one oversized buffer cropped with wp_viewport.set_source
+// the surface must stretch to the animated box, never show the transparent padding
+TEST_CASE(sizeChangeStretchesViewportSource) {
+    SSizeChangeProbe P;
+    if (!P.setup(true))
+        FAIL_TEST("could not set up the probe");
+
+    P.client->command("chromium");
+
+    // samples the frames of one animation: just inside the right and bottom edges of the animated box (its blue border), the client colour
+    const auto WATCH = [&](const char* what, long untilMs) {
+        int inner = 0;
+        while (msSince(P.t0) < untilMs) {
+            const auto IMG = P.client->capture(P.monName);
+            if (!IMG)
+                FAIL_TEST("capture failed");
+            SBox blue;
+            for (int y = 0; y < IMG->h; ++y)
+                for (int x = 0; x < IMG->w; ++x)
+                    if (IMG->at(x, y) == SC_BLUE)
+                        blue.add(x, y);
+            if (blue.count == 0 || blue.w() < 100 || blue.h() < 100)
+                continue;
+            const int  CX = (blue.minX + blue.maxX) / 2, CY = (blue.minY + blue.maxY) / 2;
+            const SRGB RIGHT = IMG->at(blue.maxX - 6, CY), BOTTOM = IMG->at(CX, blue.maxY - 6);
+            const SRGB LEFT = IMG->at(blue.minX + 6, CY), TOP = IMG->at(CX, blue.minY + 6);
+            NLog::log("{}{} box {}x{}: right {},{},{} bottom {},{},{}", Colors::YELLOW, what, blue.w(), blue.h(), RIGHT.r, RIGHT.g, RIGHT.b, BOTTOM.r, BOTTOM.g, BOTTOM.b);
+            EXPECT(RIGHT == SC_GREEN, true);
+            EXPECT(BOTTOM == SC_GREEN, true);
+            EXPECT(LEFT == SC_GREEN, true);
+            EXPECT(TOP == SC_GREEN, true);
+            inner++;
+        }
+        EXPECT(inner > 1, true);
+    };
+
+    P.dispatchFullscreen(true);
+    WATCH("maximize", 1800);
+    std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+    P.dispatchFullscreen(false);
+    WATCH("restore", 1800);
 }
