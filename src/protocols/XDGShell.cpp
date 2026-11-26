@@ -1,6 +1,7 @@
 #include "XDGShell.hpp"
 #include "XDGDialog.hpp"
 #include <algorithm>
+#include <array>
 #include "../Compositor.hpp"
 #include "../helpers/string/StringUtils.hpp"
 #include "../managers/SeatManager.hpp"
@@ -177,13 +178,6 @@ CXDGToplevelResource::CXDGToplevelResource(SP<CXdgToplevel> resource_, SP<CXDGSu
         wl_array_release(&arr);
     }
 
-    if (m_resource->version() >= 2) {
-        m_pendingApply.states.push_back(XDG_TOPLEVEL_STATE_TILED_LEFT);
-        m_pendingApply.states.push_back(XDG_TOPLEVEL_STATE_TILED_RIGHT);
-        m_pendingApply.states.push_back(XDG_TOPLEVEL_STATE_TILED_TOP);
-        m_pendingApply.states.push_back(XDG_TOPLEVEL_STATE_TILED_BOTTOM);
-    }
-
     m_resource->setSetTitle([this](CXdgToplevel* r, const char* t) {
         m_state.title = t;
         StringUtils::truncUTF8InPlace(m_state.title);
@@ -256,27 +250,29 @@ CXDGToplevelResource::CXDGToplevelResource(SP<CXdgToplevel> resource_, SP<CXDGSu
         m_events.sizeLimitsChanged.emit();
     });
 
-    m_resource->setSetMaximized([this](CXdgToplevel* r) {
-        // We send maximized, apps can pong it back.
-        if (shouldIgnoreInitialMaximizeds())
+    auto configureIfMapped = [this] {
+        if (!m_owner || !m_owner->m_mapped)
             return;
 
+        scheduleStateApplication();
+        m_owner->scheduleConfigure();
+    };
+
+    m_resource->setSetMaximized([this, configureIfMapped](CXdgToplevel* r) {
         m_state.requestsMaximize = true;
         m_events.stateChanged.emit();
         m_state.requestsMaximize.reset();
+        configureIfMapped();
     });
 
-    m_resource->setUnsetMaximized([this](CXdgToplevel* r) {
-        // We send maximized, apps can pong it back.
-        if (shouldIgnoreInitialMaximizeds())
-            return;
-
+    m_resource->setUnsetMaximized([this, configureIfMapped](CXdgToplevel* r) {
         m_state.requestsMaximize = false;
         m_events.stateChanged.emit();
         m_state.requestsMaximize.reset();
+        configureIfMapped();
     });
 
-    m_resource->setSetFullscreen([this](CXdgToplevel* r, wl_resource* output) {
+    m_resource->setSetFullscreen([this, configureIfMapped](CXdgToplevel* r, wl_resource* output) {
         if (output) {
             const auto OUTPUT = CWLOutputResource::fromResource(output);
             if (OUTPUT) {
@@ -290,12 +286,14 @@ CXDGToplevelResource::CXDGToplevelResource(SP<CXdgToplevel> resource_, SP<CXDGSu
         m_events.stateChanged.emit();
         m_state.requestsFullscreen.reset();
         m_state.requestsFullscreenMonitor.reset();
+        configureIfMapped();
     });
 
-    m_resource->setUnsetFullscreen([this](CXdgToplevel* r) {
+    m_resource->setUnsetFullscreen([this, configureIfMapped](CXdgToplevel* r) {
         m_state.requestsFullscreen = false;
         m_events.stateChanged.emit();
         m_state.requestsFullscreen.reset();
+        configureIfMapped();
     });
 
     m_resource->setSetMinimized([this](CXdgToplevel* r) {
@@ -308,22 +306,6 @@ CXDGToplevelResource::CXDGToplevelResource(SP<CXdgToplevel> resource_, SP<CXDGSu
         auto newp = parentR ? CXDGToplevelResource::fromResource(parentR) : nullptr;
         setNewParent(newp);
     });
-}
-
-bool CXDGToplevelResource::shouldIgnoreInitialMaximizeds() const {
-    if (!m_owner)
-        return true;
-
-    if (m_owner->m_initialCommit)
-        return true;
-
-    if (!m_owner->m_surface)
-        return true;
-
-    if (!m_owner->m_surface->m_mapped)
-        return true;
-
-    return false;
 }
 
 void CXDGToplevelResource::setNewParent(SP<CXDGToplevelResource> newParent) {
@@ -383,6 +365,10 @@ bool CXDGToplevelResource::good() {
     return m_resource->resource();
 }
 
+wl_resource* CXDGToplevelResource::resource() const {
+    return m_resource ? m_resource->resource() : nullptr;
+}
+
 bool CXDGToplevelResource::anyChildModal() {
     return std::ranges::any_of(m_children, [](const auto& child) { return child && child->m_dialog && child->m_dialog->modal; });
 }
@@ -406,6 +392,36 @@ uint32_t CXDGToplevelResource::setMaximized(bool maximized) {
 
     scheduleStateApplication();
 
+    return m_owner->scheduleConfigure();
+}
+
+uint32_t CXDGToplevelResource::setTiled(bool tiled) {
+    if (m_resource->version() < 2)
+        return m_owner->m_scheduledSerial;
+
+    static constexpr std::array TILED_STATES = {
+        XDG_TOPLEVEL_STATE_TILED_LEFT,
+        XDG_TOPLEVEL_STATE_TILED_RIGHT,
+        XDG_TOPLEVEL_STATE_TILED_TOP,
+        XDG_TOPLEVEL_STATE_TILED_BOTTOM,
+    };
+
+    bool changed = false;
+    for (const auto STATE : TILED_STATES) {
+        const bool HAS_STATE = std::ranges::find(m_pendingApply.states, STATE) != m_pendingApply.states.end();
+        if (tiled && !HAS_STATE) {
+            m_pendingApply.states.push_back(STATE);
+            changed = true;
+        } else if (!tiled && HAS_STATE) {
+            std::erase(m_pendingApply.states, STATE);
+            changed = true;
+        }
+    }
+
+    if (!changed)
+        return m_owner->m_scheduledSerial;
+
+    scheduleStateApplication();
     return m_owner->scheduleConfigure();
 }
 
@@ -477,45 +493,31 @@ uint32_t CXDGToplevelResource::setSuspeneded(bool sus) {
 }
 
 void CXDGToplevelResource::scheduleStateApplication() {
-
     if (m_stateUpdate)
         return;
 
-    m_stateUpdate = g_pEventLoopManager->doLaterLock([this] {
-        wl_array arr;
-        wl_array_init(&arr);
+    m_stateUpdate = g_pEventLoopManager->doLaterLock([this] { applyPendingState(); });
+}
 
-        if (const auto PSTATES = sc<int*>(wl_array_add(&arr, m_pendingApply.states.size() * sizeof(int))))
-            std::ranges::copy(m_pendingApply.states, PSTATES);
+void CXDGToplevelResource::applyPendingState() {
+    if (!m_stateUpdate)
+        return;
 
-        m_resource->sendConfigure(m_pendingApply.size.x, m_pendingApply.size.y, &arr);
+    m_stateUpdate.reset();
 
-        wl_array_release(&arr);
+    wl_array arr;
+    wl_array_init(&arr);
 
-        m_stateUpdate.reset();
-    });
+    if (const auto PSTATES = sc<int*>(wl_array_add(&arr, m_pendingApply.states.size() * sizeof(int))))
+        std::ranges::copy(m_pendingApply.states, PSTATES);
+
+    m_resource->sendConfigure(m_pendingApply.size.x, m_pendingApply.size.y, &arr);
+
+    wl_array_release(&arr);
 }
 
 void CXDGToplevelResource::close() {
     m_resource->sendClose();
-}
-
-Vector2D CXDGToplevelResource::layoutMinSize() {
-    Vector2D minSize;
-    if (m_current.minSize.x > 1)
-        minSize.x = m_owner ? m_current.minSize.x + m_owner->m_current.geometry.pos().x : m_current.minSize.x;
-    if (m_current.minSize.y > 1)
-        minSize.y = m_owner ? m_current.minSize.y + m_owner->m_current.geometry.pos().y : m_current.minSize.y;
-    return minSize;
-}
-
-Vector2D CXDGToplevelResource::layoutMaxSize() {
-    Vector2D maxSize;
-    if (m_current.maxSize.x > 1)
-        maxSize.x = m_owner ? m_current.maxSize.x + m_owner->m_current.geometry.pos().x : m_current.maxSize.x;
-    if (m_current.maxSize.y > 1)
-        maxSize.y = m_owner ? m_current.maxSize.y + m_owner->m_current.geometry.pos().y : m_current.maxSize.y;
-    return maxSize;
 }
 
 CXDGSurfaceResource::CXDGSurfaceResource(SP<CXdgSurface> resource_, SP<CXDGWMBase> owner_, SP<CWLSurfaceResource> surface_) :
@@ -562,10 +564,6 @@ CXDGSurfaceResource::CXDGSurfaceResource(SP<CXdgSurface> resource_, SP<CXDGWMBas
         }
 
         if (m_surface->m_current.texture && !m_mapped) {
-            // this forces apps to not draw CSD.
-            if (m_toplevel)
-                m_toplevel->setMaximized(true);
-
             m_mapped = true;
             m_surface->map();
             m_events.map.emit();
@@ -678,6 +676,8 @@ uint32_t CXDGSurfaceResource::scheduleConfigure() {
 
 void CXDGSurfaceResource::configure() {
     m_stateUpdate.reset();
+    if (const auto TOPLEVEL = m_toplevel.lock(); TOPLEVEL)
+        TOPLEVEL->applyPendingState();
     m_resource->sendConfigure(m_scheduledSerial);
 }
 

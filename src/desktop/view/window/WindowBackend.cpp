@@ -27,6 +27,14 @@ std::optional<Vector2D> CWindowConfigureAckTracker::acknowledge(uint32_t serial)
     return ACKED_SIZE;
 }
 
+void CWindowConfigureAckTracker::clear() {
+    m_pending.clear();
+}
+
 bool CWindowConfigureAckTracker::empty() const {
     return m_pending.empty();
+}
+
+bool CWindowConfigureAckTracker::hasSized() const {
+    return std::ranges::any_of(m_pending, [](const auto& configure) { return configure.second.x > 0 && configure.second.y > 0; });
 }

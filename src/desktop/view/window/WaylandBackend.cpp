@@ -4,11 +4,12 @@
 
 #include "Window.hpp"
 #include "../popup/WaylandPopupBackend.hpp"
+#include "../../../layout/LayoutManager.hpp"
+#include "../../../protocols/ServerDecorationKDE.hpp"
+#include "../../../protocols/XDGDecoration.hpp"
 #include "../../../protocols/XDGDialog.hpp"
 #include "../../../protocols/XDGShell.hpp"
 #include "../../../protocols/core/Compositor.hpp"
-#include "managers/fullscreen/FullscreenController.hpp"
-#include "managers/fullscreen/FullscreenTypes.hpp"
 
 using namespace Desktop::View;
 
@@ -122,7 +123,8 @@ CWaylandBackend::CWaylandBackend(SP<CXDGSurfaceResource> resource) : m_resource(
     updateTraits(false);
 
     m_listeners.map     = resource->m_events.map.listen([this] {
-        m_mapped = true;
+        m_mapped                       = true;
+        m_awaitingCommitAfterResizeAck = false;
         updateGeometry(true);
         updateGeometryHints();
         updateTraits(true);
@@ -131,11 +133,15 @@ CWaylandBackend::CWaylandBackend(SP<CXDGSurfaceResource> resource) : m_resource(
     m_listeners.unmap   = resource->m_events.unmap.listen([this] {
         m_mapped = false;
         m_events.unmap.emit();
-        m_initialCommit = true;
+        m_initialCommit                = true;
+        m_awaitingCommitAfterResizeAck = false;
         m_pendingReportedSize.reset();
+        m_configureAcks.clear();
     });
     m_listeners.commit  = resource->m_events.commit.listen([this] {
-        const bool INITIAL = m_initialCommit;
+        const bool INITIAL             = m_initialCommit;
+        const bool WAS_PENDING         = hasPendingResize();
+        m_awaitingCommitAfterResizeAck = false;
 
         updateGeometry(true);
         updateGeometryHints();
@@ -147,6 +153,9 @@ CWaylandBackend::CWaylandBackend(SP<CXDGSurfaceResource> resource) : m_resource(
 
         m_events.commit.emit(INITIAL);
         m_initialCommit = false;
+
+        if (WAS_PENDING && !hasPendingResize() && g_layoutManager)
+            g_layoutManager->dragController()->onWindowCommitted(m_window.lock());
     });
     m_listeners.destroy = resource->m_events.destroy.listen([this] {
         updateGeometry(false);
@@ -154,9 +163,10 @@ CWaylandBackend::CWaylandBackend(SP<CXDGSurfaceResource> resource) : m_resource(
         updateMetadata(false);
         updateTraits(false);
 
-        m_destroyed = true;
-        m_mapped    = false;
-        m_listeners = {};
+        m_destroyed                    = true;
+        m_mapped                       = false;
+        m_awaitingCommitAfterResizeAck = false;
+        m_listeners                    = {};
         m_events.destroy.emit();
     });
     m_listeners.ack     = resource->m_events.ack.listen([this](uint32_t serial) { onAck(serial); });
@@ -172,18 +182,10 @@ CWaylandBackend::CWaylandBackend(SP<CXDGSurfaceResource> resource) : m_resource(
 
             updateTraits(true);
 
-            // This is tricky, but we essentially check if the app requested any type of maximize.
-            // If it did, we send the inverse of our internal state.
-            // This is because apps are always "maximized" under Hyprland + Wayland, check setMaximized().
-            const auto REQUESTED_MAXIMIZE = TOPLEVEL->m_state.requestsMaximize.has_value();
-            auto       requestsMaximize   = std::optional<bool>{std::nullopt};
-            if (REQUESTED_MAXIMIZE)
-                requestsMaximize = !Fullscreen::controller()->isFullscreen(m_window.lock(), Fullscreen::FSMODE_MAXIMIZED);
-
             m_events.stateRequest.emit({
                 .fullscreen        = TOPLEVEL->m_state.requestsFullscreen,
                 .fullscreenMonitor = TOPLEVEL->m_state.requestsFullscreenMonitor,
-                .maximized         = requestsMaximize,
+                .maximized         = TOPLEVEL->m_state.requestsMaximize,
                 .minimized         = TOPLEVEL->m_state.requestsMinimize,
             });
         });
@@ -248,6 +250,24 @@ SBackendClientID CWaylandBackend::clientID() const {
 
 bool CWaylandBackend::initialCommit() const {
     return m_initialCommit;
+}
+
+bool CWaylandBackend::clientDecorated() const {
+    const auto RESOURCE = m_resource.lock();
+    const auto TOPLEVEL = RESOURCE ? RESOURCE->m_toplevel.lock() : nullptr;
+    if (TOPLEVEL && TOPLEVEL->resource() && PROTO::xdgDecoration)
+        if (const auto MODE = PROTO::xdgDecoration->clientDecoratedMode(TOPLEVEL->resource()); MODE.has_value())
+            return *MODE;
+
+    if (const auto SURF = surface(); SURF && PROTO::serverDecorationKDE)
+        if (const auto MODE = PROTO::serverDecorationKDE->clientDecoratedMode(SURF); MODE.has_value())
+            return *MODE;
+
+    return true;
+}
+
+bool CWaylandBackend::hasPendingResize() const {
+    return m_configureAcks.hasSized() || m_awaitingCommitAfterResizeAck;
 }
 
 SClientGeometry CWaylandBackend::geometry() const {
@@ -337,15 +357,15 @@ void CWaylandBackend::setFullscreen(bool fullscreen) {
 }
 
 void CWaylandBackend::setMaximized(bool maximized) {
-    // Do not let Wayland propagate maximized states.
-    // Hyprland always sets Maximized for apps to force them to not draw CSD.
-    // Even in 2026, GTK can still draw CSD even with tiled properties,
-    // and our MR to w-p to fix this problem has gotten the classic gnome "usecase????"
-    // so we can't fucking do shit with this idiotic, braindead bs
+    const auto RESOURCE = m_resource.lock();
+    if (RESOURCE && RESOURCE->m_toplevel)
+        RESOURCE->m_toplevel->setMaximized(maximized);
+}
 
-    // const auto RESOURCE = m_resource.lock();
-    // if (RESOURCE && RESOURCE->m_toplevel)
-    //     RESOURCE->m_toplevel->setMaximized(maximized);
+void CWaylandBackend::setTiled(bool tiled) {
+    const auto RESOURCE = m_resource.lock();
+    if (RESOURCE && RESOURCE->m_toplevel)
+        RESOURCE->m_toplevel->setTiled(tiled);
 }
 
 void CWaylandBackend::setResizing(bool resizing) {
@@ -445,4 +465,6 @@ void CWaylandBackend::onAck(uint32_t serial) {
         return;
 
     acknowledgeConfigure(CBox{{}, *ACKED_SIZE});
+    if (ACKED_SIZE->x > 0 && ACKED_SIZE->y > 0)
+        m_awaitingCommitAfterResizeAck = true;
 }

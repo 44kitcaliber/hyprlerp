@@ -1,7 +1,9 @@
 #include "XDGDecoration.hpp"
+#include "XDGShell.hpp"
 #include <algorithm>
 
-CXDGDecoration::CXDGDecoration(SP<CZxdgToplevelDecorationV1> resource_, wl_resource* toplevel) : m_resource(resource_), m_toplevelResource(toplevel) {
+CXDGDecoration::CXDGDecoration(SP<CZxdgToplevelDecorationV1> resource_, wl_resource* toplevel) :
+    m_resource(resource_), m_toplevelResource(toplevel), m_toplevel(CXDGToplevelResource::fromResource(toplevel)) {
     if UNLIKELY (!m_resource->resource())
         return;
 
@@ -16,11 +18,14 @@ CXDGDecoration::CXDGDecoration(SP<CZxdgToplevelDecorationV1> resource_, wl_resou
             default: modeString = "INVALID"; break;
         }
 
-        LOG(Log::DEBUG, "setMode: {}. {} MODE_SERVER_SIDE as reply.", modeString, (mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE ? "Sending" : "Ignoring and sending"));
         auto sendMode = xdgModeOnRequestCSD(mode);
+        LOG(Log::DEBUG, "setMode: {}. Sending {} as reply.", modeString, sendMode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE ? "MODE_CLIENT_SIDE" : "MODE_SERVER_SIDE");
         m_resource->sendConfigure(sendMode);
         mostRecentlySent      = sendMode;
         mostRecentlyRequested = mode;
+
+        if (const auto TOPLEVEL = m_toplevel.lock(); TOPLEVEL && TOPLEVEL->m_owner)
+            TOPLEVEL->m_owner->scheduleConfigure();
     });
 
     m_resource->setUnsetMode([this](CZxdgToplevelDecorationV1*) {
@@ -29,6 +34,9 @@ CXDGDecoration::CXDGDecoration(SP<CZxdgToplevelDecorationV1> resource_, wl_resou
         m_resource->sendConfigure(sendMode);
         mostRecentlySent      = sendMode;
         mostRecentlyRequested = 0;
+
+        if (const auto TOPLEVEL = m_toplevel.lock(); TOPLEVEL && TOPLEVEL->m_owner)
+            TOPLEVEL->m_owner->scheduleConfigure();
     });
 
     auto sendMode = xdgDefaultModeCSD();
@@ -41,7 +49,10 @@ zxdgToplevelDecorationV1Mode CXDGDecoration::xdgDefaultModeCSD() {
 }
 
 zxdgToplevelDecorationV1Mode CXDGDecoration::xdgModeOnRequestCSD(uint32_t modeRequestedByClient) {
-    return xdgDefaultModeCSD();
+    if (modeRequestedByClient == ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE)
+        return ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
+
+    return ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
 }
 
 zxdgToplevelDecorationV1Mode CXDGDecoration::xdgModeOnReleaseCSD() {
@@ -74,6 +85,14 @@ void CXDGDecorationProtocol::onManagerResourceDestroy(wl_resource* res) {
 
 void CXDGDecorationProtocol::destroyDecoration(CXDGDecoration* decoration) {
     m_decorations.erase(decoration->toplevelResource());
+}
+
+std::optional<bool> CXDGDecorationProtocol::clientDecoratedMode(wl_resource* xdgToplevel) const {
+    const auto IT = m_decorations.find(xdgToplevel);
+    if (IT == m_decorations.end())
+        return std::nullopt;
+
+    return IT->second->mostRecentlySent == ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
 }
 
 void CXDGDecorationProtocol::onGetDecoration(CZxdgDecorationManagerV1* pMgr, uint32_t id, wl_resource* xdgToplevel) {

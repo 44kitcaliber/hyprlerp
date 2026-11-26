@@ -233,9 +233,10 @@ void CInputManager::sendMotionEventsToFocused() {
 
     m_emptyFocusCursorSet = false;
 
-    auto surface = SURF;
-    auto local   = getMouseCoordsInternal().floor() - BOX->pos();
-    if (const auto WINDOW = Desktop::View::CWindow::fromView(VIEW); WINDOW && !WINDOW->backend().isX11()) {
+    auto       surface = SURF;
+    const auto WINDOW  = Desktop::View::CWindow::fromView(VIEW);
+    auto       local   = getMouseCoordsInternal().floor() - (WINDOW ? WINDOW->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_CURRENT) : BOX->pos());
+    if (WINDOW && !WINDOW->backend().isX11()) {
         Vector2D childLocal;
         if (const auto CHILD = Desktop::viewState()->hitTest().windowSurfaceAt(getMouseCoordsInternal().floor(), WINDOW, childLocal)) {
             surface = CHILD;
@@ -244,6 +245,10 @@ void CInputManager::sendMotionEventsToFocused() {
     }
 
     g_pSeatManager->setPointerFocus(surface, local);
+}
+
+static bool isInCroppedMargin(const PHLWINDOW& window, const Vector2D& pos) {
+    return window->clientGeometryCrop().has_value() && !window->geometricBox(Desktop::View::IGeometric::GEOMETRIC_GOAL).containsPoint(pos);
 }
 
 void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, std::optional<Vector2D> overridePos, bool pointerOnly) {
@@ -382,8 +387,8 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
         pFoundWindow = forcedFocus;
         if (!pFoundWindow->backend().isX11())
             foundSurface = Desktop::viewState()->hitTest().windowSurfaceAt(mouseCoords, pFoundWindow, surfaceCoords);
-        if (!foundSurface) {
-            surfacePos   = pFoundWindow->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+        if (!foundSurface && !isInCroppedMargin(pFoundWindow, mouseCoords)) {
+            surfacePos   = pFoundWindow->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
             foundSurface = pFoundWindow->wlSurface()->resource();
         }
     }
@@ -410,7 +415,7 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
                 if (BOX) {
                     const auto PWINDOW = Desktop::View::CWindow::fromView(HLSurface->view());
                     const auto LS      = Desktop::View::CLayerSurface::fromView(HLSurface->view());
-                    surfacePos         = BOX->pos();
+                    surfacePos         = PWINDOW ? PWINDOW->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_CURRENT) : BOX->pos();
 
                     if (PWINDOW && PWINDOW->acceptsInput())
                         pFoundWindow = PWINDOW;
@@ -534,9 +539,9 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
         if (pFoundWindow) {
             if (!pFoundWindow->backend().isX11()) {
                 foundSurface = Desktop::viewState()->hitTest().windowSurfaceAt(mouseCoords, pFoundWindow, surfaceCoords);
-                if (!foundSurface) {
+                if (!foundSurface && !isInCroppedMargin(pFoundWindow, mouseCoords)) {
                     foundSurface = pFoundWindow->wlSurface()->resource();
-                    surfacePos   = pFoundWindow->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+                    surfacePos   = pFoundWindow->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
                 }
             } else {
                 foundSurface = pFoundWindow->wlSurface()->resource();
@@ -572,8 +577,10 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
             if (HLSurface) {
                 const auto BOX = HLSurface->getSurfaceBoxGlobal();
 
-                if (BOX.has_value())
-                    surfacePos = BOX->pos();
+                if (BOX.has_value()) {
+                    const auto PWINDOW = Desktop::View::CWindow::fromView(HLSurface->view());
+                    surfacePos         = PWINDOW ? PWINDOW->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_CURRENT) : BOX->pos();
+                }
             }
         }
     }
@@ -1026,7 +1033,7 @@ void CInputManager::onMouseWheel(IPointer::SAxisEvent e, SP<IPointer> pointer) {
                     if (*POFFWINDOWAXIS == 3)
                         Pointer::pointerController()->warpTo({TEMPCURX, TEMPCURY}, true);
 
-                    g_pSeatManager->sendPointerMotion(e.timeMs, Vector2D{TEMPCURX, TEMPCURY} - BOX.pos());
+                    g_pSeatManager->sendPointerMotion(e.timeMs, Vector2D{TEMPCURX, TEMPCURY} - PWINDOW->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_CURRENT));
                     g_pSeatManager->sendPointerFrame();
                 }
             }

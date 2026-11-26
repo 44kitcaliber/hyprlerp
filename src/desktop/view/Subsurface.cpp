@@ -325,13 +325,17 @@ Vector2D CSubsurface::coordsGlobal() const {
     Vector2D coords = coordsRelativeToParent();
 
     if (!m_windowParent.expired())
-        coords += m_windowParent->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+        coords += m_windowParent->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
     else if (m_popupParent)
         coords += m_popupParent->coordsGlobal();
     else if (!m_layerSurfaceParent.expired())
         coords += m_layerSurfaceParent->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
 
     return coords;
+}
+
+PHLWINDOW CSubsurface::windowOwner() const {
+    return m_windowParent.lock();
 }
 
 void CSubsurface::initExistingSubsurfaces(SP<CWLSurfaceResource> pSurface) {

@@ -264,6 +264,14 @@ bool CX11Backend::initialCommit() const {
     return false;
 }
 
+bool CX11Backend::clientDecorated() const {
+    return false;
+}
+
+bool CX11Backend::hasPendingResize() const {
+    return false;
+}
+
 SClientGeometry CX11Backend::geometry() const {
     const auto SURFACE         = m_xwaylandSurface.lock();
     const auto CLIENT_GEOMETRY = SURFACE ? SURFACE->m_geometry : m_geometry.box;
@@ -368,6 +376,10 @@ void CX11Backend::setMaximized(bool maximized) {
 
     SURFACE->m_maximized = maximized;
     SURFACE->setFullscreen(SURFACE->m_fullscreen);
+}
+
+void CX11Backend::setTiled(bool) {
+    ;
 }
 
 void CX11Backend::setResizing(bool) {

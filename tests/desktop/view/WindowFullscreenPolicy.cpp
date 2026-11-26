@@ -51,22 +51,14 @@ TEST(WindowFullscreenPolicy, PendingRequestsDistinguishModesAndConsume) {
     EXPECT_EQ(request.monitor, 3);
     EXPECT_EQ(policy.pendingClientRequest().mode, std::nullopt);
     EXPECT_EQ(policy.pendingClientRequest().monitor, std::nullopt);
-}
 
-TEST(WindowFullscreenPolicy, ExpectedMaximizeEchoClearsOnNextRequest) {
-    CWindowFullscreenPolicy policy;
+    policy.setPendingClientRequest(FSMODE_MAXIMIZED);
+    policy.clearPendingClientMode(FSMODE_MAXIMIZED);
+    EXPECT_EQ(policy.pendingClientRequest().mode, std::nullopt);
 
-    policy.expectMaximizeEcho();
-    EXPECT_FALSE(policy.consumeExpectedMaximizeEcho(false));
-    EXPECT_FALSE(policy.consumeExpectedMaximizeEcho(true));
-
-    policy.expectMaximizeEcho();
-    EXPECT_TRUE(policy.consumeExpectedMaximizeEcho(true));
-    EXPECT_FALSE(policy.consumeExpectedMaximizeEcho(true));
-
-    policy.expectMaximizeEcho();
-    policy.clearExpectedMaximizeEcho();
-    EXPECT_FALSE(policy.consumeExpectedMaximizeEcho(true));
+    policy.setPendingClientRequest(FSMODE_MAXIMIZED);
+    policy.setPendingClientRequest(FSMODE_NONE);
+    EXPECT_EQ(policy.consumePendingClientRequest().mode, FSMODE_NONE);
 }
 
 TEST(WindowFullscreenPolicy, PinAndMaximizedRestorationAreIndependent) {

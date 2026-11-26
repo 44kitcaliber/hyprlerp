@@ -1,9 +1,12 @@
 #pragma once
 
+#include <optional>
 #include <vector>
 #include <unordered_map>
 #include "WaylandProtocol.hpp"
 #include "xdg-decoration-unstable-v1.hpp"
+
+class CXDGToplevelResource;
 
 class CXDGDecoration {
   public:
@@ -22,13 +25,15 @@ class CXDGDecoration {
 
     SP<CZxdgToplevelDecorationV1> m_resource;
     wl_resource*                  m_toplevelResource = nullptr; // READ-ONLY.
+    WP<CXDGToplevelResource>      m_toplevel;
 };
 
 class CXDGDecorationProtocol : public IWaylandProtocol {
   public:
     CXDGDecorationProtocol(const wl_interface* iface, const int& ver, const std::string& name);
 
-    virtual void bindManager(wl_client* client, void* data, uint32_t ver, uint32_t id);
+    virtual void        bindManager(wl_client* client, void* data, uint32_t ver, uint32_t id);
+    std::optional<bool> clientDecoratedMode(wl_resource* xdgToplevel) const;
 
   private:
     void onManagerResourceDestroy(wl_resource* res);

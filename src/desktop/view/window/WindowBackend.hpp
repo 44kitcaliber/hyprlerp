@@ -89,7 +89,9 @@ namespace Desktop::View {
       public:
         void                    add(uint32_t serial, const Vector2D& size);
         std::optional<Vector2D> acknowledge(uint32_t serial);
+        void                    clear();
         bool                    empty() const;
+        bool                    hasSized() const;
 
       private:
         std::vector<std::pair<uint32_t, Vector2D>> m_pending;
@@ -109,6 +111,8 @@ namespace Desktop::View {
         virtual SBackendClientID       clientID() const = 0;
 
         virtual bool                   initialCommit() const                    = 0;
+        virtual bool                   clientDecorated() const                  = 0;
+        virtual bool                   hasPendingResize() const                 = 0;
         virtual SClientGeometry        geometry() const                         = 0;
         virtual SGeometryHints         geometryHints(eBackendState state) const = 0;
         virtual SBackendMetadata       metadata() const                         = 0;
@@ -126,6 +130,7 @@ namespace Desktop::View {
         virtual void                   setActive(bool active)                                                             = 0;
         virtual void                   setFullscreen(bool fullscreen)                                                     = 0;
         virtual void                   setMaximized(bool maximized)                                                       = 0;
+        virtual void                   setTiled(bool tiled)                                                               = 0;
         virtual void                   setResizing(bool resizing)                                                         = 0;
         virtual bool                   setSuspended(bool suspended)                                                       = 0;
         virtual void                   setMinimized(bool minimized)                                                       = 0;

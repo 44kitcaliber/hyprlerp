@@ -21,6 +21,8 @@ namespace Desktop::View {
         SBackendClientID       clientID() const override;
 
         bool                   initialCommit() const override;
+        bool                   clientDecorated() const override;
+        bool                   hasPendingResize() const override;
         SClientGeometry        geometry() const override;
         SGeometryHints         geometryHints(eBackendState state) const override;
         SBackendMetadata       metadata() const override;
@@ -38,6 +40,7 @@ namespace Desktop::View {
         void                   setActive(bool active) override;
         void                   setFullscreen(bool fullscreen) override;
         void                   setMaximized(bool maximized) override;
+        void                   setTiled(bool tiled) override;
         void                   setResizing(bool resizing) override;
         bool                   setSuspended(bool suspended) override;
         void                   setMinimized(bool minimized) override;

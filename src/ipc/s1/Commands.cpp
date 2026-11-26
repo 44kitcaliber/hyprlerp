@@ -475,6 +475,7 @@ std::string CCommandFormatter::getWindowData(PHLWINDOW w, eHyprCtlOutputFormat f
     "initialTitle": "{}",
     "pid": {},
     "xwayland": {},
+    "clientDecorated": {},
     "pinned": {},
     "pinFullscreened": {},
     "fullscreen": {},
@@ -505,8 +506,8 @@ std::string CCommandFormatter::getWindowData(PHLWINDOW w, eHyprCtlOutputFormat f
             escapeJSONStrings(w->metadata().title()),
             escapeJSONStrings(w->metadata().initialAppID()),
             escapeJSONStrings(w->metadata().initialTitle()),
-            w->backend().pid(), (w->backend().isX11() ? "true" : "false"), ((w->m_state & Desktop::View::WINDOW_STATE_PINNED) ? "true" : "false"),
-            (w->fullscreenPolicy().pinFullscreened() ? "true" : "false"),
+            w->backend().pid(), (w->backend().isX11() ? "true" : "false"), (w->backend().clientDecorated() ? "true" : "false"),
+            ((w->m_state & Desktop::View::WINDOW_STATE_PINNED) ? "true" : "false"), (w->fullscreenPolicy().pinFullscreened() ? "true" : "false"),
             sc<uint8_t>(Fullscreen::controller()->getFullscreenModes(w).internal),
             sc<uint8_t>(Fullscreen::controller()->getFullscreenModes(w).client),
             escapeJSONStrings(Fullscreen::controller()->getFullscreenHandlerNameAsString(w)), (w->fullscreenPolicy().allowedOverFullscreen() ? "true" : "false"),
@@ -523,7 +524,7 @@ std::string CCommandFormatter::getWindowData(PHLWINDOW w, eHyprCtlOutputFormat f
             "Window {:x} -> {}:\n\tmapped: {}\n\thidden: {}\n\tvisible: {}\n\tacceptsInput: {}\n\tat: {},{}\n\tsize: {},{}\n\tworkspace: {} ({})\n\tfloating: {}\n\tmonitor: "
             "{}\n\tclass: {}\n\ttitle: "
             "{}\n\tinitialClass: {}\n\tinitialTitle: {}\n\tpid: "
-            "{}\n\txwayland: {}\n\tpinned: {}\n\tpinFullscreened: "
+            "{}\n\txwayland: {}\n\tclientDecorated: {}\n\tpinned: {}\n\tpinFullscreened: "
             "{}\n\tfullscreen: {}\n\tfullscreenClient: {}\n\tfullscreenHandler: {}\n\tallowedOverFullscreen: {}\n\tgrouped: {}\n\ttags: {}\n\tswallowing: {:x}\n\tfocusHistoryID: "
             "{}\n\tinhibitingIdle: "
             "{}\n\txdgTag: "
@@ -547,6 +548,7 @@ std::string CCommandFormatter::getWindowData(PHLWINDOW w, eHyprCtlOutputFormat f
             w->metadata().initialTitle(),
             w->backend().pid(),
             sc<int>(w->backend().isX11()),
+            sc<int>(w->backend().clientDecorated()),
             sc<int>(sc<bool>(w->m_state & Desktop::View::WINDOW_STATE_PINNED)),
             sc<int>(w->fullscreenPolicy().pinFullscreened()),
             sc<uint8_t>(Fullscreen::controller()->getFullscreenModes(w).internal),

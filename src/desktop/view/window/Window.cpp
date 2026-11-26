@@ -269,18 +269,35 @@ SBoxExtents CWindow::getFullWindowExtents() const {
 
     maxExtents.bottomRight.y = std::max(EXTENTS.bottomRight.y, maxExtents.bottomRight.y);
 
-    if (m_wlSurface->exists() && !m_backend->isX11() && popupHead()) {
-        const auto& surfaceExtents = popupHead()->popupTreeExtents();
+    if (m_wlSurface->exists() && !m_backend->isX11()) {
+        const auto GEOM = m_backend->geometry().box;
+        if (!clientGeometryCrop().has_value() && GEOM.pos() != Vector2D{} && m_wlSurface->resource()) {
+            const CBox     TREE_BOX = m_wlSurface->resource()->extends().translate(-GEOM.pos());
+            const Vector2D WIN_SIZE = size(GEOMETRIC_CURRENT);
 
-        maxExtents.topLeft.x = std::max(-surfaceExtents.x, maxExtents.topLeft.x);
+            if (TREE_BOX.x < 0)
+                maxExtents.topLeft.x = std::max(-TREE_BOX.x + 2.0, maxExtents.topLeft.x);
+            if (TREE_BOX.y < 0)
+                maxExtents.topLeft.y = std::max(-TREE_BOX.y + 2.0, maxExtents.topLeft.y);
+            if (TREE_BOX.x + TREE_BOX.w > WIN_SIZE.x)
+                maxExtents.bottomRight.x = std::max(TREE_BOX.x + TREE_BOX.w - WIN_SIZE.x + 2.0, maxExtents.bottomRight.x);
+            if (TREE_BOX.y + TREE_BOX.h > WIN_SIZE.y)
+                maxExtents.bottomRight.y = std::max(TREE_BOX.y + TREE_BOX.h - WIN_SIZE.y + 2.0, maxExtents.bottomRight.y);
+        }
 
-        maxExtents.topLeft.y = std::max(-surfaceExtents.y, maxExtents.topLeft.y);
+        if (popupHead()) {
+            const auto& surfaceExtents = popupHead()->popupTreeExtents();
 
-        if (surfaceExtents.x + surfaceExtents.width > m_wlSurface->resource()->m_current.size.x + maxExtents.bottomRight.x)
-            maxExtents.bottomRight.x = surfaceExtents.x + surfaceExtents.width - m_wlSurface->resource()->m_current.size.x;
+            maxExtents.topLeft.x = std::max(-surfaceExtents.x, maxExtents.topLeft.x);
 
-        if (surfaceExtents.y + surfaceExtents.height > m_wlSurface->resource()->m_current.size.y + maxExtents.bottomRight.y)
-            maxExtents.bottomRight.y = surfaceExtents.y + surfaceExtents.height - m_wlSurface->resource()->m_current.size.y;
+            maxExtents.topLeft.y = std::max(-surfaceExtents.y, maxExtents.topLeft.y);
+
+            if (surfaceExtents.x + surfaceExtents.width > m_wlSurface->resource()->m_current.size.x + maxExtents.bottomRight.x)
+                maxExtents.bottomRight.x = surfaceExtents.x + surfaceExtents.width - m_wlSurface->resource()->m_current.size.x;
+
+            if (surfaceExtents.y + surfaceExtents.height > m_wlSurface->resource()->m_current.size.y + maxExtents.bottomRight.y)
+                maxExtents.bottomRight.y = surfaceExtents.y + surfaceExtents.height - m_wlSurface->resource()->m_current.size.y;
+        }
     }
 
     return maxExtents;
@@ -894,14 +911,12 @@ void CWindow::requestClientFullscreen(const SClientFullscreenRequest& request) {
 
     if (request.maximized.has_value() && !SUPPRESSION.maximize) {
         if (m_isMapped) {
-            if (!BACKEND_REQUEST || !m_fullscreenPolicy->consumeExpectedMaximizeEcho(request.maximized.value())) {
-                const auto WINDOW       = m_self.lock();
-                const auto CLIENT_STATE = Fullscreen::controller()->getFullscreenModes(WINDOW).client;
-                if (request.maximized.value() && CLIENT_STATE != Fullscreen::FSMODE_FULLSCREEN)
-                    Fullscreen::controller()->setFullscreenMode(WINDOW, std::nullopt, Fullscreen::FSMODE_MAXIMIZED);
-                else if (CLIENT_STATE == Fullscreen::FSMODE_MAXIMIZED)
-                    Fullscreen::controller()->setFullscreenMode(WINDOW, std::nullopt, Fullscreen::FSMODE_NONE);
-            }
+            const auto WINDOW       = m_self.lock();
+            const auto CLIENT_STATE = Fullscreen::controller()->getFullscreenModes(WINDOW).client;
+            if (request.maximized.value() && CLIENT_STATE != Fullscreen::FSMODE_FULLSCREEN)
+                Fullscreen::controller()->setFullscreenMode(WINDOW, std::nullopt, Fullscreen::FSMODE_MAXIMIZED);
+            else if (!request.maximized.value() && CLIENT_STATE == Fullscreen::FSMODE_MAXIMIZED)
+                Fullscreen::controller()->setFullscreenMode(WINDOW, std::nullopt, Fullscreen::FSMODE_NONE);
         } else if (request.maximized.value())
             m_fullscreenPolicy->setPendingClientRequest(Fullscreen::FSMODE_MAXIMIZED);
         else
@@ -1801,8 +1816,9 @@ void CWindow::commitWindow(bool initialCommit) {
 
     // damageSurface consumes damage, so snapshot it for the tearing check below
     const bool HADDAMAGE = !wlSurface()->resource()->m_current.damage.empty() || !wlSurface()->resource()->m_current.bufferDamage.empty();
+    const auto ORIGIN    = surfaceOrigin(GEOMETRIC_GOAL);
 
-    g_pHyprRenderer->damageSurface(wlSurface()->resource(), m_realPosition->goal().x, m_realPosition->goal().y, 1.0 / m_backend->surfaceScale());
+    g_pHyprRenderer->damageSurface(wlSurface()->resource(), ORIGIN.x, ORIGIN.y, 1.0 / m_backend->surfaceScale());
 
     if (!m_backend->isX11()) {
         subsurfaceHead()->recheckDamageForSubsurfaces();
@@ -1983,6 +1999,37 @@ CWindowStateEventTracker& CWindow::stateTracker() {
 void CWindow::sendClose() {
     if (m_isMapped)
         m_backend->close();
+}
+
+Vector2D CWindow::surfaceOrigin(eGeometricValueType type) const {
+    const auto POS = position(type);
+    return m_backend->isX11() ? POS : POS - m_backend->geometry().box.pos();
+}
+
+std::optional<CBox> CWindow::clientGeometryCrop() const {
+    if (m_backend->isX11() || !m_backend->clientDecorated())
+        return std::nullopt;
+
+    const auto SURF = m_wlSurface ? m_wlSurface->resource() : nullptr;
+    if (!SURF)
+        return std::nullopt;
+
+    const Vector2D SURF_SIZE = SURF->m_current.size;
+    if (SURF_SIZE.x < 1 || SURF_SIZE.y < 1)
+        return std::nullopt;
+
+    const CBox GEOM = m_backend->geometry().box;
+    if (GEOM.w < 1 || GEOM.h < 1)
+        return std::nullopt;
+
+    const CBox CROP = GEOM.intersection({0, 0, SURF_SIZE.x, SURF_SIZE.y});
+    if (CROP.w < 1 || CROP.h < 1)
+        return std::nullopt;
+
+    if (CROP.x <= 0 && CROP.y <= 0 && CROP.w >= SURF_SIZE.x && CROP.h >= SURF_SIZE.y)
+        return std::nullopt;
+
+    return CROP;
 }
 
 Types::CMultiAVarContainer<float, uint8_t>& CWindow::alpha() {

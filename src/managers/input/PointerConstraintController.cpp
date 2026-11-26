@@ -220,7 +220,8 @@ bool CPointerConstraintController::apply(uint32_t time, const Vector2D& position
     }
 
     const auto WINDOW      = Desktop::View::CWindow::fromView(SURFACE->view());
-    const auto LOCAL       = CLOSEST - BOX->pos();
+    const auto ORIGIN      = WINDOW ? WINDOW->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_CURRENT) : BOX->pos();
+    const auto LOCAL       = CLOSEST - ORIGIN;
     const auto BUFFERLOCAL = WINDOW ? WINDOW->backend().surfaceLocalToBuffer(LOCAL) : LOCAL;
 
     Pointer::pointerController()->warpTo(CLOSEST, true);

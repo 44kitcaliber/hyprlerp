@@ -292,12 +292,15 @@ void CWindowTarget::setFloating(bool x) {
     m_floating = x;
     m_window->m_state &= ~Desktop::View::WINDOW_STATE_PINNED;
     m_window->stateTracker().scheduleUpdate();
+    m_window->backend().setTiled(!x);
 
     m_window->m_ruleApplicator->propertiesChanged(Desktop::Rule::RULE_PROP_FLOATING);
 }
 
 void CWindowTarget::setFloatingInitial(bool x) {
     m_floating = x;
+    if (m_window)
+        m_window->backend().setTiled(!x);
 }
 
 bool CWindowTarget::cantLockCursor() const {

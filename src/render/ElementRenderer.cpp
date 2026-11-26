@@ -12,6 +12,7 @@
 #include <hyprutils/utils/ScopeGuard.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 using namespace Render;
@@ -58,6 +59,40 @@ static std::optional<Vector2D> getSurfaceExpectedSize(PHLWINDOW pWindow, SP<CWLS
     return std::nullopt;
 }
 
+static void applyGeometryCropUV(Vector2D& uvTL, Vector2D& uvBR, const CBox& crop, const SP<CWLSurfaceResource>& surface, const PHLMONITOR& monitor, const Vector2D& projSize) {
+    const auto& BUFFER_SIZE = surface->m_current.bufferSize;
+    const auto& SURF_SIZE   = surface->m_current.size;
+    const auto  UV_SPAN     = uvBR - uvTL;
+
+    const bool  CAN_SNAP = surface->m_current.transform == WL_OUTPUT_TRANSFORM_NORMAL && BUFFER_SIZE.x >= 1 && BUFFER_SIZE.y >= 1 && SURF_SIZE.x >= 1 && SURF_SIZE.y >= 1 &&
+        UV_SPAN.x > 0 && UV_SPAN.y > 0 && projSize.x >= 1 && projSize.y >= 1;
+
+    if (CAN_SNAP) {
+        const Vector2D DENSITY = (UV_SPAN * BUFFER_SIZE) / SURF_SIZE;
+        const double   SCALE   = monitor->m_scale;
+
+        if (std::abs(DENSITY.x - SCALE) <= 0.01 && std::abs(DENSITY.y - SCALE) <= 0.01 && std::abs(projSize.x - (crop.w * SCALE)) <= 2.0 &&
+            std::abs(projSize.y - (crop.h * SCALE)) <= 2.0) {
+            const Vector2D SRC_MIN = uvTL * BUFFER_SIZE;
+            const Vector2D SRC_MAX = uvBR * BUFFER_SIZE;
+            const Vector2D ORIGIN  = (SRC_MIN + crop.pos() * DENSITY).round();
+            const Vector2D END     = ORIGIN + projSize;
+
+            if (ORIGIN.x >= SRC_MIN.x - 0.5 && ORIGIN.y >= SRC_MIN.y - 0.5 && END.x <= SRC_MAX.x + 0.5 && END.y <= SRC_MAX.y + 0.5 && ORIGIN.x >= 0 && ORIGIN.y >= 0 &&
+                END.x <= BUFFER_SIZE.x && END.y <= BUFFER_SIZE.y) {
+                uvTL = ORIGIN / BUFFER_SIZE;
+                uvBR = END / BUFFER_SIZE;
+                return;
+            }
+        }
+    }
+
+    const Vector2D CROP_TL = crop.pos() / SURF_SIZE;
+    const Vector2D CROP_BR = (crop.pos() + crop.size()) / SURF_SIZE;
+    uvBR                   = uvTL + CROP_BR * UV_SPAN;
+    uvTL                   = uvTL + CROP_TL * UV_SPAN;
+}
+
 void IElementRenderer::calculateUVForSurface(CRenderContext& ctx, PHLWINDOW pWindow, SP<CWLSurfaceResource> pSurface, PHLMONITOR pMonitor, bool main, const Vector2D& projSize,
                                              const Vector2D& projSizeUnscaled, bool fixMisalignedFSV1) {
     auto& m_renderData = ctx.m_data;
@@ -88,7 +123,10 @@ void IElementRenderer::calculateUVForSurface(CRenderContext& ctx, PHLWINDOW pWin
             }
         }
 
-        if (projSize != Vector2D{} && fixMisalignedFSV1) {
+        const auto CROP = (main && pWindow) ? pWindow->clientGeometryCrop() : std::nullopt;
+        if (CROP.has_value())
+            applyGeometryCropUV(uvTL, uvBR, *CROP, pSurface, pMonitor, projSize);
+        else if (projSize != Vector2D{} && fixMisalignedFSV1) {
             // instead of nearest_neighbor (we will repeat / skip)
             // just cut off / expand surface
             const Vector2D PIXELASUV   = Vector2D{1, 1} / pSurface->m_current.bufferSize;
@@ -123,34 +161,6 @@ void IElementRenderer::calculateUVForSurface(CRenderContext& ctx, PHLWINDOW pWin
                 }
             }
         }
-
-        m_renderData.primarySurfaceUVTopLeft     = uvTL;
-        m_renderData.primarySurfaceUVBottomRight = uvBR;
-
-        if (m_renderData.primarySurfaceUVTopLeft == Vector2D() && m_renderData.primarySurfaceUVBottomRight == Vector2D(1, 1)) {
-            // No special UV mods needed
-            m_renderData.primarySurfaceUVTopLeft     = Vector2D(-1, -1);
-            m_renderData.primarySurfaceUVBottomRight = Vector2D(-1, -1);
-        }
-
-        if (!main || !pWindow)
-            return;
-
-        // FIXME: this doesn't work. We always set MAXIMIZED anyways, so this doesn't need to work, but it's problematic.
-
-        // CBox geom = pWindow->backend().geometry().box;
-
-        // // Adjust UV based on the xdg_surface geometry
-        // if (geom.x != 0 || geom.y != 0 || geom.w != 0 || geom.h != 0) {
-        //     const auto XPERC = geom.x / pSurface->m_current.size.x;
-        //     const auto YPERC = geom.y / pSurface->m_current.size.y;
-        //     const auto WPERC = (geom.x + geom.w ? geom.w : pSurface->m_current.size.x) / pSurface->m_current.size.x;
-        //     const auto HPERC = (geom.y + geom.h ? geom.h : pSurface->m_current.size.y) / pSurface->m_current.size.y;
-
-        //     const auto TOADDTL = Vector2D(XPERC * (uvBR.x - uvTL.x), YPERC * (uvBR.y - uvTL.y));
-        //     uvBR               = uvBR - Vector2D((1.0 - WPERC) * (uvBR.x - uvTL.x), (1.0 - HPERC) * (uvBR.y - uvTL.y));
-        //     uvTL               = uvTL + TOADDTL;
-        // }
 
         m_renderData.primarySurfaceUVTopLeft     = uvTL;
         m_renderData.primarySurfaceUVBottomRight = uvBR;

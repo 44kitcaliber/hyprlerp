@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <vector>
 #include <cstdint>
 #include "WaylandProtocol.hpp"
@@ -24,15 +25,14 @@ class CServerDecorationKDE {
     uint32_t                        kdeModeOnReleaseCSD();
 
     SP<COrgKdeKwinServerDecoration> m_resource;
-
-    uint32_t                        m_requestsSent = 0;
 };
 
 class CServerDecorationKDEProtocol : public IWaylandProtocol {
   public:
     CServerDecorationKDEProtocol(const wl_interface* iface, const int& ver, const std::string& name);
 
-    virtual void bindManager(wl_client* client, void* data, uint32_t ver, uint32_t id);
+    virtual void        bindManager(wl_client* client, void* data, uint32_t ver, uint32_t id);
+    std::optional<bool> clientDecoratedMode(const SP<CWLSurfaceResource>& surf) const;
 
   private:
     uint32_t kdeDefaultManagerModeCSD();

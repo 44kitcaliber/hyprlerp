@@ -738,37 +738,47 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
         if ((pWindow->backend().isX11() && *PXWLUSENN) || pWindow->m_ruleApplicator->nearestNeighbor().valueOrDefault())
             renderdata.useNearestNeighbor = true;
 
-        if (!TRANSFORMEDWINDOW && pWindow->wlSurface()->small() && !pWindow->wlSurface()->m_fillIgnoreSmall && renderdata.blur) {
-            CBox wb = {renderdata.pos.x - pMonitor->m_position.x, renderdata.pos.y - pMonitor->m_position.y, renderdata.w, renderdata.h};
-            wb.scale(pMonitor->m_scale).round();
-            CRectPassElement::SRectData data;
-            data.color                 = CHyprColor(0, 0, 0, 0);
-            data.box                   = wb;
-            data.round                 = renderdata.dontRound ? 0 : renderdata.rounding - 1;
-            data.blur                  = true;
-            data.blurA                 = renderdata.fadeAlpha;
-            data.xray                  = shouldUseNewBlurOptimizations(ctx, nullptr, pWindow);
-            data.blurPatternBox        = wb;
-            data.blurOwner             = pWindow;
-            data.workspacePresentation = presentation;
-            addPassElement(ctx, makeUnique<CRectPassElement>(data));
-            renderdata.blur = false;
-        }
+        const auto CROP            = pWindow->clientGeometryCrop();
+        const auto GEOM            = pWindow->backend().geometry().box;
+        const bool OFFSET_FALLBACK = !pWindow->backend().isX11() && !CROP.has_value() && GEOM.pos() != Vector2D{};
 
         renderdata.surfaceCounter = 0;
         pWindow->wlSurface()->resource()->breadthfirst(
-            [this, &ctx, &renderdata, &pWindow](SP<CWLSurfaceResource> s, const Vector2D& offset, void* data) {
+            [this, &ctx, &renderdata, &pWindow, &CROP, &GEOM, OFFSET_FALLBACK](SP<CWLSurfaceResource> s, const Vector2D& offset, void* data) {
                 if (!s->m_current.texture)
                     return;
 
                 if (s->m_current.size.x < 1 || s->m_current.size.y < 1)
                     return;
 
-                renderdata.localPos    = offset;
-                renderdata.texture     = s->m_current.texture;
-                renderdata.surface     = s;
-                renderdata.mainSurface = s == pWindow->wlSurface()->resource();
-                addPassElement(ctx, makeUnique<CSurfacePassElement>(renderdata));
+                auto elemData        = renderdata;
+                elemData.texture     = s->m_current.texture;
+                elemData.surface     = s;
+                elemData.mainSurface = s == pWindow->wlSurface()->resource();
+
+                if (CROP.has_value()) {
+                    if (elemData.mainSurface)
+                        elemData.localPos = CROP->pos() - GEOM.pos();
+                    else {
+                        elemData.localPos        = offset - GEOM.pos();
+                        elemData.squishOversized = false;
+                        CBox subClip             = {elemData.pos.x - elemData.pMonitor->m_position.x, elemData.pos.y - elemData.pMonitor->m_position.y, elemData.w, elemData.h};
+                        subClip.scale(elemData.pMonitor->m_scale).round();
+                        if (!elemData.clipBox.empty())
+                            subClip = subClip.intersection(elemData.clipBox);
+                        if (subClip.empty())
+                            return;
+                        elemData.clipBox = subClip;
+                    }
+                } else if (OFFSET_FALLBACK) {
+                    elemData.localPos        = offset - GEOM.pos();
+                    elemData.w               = s->m_current.size.x;
+                    elemData.h               = s->m_current.size.y;
+                    elemData.squishOversized = false;
+                } else
+                    elemData.localPos = offset;
+
+                addPassElement(ctx, makeUnique<CSurfacePassElement>(elemData));
                 renderdata.surfaceCounter++;
             },
             nullptr);
@@ -3007,7 +3017,27 @@ void IHyprRenderer::damageSurface(SP<CWLSurfaceResource> pSurface, double x, dou
         }
     }
 
-    CRegion damageBox = WLSURF->computeDamage(SURFACE_BOX);
+    std::optional<CBox> computeBox = SURFACE_BOX;
+    std::optional<CBox> cropLocal;
+    std::optional<CBox> clipGlobal;
+    const auto          VIEW   = WLSURF->view();
+    const auto          WINDOW = Desktop::View::CWindow::fromView(VIEW);
+
+    if (WINDOW && !WINDOW->backend().isX11() && pSurface == WINDOW->wlSurface()->resource()) {
+        if (const auto CROP = WINDOW->clientGeometryCrop(); CROP.has_value()) {
+            computeBox = std::nullopt;
+            cropLocal  = CROP;
+            clipGlobal = WINDOW->geometricBox(Desktop::View::IGeometric::GEOMETRIC_GOAL);
+        } else if (WINDOW->backend().geometry().box.pos() != Vector2D{})
+            computeBox = std::nullopt;
+    } else if (const auto SUB = Desktop::View::CSubsurface::fromView(VIEW); SUB) {
+        if (const auto OWNER = SUB->windowOwner(); OWNER && OWNER->clientGeometryCrop().has_value())
+            clipGlobal = OWNER->getWindowMainSurfaceBox();
+    }
+
+    CRegion damageBox = WLSURF->computeDamage(computeBox);
+    if (cropLocal.has_value())
+        damageBox.intersect(*cropLocal);
     if (damageBox.empty())
         return;
 
@@ -3015,6 +3045,11 @@ void IHyprRenderer::damageSurface(SP<CWLSurfaceResource> pSurface, double x, dou
         damageBox.scale(scale);
 
     damageBox.translate({x, y});
+
+    if (clipGlobal.has_value())
+        damageBox.intersect(*clipGlobal);
+    if (damageBox.empty())
+        return;
 
     const auto EXTENTS = damageBox.getExtents();
 

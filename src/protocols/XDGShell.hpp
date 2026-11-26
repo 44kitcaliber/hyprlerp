@@ -110,12 +110,12 @@ class CXDGToplevelResource {
     PHLWINDOWREF                    m_window;
 
     bool                            good();
-    Vector2D                        layoutMinSize();
-    Vector2D                        layoutMaxSize();
+    wl_resource*                    resource() const;
 
     // schedule a configure event
     uint32_t setSize(const Vector2D& size);
     uint32_t setMaximized(bool maximized);
+    uint32_t setTiled(bool tiled);
     uint32_t setFullscreen(bool fullscreen);
     uint32_t setActive(bool active);
     uint32_t setResizing(bool resizing);
@@ -123,6 +123,7 @@ class CXDGToplevelResource {
     void     setNewParent(SP<CXDGToplevelResource> newParent);
 
     void     close();
+    void     applyPendingState();
 
     struct {
         CSignalT<>                          sizeLimitsChanged;
@@ -170,7 +171,7 @@ class CXDGToplevelResource {
     UP<SEventLoopDoLaterLock> m_stateUpdate;
 
     void                      scheduleStateApplication();
-    bool                      shouldIgnoreInitialMaximizeds() const;
+    void                      configureIfMapped();
 };
 
 class CXDGSurfaceRole : public ISurfaceRole {

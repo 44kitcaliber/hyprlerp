@@ -281,7 +281,10 @@ SP<CWLSurfaceResource> CViewHitTester::windowSurfaceAt(const Vector2D& pos, PHLW
         return PPOPUP->wlSurface()->resource();
     }
 
-    auto [surf, local] = window->wlSurface()->resource()->at(pos - window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL), true);
+    if (window->clientGeometryCrop().has_value() && !window->geometricBox(Desktop::View::IGeometric::GEOMETRIC_GOAL).containsPoint(pos))
+        return nullptr;
+
+    auto [surf, local] = window->wlSurface()->resource()->at(pos - window->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_GOAL), true);
     if (surf) {
         surfaceLocal = local;
         return surf;
@@ -311,12 +314,10 @@ Vector2D CViewHitTester::surfaceLocalAt(const Vector2D& pos, PHLWINDOW window, S
         },
         &iterData);
 
-    const CBox GEOMETRY = window->backend().geometry().box;
-
     if (std::get<1>(iterData) == Vector2D{-1337, -1337})
-        return pos - window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL);
+        return pos - window->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_GOAL);
 
-    return pos - window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL) - std::get<1>(iterData) + GEOMETRY.pos();
+    return pos - window->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_GOAL) - std::get<1>(iterData);
 }
 
 SP<CWLSurfaceResource> CViewHitTester::layerPopupSurfaceAt(const Vector2D& pos, PHLMONITOR monitor, Vector2D* surfaceCoords, PHLLS* layerFound) const {

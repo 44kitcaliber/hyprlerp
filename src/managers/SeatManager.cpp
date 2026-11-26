@@ -11,6 +11,7 @@
 #include "../desktop/state/FocusState.hpp"
 #include "../devices/IKeyboard.hpp"
 #include "../desktop/view/LayerSurface.hpp"
+#include "../desktop/view/window/Window.hpp"
 #include "../managers/input/InputManager.hpp"
 #include "../state/MonitorState.hpp"
 #include "devices/IHID.hpp"
@@ -661,10 +662,13 @@ void CSeatManager::refocusGrab() {
             if (!b->containsPoint(MOUSE))
                 continue;
 
+            const auto WINDOW = Desktop::View::CWindow::fromView(hlSurf->view());
+            const auto ORIGIN = WINDOW ? WINDOW->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_CURRENT) : b->pos();
+
             if (m_seatGrab->m_keyboard)
                 setKeyboardFocus(s.lock());
             if (m_seatGrab->m_pointer)
-                setPointerFocus(s.lock(), MOUSE - b->pos());
+                setPointerFocus(s.lock(), MOUSE - ORIGIN);
             return;
         }
 

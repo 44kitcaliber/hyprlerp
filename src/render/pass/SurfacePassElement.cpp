@@ -32,9 +32,12 @@ CBox CSurfacePassElement::getTexBox() {
 
         // however, if surface buffer w / h < box, we need to adjust them
         const auto PWINDOW = PSURFACE ? Desktop::View::CWindow::fromView(PSURFACE->view()) : nullptr;
+        const auto CROP    = m_data.pWindow ? m_data.pWindow->clientGeometryCrop() : std::nullopt;
 
-        // center the surface if it's smaller than the viewport we assign it
-        if (PSURFACE && !PSURFACE->m_fillIgnoreSmall && PSURFACE->small() /* guarantees PWINDOW */) {
+        if (CROP.has_value()) {
+            windowBox.width  = std::min(CROP->w, m_data.w);
+            windowBox.height = std::min(CROP->h, m_data.h);
+        } else if (PSURFACE && !PSURFACE->m_fillIgnoreSmall && PSURFACE->small() /* guarantees PWINDOW */) {
             const auto CORRECT  = PSURFACE->correctSmallVec();
             const auto SIZE     = PSURFACE->resource()->m_current.size;
             const auto REPORTED = PWINDOW->backend().reportedSize();
@@ -125,6 +128,15 @@ CRegion CSurfacePassElement::opaqueRegion(Render::CRenderContext& ctx) {
 
     if (ALPHA < 1.F)
         return {};
+
+    if (m_data.surface && m_data.mainSurface && m_data.pWindow) {
+        if (const auto CROP = m_data.pWindow->clientGeometryCrop(); CROP.has_value()) {
+            CRegion    opaqueSurf = m_data.surface->m_current.opaque.copy().intersect(*CROP).translate(-CROP->pos());
+            const auto TEX_BOX    = getTexBox();
+            opaqueSurf.scale(TEX_BOX.size() / CROP->size());
+            return opaqueSurf.translate(m_data.pos + m_data.localPos - m_data.pMonitor->m_position).expand(-m_data.rounding);
+        }
+    }
 
     if (m_data.surface && m_data.surface->m_current.size == Vector2D{m_data.w, m_data.h}) {
         CRegion    opaqueSurf = m_data.surface->m_current.opaque.copy().intersect(CBox{{}, {m_data.w, m_data.h}});

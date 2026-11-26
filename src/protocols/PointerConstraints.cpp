@@ -153,8 +153,9 @@ CRegion CPointerConstraint::logicConstraintRegion() {
         return rg;
     }
 
-    const auto CONSTRAINTPOS = SURFBOX.has_value() ? SURFBOX->pos() : Vector2D{};
-    rg.translate(CONSTRAINTPOS);
+    const auto WINDOW = Desktop::View::CWindow::fromView(m_hlSurface->view());
+    const auto ORIGIN = WINDOW ? WINDOW->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_CURRENT) : (SURFBOX.has_value() ? SURFBOX->pos() : Vector2D{});
+    rg.translate(ORIGIN);
     return rg;
 }
 
@@ -166,10 +167,11 @@ Vector2D CPointerConstraint::logicPositionHint() {
     if UNLIKELY (!m_hlSurface)
         return {};
 
-    const auto SURFBOX       = m_hlSurface->getSurfaceBoxGlobal();
-    const auto CONSTRAINTPOS = SURFBOX.has_value() ? SURFBOX->pos() : Vector2D{};
+    const auto SURFBOX = m_hlSurface->getSurfaceBoxGlobal();
+    const auto WINDOW  = Desktop::View::CWindow::fromView(m_hlSurface->view());
+    const auto ORIGIN  = WINDOW ? WINDOW->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_CURRENT) : (SURFBOX.has_value() ? SURFBOX->pos() : Vector2D{});
 
-    return m_hintSet ? CONSTRAINTPOS + m_positionHint : m_cursorPosOnActivate;
+    return m_hintSet ? ORIGIN + m_positionHint : m_cursorPosOnActivate;
 }
 
 CPointerConstraintsProtocol::CPointerConstraintsProtocol(const wl_interface* iface, const int& ver, const std::string& name) : IWaylandProtocol(iface, ver, name) {

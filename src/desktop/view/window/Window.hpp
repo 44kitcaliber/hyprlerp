@@ -259,6 +259,9 @@ namespace Desktop::View {
             return geometricBox(GEOMETRIC_CURRENT);
         }
 
+        Vector2D                                     surfaceOrigin(eGeometricValueType type = GEOMETRIC_CURRENT) const;
+        std::optional<CBox>                          clientGeometryCrop() const;
+
         std::unordered_map<std::string, std::string> getEnv();
 
         //

@@ -290,7 +290,7 @@ void CForeignToplevelWlrManager::onMoveMonitor(PHLWINDOW pWindow, PHLMONITOR pMo
     H->m_resource->sendDone();
 }
 
-void CForeignToplevelWlrManager::onFullscreen(PHLWINDOW pWindow) {
+void CForeignToplevelWlrManager::onState(PHLWINDOW pWindow) {
     if UNLIKELY (m_finished)
         return;
 
@@ -376,7 +376,7 @@ CForeignToplevelWlrProtocol::CForeignToplevelWlrProtocol(const wl_interface* ifa
             return;
 
         for (auto const& m : m_managers) {
-            m->onFullscreen(window);
+            m->onState(window);
         }
     });
 }

@@ -53,11 +53,12 @@ void CPointerWarpProtocol::bindManager(wl_client* client, void* data, uint32_t v
             surfbox = BOX.value();
         }
 
-        const auto LOCALPOS = Vector2D{wl_fixed_to_double(x), wl_fixed_to_double(y)};
+        const auto LOCALPOS  = Vector2D{wl_fixed_to_double(x), wl_fixed_to_double(y)};
+        const auto ORIGIN    = WINDOW ? WINDOW->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_CURRENT) : surfbox.pos();
+        const auto GLOBALPOS = LOCALPOS + ORIGIN;
 
         // Allow a margin of 1px on all sides
         surfbox.expand(1);
-        const auto GLOBALPOS = LOCALPOS + surfbox.pos() + Vector2D{1., 1.};
         if (!surfbox.containsPoint(GLOBALPOS))
             return;
 

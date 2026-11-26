@@ -84,7 +84,8 @@ static void refocusTablet(SP<CTablet> tab, SP<CTabletTool> tool, bool motion = f
         return;
     }
 
-    auto local = CURSORPOS - BOX->pos();
+    const auto ORIGIN = WINDOW ? WINDOW->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_CURRENT) : BOX->pos();
+    auto       local  = CURSORPOS - ORIGIN;
 
     if (WINDOW && WINDOW->backend().isX11())
         local = WINDOW->backend().surfaceLocalToBuffer(local);

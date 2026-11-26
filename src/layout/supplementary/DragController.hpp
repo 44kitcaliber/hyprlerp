@@ -3,8 +3,12 @@
 #include "../target/Target.hpp"
 #include "../../managers/input/InputManager.hpp"
 #include "../../helpers/signal/Signal.hpp"
+#include "../../helpers/time/Time.hpp"
 
 #include <optional>
+
+class CEventLoopTimer;
+struct SEventLoopDoLaterLock;
 
 namespace Layout {
     enum eRectCorner : uint8_t;
@@ -16,13 +20,14 @@ namespace Layout::Supplementary {
     // toggling float when dragging tiled, remembering sizes, checking deltas, etc.
     class CDragStateController {
       public:
-        CDragStateController()  = default;
-        ~CDragStateController() = default;
+        CDragStateController() = default;
+        ~CDragStateController();
 
         void           dragBegin(SP<ITarget> target, eMouseBindMode mode, std::optional<Layout::eRectCorner> forcedEdge = std::nullopt, bool exclusiveDeviceGrab = false);
         bool           dragEnd();
 
         void           mouseMove(const Vector2D& mousePos);
+        void           onWindowCommitted(PHLWINDOW window);
         eMouseBindMode mode() const;
         bool           wasDraggingWindow() const;
         bool           dragThresholdReached() const;
@@ -45,6 +50,11 @@ namespace Layout::Supplementary {
         } m_events;
 
       private:
+        void                               mouseMoveInternal(const Vector2D& mousePos, bool bypassThrottle, bool bypassGate, bool armTimeout = true);
+        void                               armResizeTimeout();
+        void                               onResizeTimeout();
+        void                               clearResizeGate();
+
         WP<ITarget>                        m_target;
 
         eMouseBindMode                     m_dragMode             = MBIND_INVALID;
@@ -63,5 +73,10 @@ namespace Layout::Supplementary {
         Vector2D                           m_draggingWindowOriginalFloatSize;
         Layout::eRectCorner                m_grabbedCorner = sc<Layout::eRectCorner>(0) /* CORNER_NONE */;
         std::optional<Layout::eRectCorner> m_forcedGrabbedCorner;
+
+        std::optional<Vector2D>            m_pendingResizePos;
+        std::optional<Time::steady_tp>     m_lastResizeTime;
+        UP<SEventLoopDoLaterLock>          m_resizeReplayLock;
+        SP<CEventLoopTimer>                m_resizeTimeoutTimer;
     };
 };

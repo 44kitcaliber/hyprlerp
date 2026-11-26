@@ -9,6 +9,7 @@
 
 #include "../../Compositor.hpp"
 #include "../../managers/SeatManager.hpp"
+#include "../../managers/eventLoop/EventLoopManager.hpp"
 #include "../../pointer/PointerManager.hpp"
 #include "../../pointer/cursor/CursorShapeOverrideController.hpp"
 #include "../../managers/fullscreen/FullscreenController.hpp"
@@ -24,7 +25,9 @@
 using namespace Layout;
 using namespace Layout::Supplementary;
 
-static bool isResizeMode(eMouseBindMode mode) {
+static constexpr auto RESIZE_GATE_TIMEOUT = std::chrono::milliseconds(100);
+
+static bool           isResizeMode(eMouseBindMode mode) {
     return mode == MBIND_RESIZE || mode == MBIND_RESIZE_FORCE_RATIO || mode == MBIND_RESIZE_BLOCK_RATIO;
 }
 
@@ -54,6 +57,66 @@ static void setClientResizingState(SP<ITarget> target, bool resizing) {
         return;
 
     target->window()->backend().setResizing(resizing);
+}
+
+CDragStateController::~CDragStateController() {
+    if (m_resizeTimeoutTimer) {
+        m_resizeTimeoutTimer->cancel();
+        if (g_pEventLoopManager)
+            g_pEventLoopManager->removeTimer(m_resizeTimeoutTimer);
+    }
+}
+
+void CDragStateController::clearResizeGate() {
+    m_pendingResizePos.reset();
+    m_lastResizeTime.reset();
+    m_resizeReplayLock.reset();
+    if (m_resizeTimeoutTimer && g_pEventLoopManager)
+        m_resizeTimeoutTimer->updateTimeout(std::nullopt);
+}
+
+void CDragStateController::armResizeTimeout() {
+    if (!g_pEventLoopManager)
+        return;
+
+    if (!m_resizeTimeoutTimer) {
+        m_resizeTimeoutTimer = makeShared<CEventLoopTimer>(RESIZE_GATE_TIMEOUT, [this](SP<CEventLoopTimer>, void*) { onResizeTimeout(); }, nullptr);
+        g_pEventLoopManager->addTimer(m_resizeTimeoutTimer);
+        return;
+    }
+
+    m_resizeTimeoutTimer->updateTimeout(RESIZE_GATE_TIMEOUT);
+}
+
+void CDragStateController::onResizeTimeout() {
+    if (!isResizeMode(m_dragMode) || !m_pendingResizePos.has_value() || m_target.expired())
+        return;
+
+    const auto POS = *m_pendingResizePos;
+    m_pendingResizePos.reset();
+    mouseMoveInternal(POS, true, true);
+}
+
+void CDragStateController::onWindowCommitted(PHLWINDOW window) {
+    if (!window || !isResizeMode(m_dragMode) || !m_pendingResizePos.has_value())
+        return;
+
+    const auto TARGET = m_target.lock();
+    if (!TARGET || TARGET->window() != window)
+        return;
+
+    if (m_resizeReplayLock || !g_pEventLoopManager)
+        return;
+
+    m_resizeReplayLock = g_pEventLoopManager->doLaterLock([this] {
+        m_resizeReplayLock.reset();
+        if (!isResizeMode(m_dragMode) || !m_pendingResizePos.has_value() || m_target.expired())
+            return;
+
+        const auto POS = *m_pendingResizePos;
+        m_pendingResizePos.reset();
+        mouseMoveInternal(POS, true, true);
+    });
 }
 
 SP<ITarget> CDragStateController::target() const {
@@ -157,6 +220,8 @@ bool CDragStateController::updateDragWindow() {
 }
 
 void CDragStateController::dragBegin(SP<ITarget> target, eMouseBindMode mode, std::optional<eRectCorner> forcedEdge, bool exclusiveDeviceGrab) {
+    clearResizeGate();
+
     m_target              = target;
     m_dragMode            = mode;
     m_draggingTiled       = false;
@@ -252,8 +317,19 @@ void CDragStateController::dragBegin(SP<ITarget> target, eMouseBindMode mode, st
 bool CDragStateController::dragEnd() {
     auto draggingTarget = m_target.lock();
 
-    if (!draggingTarget)
+    if (!draggingTarget) {
+        clearResizeGate();
         return false;
+    }
+
+    const auto PENDING_RESIZE_POS = m_pendingResizePos;
+    clearResizeGate();
+    if (isResizeMode(m_dragMode) && PENDING_RESIZE_POS.has_value() && validMapped(draggingTarget->window())) {
+        mouseMoveInternal(*PENDING_RESIZE_POS, true, true, false);
+        draggingTarget = m_target.lock();
+        if (!draggingTarget)
+            return true;
+    }
 
     Hyprutils::Utils::CScopeGuard notifyEnded([this] { m_events.ended.emit(); });
 
@@ -334,6 +410,10 @@ bool CDragStateController::dragEnd() {
 }
 
 void CDragStateController::mouseMove(const Vector2D& mousePos) {
+    mouseMoveInternal(mousePos, false, false);
+}
+
+void CDragStateController::mouseMoveInternal(const Vector2D& mousePos, bool bypassThrottle, bool bypassGate, bool armTimeout) {
     if (m_target.expired())
         return;
 
@@ -358,8 +438,16 @@ void CDragStateController::mouseMove(const Vector2D& mousePos) {
 
     static auto TIMER = std::chrono::high_resolution_clock::now(), MSTIMER = TIMER;
 
-    const auto  DELTA     = Vector2D(mousePos.x - m_beginDragXY.x, mousePos.y - m_beginDragXY.y);
-    const auto  TICKDELTA = Vector2D(mousePos.x - m_lastDragXY.x, mousePos.y - m_lastDragXY.y);
+    const auto  DELTA       = Vector2D(mousePos.x - m_beginDragXY.x, mousePos.y - m_beginDragXY.y);
+    const auto  TICKDELTA   = Vector2D(mousePos.x - m_lastDragXY.x, mousePos.y - m_lastDragXY.y);
+    const bool  RESIZE_MODE = isResizeMode(m_dragMode);
+    const auto  DRAG_WINDOW = DRAGGINGTARGET->window();
+
+    if (RESIZE_MODE && !bypassGate && DRAG_WINDOW && DRAG_WINDOW->backend().hasPendingResize() && m_lastResizeTime.has_value() &&
+        Time::steadyNow() - *m_lastResizeTime < RESIZE_GATE_TIMEOUT) {
+        m_pendingResizePos = mousePos;
+        return;
+    }
 
     static auto SNAPENABLED = CConfigValue<Config::INTEGER>("general:snap:enabled");
 
@@ -382,8 +470,17 @@ void CDragStateController::mouseMove(const Vector2D& mousePos) {
         canSkipUpdate = std::clamp(MSMONITOR - TIMERDELTA, 0.0, MSMONITOR) > totalMs * 1.0 / m_mouseMoveEventCount;
     }
 
-    if ((abs(TICKDELTA.x) < 1.f && abs(TICKDELTA.y) < 1.f) || (TIMERDELTA < MSMONITOR && canSkipUpdate && (m_dragMode != MBIND_MOVE)))
+    if (abs(TICKDELTA.x) < 1.f && abs(TICKDELTA.y) < 1.f) {
+        if (RESIZE_MODE)
+            m_pendingResizePos.reset();
         return;
+    }
+
+    if (!bypassThrottle && TIMERDELTA < MSMONITOR && canSkipUpdate && (m_dragMode != MBIND_MOVE))
+        return;
+
+    if (RESIZE_MODE)
+        m_pendingResizePos.reset();
 
     TIMER = std::chrono::high_resolution_clock::now();
 
@@ -492,4 +589,9 @@ void CDragStateController::mouseMove(const Vector2D& mousePos) {
 
     DRAGGINGTARGET->damageEntire();
     m_events.motion.emit();
+
+    if (RESIZE_MODE && armTimeout) {
+        m_lastResizeTime = Time::steadyNow();
+        armResizeTimeout();
+    }
 }

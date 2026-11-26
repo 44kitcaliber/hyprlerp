@@ -14,8 +14,22 @@
 #include "../../output/Monitor.hpp"
 #include "../../render/Renderer.hpp"
 #include "../../xwayland/Dnd.hpp"
+#include "../../desktop/view/window/Window.hpp"
 #include "../../event/EventBus.hpp"
 using namespace Hyprutils::OS;
+
+static std::optional<Vector2D> dndSurfaceOrigin(const SP<CWLSurfaceResource>& resource) {
+    const auto SURF = Desktop::View::CWLSurface::fromResource(resource);
+    if (!SURF)
+        return std::nullopt;
+
+    const auto BOX = SURF->getSurfaceBoxGlobal();
+    if (!BOX.has_value())
+        return std::nullopt;
+
+    const auto WINDOW = Desktop::View::CWindow::fromView(SURF->view());
+    return WINDOW ? WINDOW->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_CURRENT) : BOX->pos();
+}
 
 CWLDataOfferResource::CWLDataOfferResource(SP<CWlDataOffer> resource_, SP<IDataSource> source_) : m_source(source_), m_resource(resource_) {
     if UNLIKELY (!good())
@@ -614,18 +628,12 @@ void CWLDataDeviceProtocol::initiateDrag(WP<CWLDataSourceResource> currentSource
 
     m_dnd.mouseMove = Event::bus()->m_events.input.mouse.move.listen([this](Vector2D pos, Event::SCallbackInfo&) {
         if (m_dnd.focusedDevice && g_pSeatManager->m_state.dndPointerFocus) {
-            auto surf = Desktop::View::CWLSurface::fromResource(g_pSeatManager->m_state.dndPointerFocus.lock());
-
-            if (!surf)
+            const auto origin = dndSurfaceOrigin(g_pSeatManager->m_state.dndPointerFocus.lock());
+            if (!origin.has_value())
                 return;
 
-            const auto box = surf->getSurfaceBoxGlobal();
-
-            if (!box.has_value())
-                return;
-
-            m_dnd.focusedDevice->sendMotion(Time::millis(Time::steadyNow()), pos - box->pos());
-            LOG(Log::DEBUG, "Drag motion {}", pos - box->pos());
+            m_dnd.focusedDevice->sendMotion(Time::millis(Time::steadyNow()), pos - *origin);
+            LOG(Log::DEBUG, "Drag motion {}", pos - *origin);
         }
     });
 
@@ -634,22 +642,16 @@ void CWLDataDeviceProtocol::initiateDrag(WP<CWLDataSourceResource> currentSource
         // refocuses dndPointerFocus from the global touch position; here we just
         // send surface-local motion against the currently focused dnd surface.
         if (m_dnd.focusedDevice && g_pSeatManager->m_state.dndPointerFocus) {
-            auto surf = Desktop::View::CWLSurface::fromResource(g_pSeatManager->m_state.dndPointerFocus.lock());
-
-            if (!surf)
-                return;
-
-            const auto box = surf->getSurfaceBoxGlobal();
-
-            if (!box.has_value())
+            const auto origin = dndSurfaceOrigin(g_pSeatManager->m_state.dndPointerFocus.lock());
+            if (!origin.has_value())
                 return;
 
             const auto POS = g_pInputManager->m_touchData.lastTouchPos;
 
             m_dnd.touchPos = POS;
 
-            m_dnd.focusedDevice->sendMotion(e.timeMs, POS - box->pos());
-            LOG(Log::DEBUG, "Drag motion {}", POS - box->pos());
+            m_dnd.focusedDevice->sendMotion(e.timeMs, POS - *origin);
+            LOG(Log::DEBUG, "Drag motion {}", POS - *origin);
         }
     });
 

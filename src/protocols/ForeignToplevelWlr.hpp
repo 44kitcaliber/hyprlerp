@@ -32,7 +32,7 @@ class CForeignToplevelWlrManager {
     void onTitle(PHLWINDOW pWindow);
     void onClass(PHLWINDOW pWindow);
     void onMoveMonitor(PHLWINDOW pWindow, PHLMONITOR pMonitor);
-    void onFullscreen(PHLWINDOW pWindow);
+    void onState(PHLWINDOW pWindow);
     void onNewFocus(PHLWINDOW pWindow);
     void onUnmap(PHLWINDOW pWindow);
 

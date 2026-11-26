@@ -51,7 +51,8 @@ class CInitialMaximizeClient {
     CUniquePointer<CProcess> m_process;
 };
 
-SUBTEST(initialMaximizeIsIgnored, const char* timing) {
+// an initial maximize request is honoured
+SUBTEST(initialMaximizeIsHonored, const char* timing) {
     std::optional<CInitialMaximizeClient> client;
     try {
         client.emplace(timing);
@@ -61,14 +62,14 @@ SUBTEST(initialMaximizeIsIgnored, const char* timing) {
     EXPECT_CONTAINS(CLIENT, "class: xdg-initial-maximize");
     EXPECT_CONTAINS(CLIENT, "mapped: 1");
     EXPECT_CONTAINS(CLIENT, "xwayland: 0");
-    EXPECT_CONTAINS(CLIENT, "fullscreen: 0");
-    EXPECT_CONTAINS(CLIENT, "fullscreenClient: 0");
+    EXPECT_CONTAINS(CLIENT, "fullscreen: 1");
+    EXPECT_CONTAINS(CLIENT, "fullscreenClient: 1");
 }
 
-TEST_CASE(xdgMaximizeBeforeInitialCommitIsIgnored) {
-    CALL_SUBTEST(initialMaximizeIsIgnored, "before-initial-commit");
+TEST_CASE(xdgMaximizeBeforeInitialCommitIsHonored) {
+    CALL_SUBTEST(initialMaximizeIsHonored, "before-initial-commit");
 }
 
-TEST_CASE(xdgMaximizeBeforeMapIsIgnored) {
-    CALL_SUBTEST(initialMaximizeIsIgnored, "before-map");
+TEST_CASE(xdgMaximizeBeforeMapIsHonored) {
+    CALL_SUBTEST(initialMaximizeIsHonored, "before-map");
 }
