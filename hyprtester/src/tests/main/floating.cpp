@@ -1,5 +1,4 @@
-// evidence for the floating layout (first-map placement, remembered
-// size, constraints, work-area refit) and for floating maximize restoring every window's own box.
+// floating layout: first-map placement, remembered size, constraints, work-area refit, floating maximize
 #include "../shared.hpp"
 #include "../../hyprctlCompat.hpp"
 #include "tests.hpp"
@@ -11,6 +10,7 @@
 #include <format>
 #include <sstream>
 #include <thread>
+#include <tuple>
 
 namespace {
     struct SBox {
@@ -99,7 +99,7 @@ namespace {
         return true;
     }
 
-    // Lume layout with the left button bound to a window drag. placeWindow() sets the spawned window to 500x400 at (600,300).
+    // floating layout with the left button bound to a window drag. placeWindow() sets the spawned window to 500x400 at (600,300).
     void configureDrag(const std::string& klass) {
         configure("center", "^" + klass + "$");
         getFromSocket("/eval hl.config({ binds = { drag_threshold = 0 } })");
@@ -358,8 +358,8 @@ TEST_CASE(floatingEdgeTileRestoreOnDrag) {
     EXPECT(near(500 - B.y, B.h / 2, 6), true);
 }
 
-// the edge-tile restore record must not outlive the window's stay on a workspace. A window edge-tiled, sent to another
-// workspace and brought back is a plain float: a later work-area change must not refit it as a tile.
+// the edge-tile restore record must not outlive the window's stay on a workspace
+// edge-tiled, sent away and brought back is a plain float: a work-area change must not refit it
 TEST_CASE(floatingEdgeTileRecordDroppedOnWorkspaceMove) {
     SDragScope scope;
     configureDrag("lume-tilemove");
@@ -406,7 +406,7 @@ TEST_CASE(floatingEdgeTilePreview) {
     OK(getFromSocket("/eval hl.plugin.test.expect_edge_tile_preview(false)")); // gone after release
 }
 
-// edge tiling is animated. The preview fades and slides, the window glides into the zone.
+// edge tiling is animated: the preview fades and slides, the window glides into the zone
 TEST_CASE(floatingEdgeTilePreviewAnimates) {
     SDragScope scope;
     configureDrag("lume-pvanim");
@@ -493,7 +493,7 @@ TEST_CASE(floatingEdgeTileAnimationsDisabled) {
     OK(getFromSocket("/eval hl.plugin.test.expect_edge_tile_preview_state(0, false)"));
 }
 
-// constraints on every floating geometry path.
+// constraints on every floating geometry path
 TEST_CASE(floatingKeepOnScreen) {
     SLumeScope scope;
     configure("center", "^lume-keep$");
@@ -700,4 +700,93 @@ TEST_CASE(floatingWorkAreaChangeRefitsTiled) {
     NLog::log("{}tiled after reserve {},{} {}x{}", Colors::YELLOW, TILED.x, TILED.y, TILED.w, TILED.h);
     EXPECT(TILED.y >= M.y + 60 - 1, true);
     EXPECT(near(TILED.w, M.w / 2, 3) && near(TILED.h, M.h - 60, 3), true);
+}
+
+// floats and tiles share one stacking order: click or dispatch focus raises, hover raises nothing
+namespace {
+    // follow_mouse 2: the window under the cursor takes focus, so /activewindow reports the topmost window at a point.
+    void hoverFocus() {
+        getFromSocket("/eval hl.config({ input = { follow_mouse = 2, float_switch_override_focus = 2 } })");
+    }
+
+    std::string topAt(double x, double y) {
+        cursorTo(x, y);
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        Tests::sync();
+        return Tests::getAttribute(getFromSocket("/activewindow"), "class");
+    }
+
+    // Two overlapping floats: A at (600,300) 500x400, B at (800,400) 500x400 (mapped last, so on top). Overlap includes (950,550).
+    void placeTwoFloats(const std::string& a, const std::string& b) {
+        for (const auto& [k, x, y] : {std::tuple{a, 600, 300}, std::tuple{b, 800, 400}}) {
+            getFromSocket(std::format("/dispatch hl.dsp.window.resize({{ x = 500, y = 400, window = 'class:{}' }})", k));
+            getFromSocket(std::format("/dispatch hl.dsp.window.move({{ x = {}, y = {}, window = 'class:{}' }})", x, y, k));
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    }
+}
+
+TEST_CASE(floatingRaiseOnClick) {
+    SDragScope scope;
+    configure("center", "^lume-rc-[ab]$");
+    hoverFocus();
+    SPAWN_KITTY("lume-rc-a");
+    SPAWN_KITTY("lume-rc-b");
+    placeTwoFloats("lume-rc-a", "lume-rc-b");
+
+    EXPECT(topAt(950, 550), "lume-rc-b"); // B was mapped last
+    EXPECT(topAt(650, 350), "lume-rc-a"); // A's exposed part
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    press();
+    release();
+    // A was clicked: it is above B where they overlap.
+    EXPECT(topAt(950, 550), "lume-rc-a");
+}
+
+TEST_CASE(floatingRaiseOnFocusDispatch) {
+    SDragScope scope;
+    configure("center", "^lume-rd-[ab]$");
+    hoverFocus();
+    SPAWN_KITTY("lume-rd-a");
+    SPAWN_KITTY("lume-rd-b");
+    placeTwoFloats("lume-rd-a", "lume-rd-b");
+
+    cursorTo(50, 50); // outside both
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lume-rd-a' })"));
+    Tests::sync();
+    EXPECT(topAt(950, 550), "lume-rd-a");
+}
+
+TEST_CASE(floatingNoRaiseOnHover) {
+    SDragScope scope;
+    configure("center", "^lume-rh-[ab]$");
+    hoverFocus();
+    SPAWN_KITTY("lume-rh-a");
+    SPAWN_KITTY("lume-rh-b");
+    placeTwoFloats("lume-rh-a", "lume-rh-b");
+
+    // Hovering A focuses it (follow mouse) but must not raise it.
+    EXPECT(topAt(650, 350), "lume-rh-a");
+    EXPECT(topAt(950, 550), "lume-rh-b");
+}
+
+TEST_CASE(floatingTiledClickedAboveFloat) {
+    SDragScope scope;
+    configure("center", "^lume-tf-float$");
+    hoverFocus();
+    SPAWN_KITTY("lume-tf-tiled"); // tiled: fills the work area
+    SPAWN_KITTY("lume-tf-float");
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+
+    const auto   F  = windowBox("lume-tf-float");
+    const double CX = F.x + F.w / 2, CY = F.y + F.h / 2;
+    EXPECT(topAt(CX, CY), "lume-tf-float"); // a float sits above a tile by default
+
+    EXPECT(topAt(30, 30), "lume-tf-tiled"); // outside the float
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    press();
+    release();
+    // The tile was clicked: it shares the stack with the float and is now above it.
+    EXPECT(topAt(CX, CY), "lume-tf-tiled");
 }

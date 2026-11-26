@@ -486,6 +486,8 @@ bool CHyprGroupBarDecoration::onMouseButtonOnDeco(const Vector2D& pos, const IPo
     if (TABPAD || STACKPAD) {
         if (!Desktop::focusState()->isWindowActive(m_window.lock()))
             Desktop::focusState()->rawWindowFocus(m_window.lock(), e.state == WL_POINTER_BUTTON_STATE_PRESSED ? Desktop::FOCUS_REASON_CLICK_DOWN : Desktop::FOCUS_REASON_CLICK_UP);
+        if (*PFOLLOWMOUSE != 3)
+            Desktop::windowState()->raise(m_window.lock());
         return true;
     }
 
@@ -500,7 +502,7 @@ bool CHyprGroupBarDecoration::onMouseButtonOnDeco(const Vector2D& pos, const IPo
     if (!Desktop::focusState()->isWindowActive(pWindow) && *PFOLLOWMOUSE != 3)
         Desktop::focusState()->rawWindowFocus(pWindow, e.state == WL_POINTER_BUTTON_STATE_PRESSED ? Desktop::FOCUS_REASON_CLICK_DOWN : Desktop::FOCUS_REASON_CLICK_UP);
 
-    if (pWindow->isFloating())
+    if (*PFOLLOWMOUSE != 3)
         Desktop::windowState()->raise(pWindow);
 
     return true;

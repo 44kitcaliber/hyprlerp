@@ -22,6 +22,8 @@ namespace Desktop {
         void                          lower(PHLWINDOW w);
         void                          clear();
 
+        static bool                   tiledAboveFloating(const std::vector<PHLWINDOW>& windows, const PHLWORKSPACE& ws);
+
         // kept for compat with old code, should be removed ASAP
         // once we remove the god-awful fadeout logic
         void removeSafe(PHLWINDOW w);

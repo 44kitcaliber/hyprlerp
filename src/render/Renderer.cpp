@@ -507,6 +507,77 @@ void IHyprRenderer::renderWorkspaceWindows(CRenderContext& ctx, PHLMONITOR pMoni
         windows.emplace_back(w);
     }
 
+    if (Desktop::CWindowState::tiledAboveFloating(Desktop::windowState()->windows(), pWorkspace)) {
+        std::vector<PHLWINDOW> stack;
+        stack.reserve(windows.size());
+        for (auto const& wRef : windows) {
+            const auto w = wRef.lock();
+            if (!w)
+                continue;
+
+            const bool IGNORE_SPECIAL_CHECK = w->presentation().movingFromMonitor() && (w->m_workspace && !w->m_workspace->visible());
+            if (!IGNORE_SPECIAL_CHECK && SPECIAL != w->onSpecialWorkspace())
+                continue;
+
+            if (w->isFloating() && ((w->m_state & WINDOW_STATE_PINNED) || (SPECIAL && w->m_monitor != pWorkspace->m_monitor)))
+                continue;
+
+            stack.emplace_back(w);
+        }
+
+        const auto FOCUSED    = Desktop::focusState()->window();
+        bool       fadedTiled = false;
+
+        for (auto run = stack.begin(); run != stack.end();) {
+            const bool TILED = !(*run)->isFloating();
+            const auto END   = std::find_if(run, stack.end(), [TILED](const PHLWINDOW& w) { return (!w->isFloating()) != TILED; });
+
+            if (!TILED) {
+                for (auto it = run; it != END; ++it) {
+                    renderWindow(ctx, *it, pMonitor, (*it)->presentation().renderPresentation(mode), time, true, RENDER_PASS_ALL);
+                }
+            } else {
+                const auto LAST = std::find(run, END, FOCUSED);
+
+                for (auto it = run; it != END; ++it) {
+                    if (it == LAST)
+                        continue;
+                    renderWindow(ctx, *it, pMonitor, (*it)->presentation().renderPresentation(mode), time, true, RENDER_PASS_MAIN);
+                }
+
+                if (LAST != END)
+                    renderWindow(ctx, *LAST, pMonitor, (*LAST)->presentation().renderPresentation(mode), time, true, RENDER_PASS_MAIN);
+
+                if (!fadedTiled) {
+                    renderFadeouts(ctx, pMonitor, Desktop::FADEOUT_PLANE_WINDOW_TILED, pWorkspace, mode);
+                    fadedTiled = true;
+                }
+
+                if (mode == eSceneMode::MONITOR) {
+                    if (LAST != END)
+                        renderWindow(ctx, *LAST, pMonitor, (*LAST)->presentation().renderPresentation(mode), time, true, RENDER_PASS_POPUP);
+                } else {
+                    for (auto it = run; it != END; ++it) {
+                        if (it == LAST)
+                            continue;
+                        renderWindow(ctx, *it, pMonitor, (*it)->presentation().renderPresentation(mode), time, true, RENDER_PASS_POPUP);
+                    }
+
+                    if (LAST != END)
+                        renderWindow(ctx, *LAST, pMonitor, (*LAST)->presentation().renderPresentation(mode), time, true, RENDER_PASS_POPUP);
+                }
+            }
+
+            run = END;
+        }
+
+        if (!fadedTiled)
+            renderFadeouts(ctx, pMonitor, Desktop::FADEOUT_PLANE_WINDOW_TILED, pWorkspace, mode);
+
+        renderFadeouts(ctx, pMonitor, Desktop::FADEOUT_PLANE_WINDOW_FLOATING, pWorkspace, mode);
+        return;
+    }
+
     // Non-floating main
     for (auto& w : windows) {
         if (w->isFloating())

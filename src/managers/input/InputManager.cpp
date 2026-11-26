@@ -908,7 +908,7 @@ void CInputManager::processMouseDownNormal(const IPointer::SButtonEvent& e, SP<I
                     m_swallowedFocusButtons.emplace_back(e.button, mouse);
             }
 
-            // if clicked on a floating window make it top
+            // if clicked on a window, subsurface or popup make its window top
             if (!g_pSeatManager->m_state.pointerFocus)
                 break;
 
@@ -918,6 +918,8 @@ void CInputManager::processMouseDownNormal(const IPointer::SButtonEvent& e, SP<I
             const auto PVIEW = HLSurf ? HLSurf->view() : nullptr;
             if (PVIEW && PVIEW->type() == Desktop::View::VIEW_TYPE_WINDOW)
                 Desktop::windowState()->raise(dynamicPointerCast<Desktop::View::CWindow>(PVIEW));
+            else if (w && PVIEW && (PVIEW->type() == Desktop::View::VIEW_TYPE_SUBSURFACE || PVIEW->type() == Desktop::View::VIEW_TYPE_POPUP))
+                Desktop::windowState()->raise(w);
 
             break;
         }

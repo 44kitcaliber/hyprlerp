@@ -1156,7 +1156,8 @@ TEST_CASE(defaultHandledFsfocusInDirection) {
     OK(getFromSocket("/dispatch hl.dsp.focus({ direction = 'left' })"));
     {
         auto str = getFromSocket("/activewindow");
-        EXPECT_CONTAINS(str, "class: normal1");
+        // cycling walks the window stack and focus raises, so fs sits last and "previous" is normal2
+        EXPECT_CONTAINS(str, "class: normal2");
         EXPECT_CONTAINS(str, "fullscreen: 2");
         EXPECT_CONTAINS(str, "fullscreenClient: 2");
     }
@@ -1164,7 +1165,7 @@ TEST_CASE(defaultHandledFsfocusInDirection) {
     OK(getFromSocket("/dispatch hl.dsp.focus({ direction = 'right' })"));
     {
         auto str = getFromSocket("/activewindow");
-        EXPECT_CONTAINS(str, "class: fs");
+        EXPECT_CONTAINS(str, "class: normal1"); // next after normal2 in the raised stack
         EXPECT_CONTAINS(str, "fullscreen: 2");
         EXPECT_CONTAINS(str, "fullscreenClient: 2");
     }
@@ -1175,7 +1176,7 @@ TEST_CASE(defaultHandledFsfocusInDirection) {
     OK(getFromSocket("/dispatch hl.dsp.focus({ direction = 'left' })"));
     {
         auto str = getFromSocket("/activewindow");
-        EXPECT_CONTAINS(str, "class: normal1");
+        EXPECT_CONTAINS(str, "class: normal2"); // see above
         EXPECT_CONTAINS(str, "fullscreen: 0");
         EXPECT_CONTAINS(str, "fullscreenClient: 0");
     }

@@ -1,6 +1,7 @@
 #include "ViewHitTester.hpp"
 #include "FocusState.hpp"
 #include "ViewStateTracker.hpp"
+#include "WindowState.hpp"
 #include "../view/LayerSurface.hpp"
 #include "../view/WLSurface.hpp"
 #include "../view/window/Window.hpp"
@@ -24,6 +25,52 @@ using namespace Desktop::View;
 
 CViewHitTester::CViewHitTester(const IViewStateTracker& tracker) : m_tracker(tracker) {
     ;
+}
+
+static void expandTiledBoxToWorkAreaEdges(CBox& box, const CBox& WORKAREA, int BORDER_GRAB_AREA) {
+    auto isWindowCloseToWorkAreaEdge = [&](const Math::eDirection dir) -> bool {
+        constexpr double STICK_THRESHOLD = 2.0; // This constant is taken from isAdjacent in CWindowQuery::inDirection
+        double           aEdge           = -1;
+        double           bEdge           = -1;
+
+        switch (dir) {
+            case Math::DIRECTION_LEFT:
+                aEdge = WORKAREA.x;
+                bEdge = box.x;
+                break;
+            case Math::DIRECTION_RIGHT:
+                aEdge = WORKAREA.x + WORKAREA.width;
+                bEdge = box.x + box.width;
+                break;
+            case Math::DIRECTION_UP:
+                aEdge = WORKAREA.y;
+                bEdge = box.y;
+                break;
+            case Math::DIRECTION_DOWN:
+                aEdge = WORKAREA.y + WORKAREA.height;
+                bEdge = box.y + box.height;
+                break;
+            default: break;
+        }
+        const double delta = aEdge - bEdge;
+        return std::abs(delta) < STICK_THRESHOLD;
+    };
+
+    if (isWindowCloseToWorkAreaEdge(Math::eDirection::DIRECTION_LEFT)) {
+        box.x -= BORDER_GRAB_AREA;
+        box.width += BORDER_GRAB_AREA;
+    }
+
+    if (isWindowCloseToWorkAreaEdge(Math::eDirection::DIRECTION_RIGHT))
+        box.width += BORDER_GRAB_AREA;
+
+    if (isWindowCloseToWorkAreaEdge(Math::eDirection::DIRECTION_UP)) {
+        box.y -= BORDER_GRAB_AREA;
+        box.height += BORDER_GRAB_AREA;
+    }
+
+    if (isWindowCloseToWorkAreaEdge(Math::eDirection::DIRECTION_DOWN))
+        box.height += BORDER_GRAB_AREA;
 }
 
 PHLWINDOW CViewHitTester::windowAt(const Vector2D& pos, uint16_t properties, PHLWINDOW ignoreWindow) const {
@@ -133,6 +180,87 @@ PHLWINDOW CViewHitTester::windowAtInternal(const Vector2D& pos, uint16_t propert
             return nullptr;
         };
 
+        const auto PWORKSPACE = workspace ? workspace : special ? PMONITOR->m_activeSpecialWorkspace : PMONITOR->m_activeWorkspace;
+
+        auto       tiledBoxFor = [&](const PHLWINDOW& w) -> CBox {
+            CBox box = (properties & USE_PROP_TILED) ? w->getWindowBoxUnified(properties) : w->layoutBox();
+            if ((properties & INPUT_EXTENTS) && BORDER_GRAB_AREA > 0 && !w->backend().traits().overrideRedirect)
+                expandTiledBoxToWorkAreaEdges(box, PWORKSPACE->space()->workArea(), BORDER_GRAB_AREA);
+            return box;
+        };
+
+        auto canFocus = [&](const PHLWINDOW& w) -> bool {
+            if (!w || w->m_workspace != PWORKSPACE || special != w->onSpecialWorkspace() || !w->mapped() || w->isHidden() || (w->m_state & WINDOW_STATE_PINNED))
+                return false;
+
+            if (ONLY_PRIORITY && !w->priorityFocus())
+                return false;
+
+            return w->acceptsInput() && (!w->shouldntFocus() || w->backend().traits().overrideRedirect) && !w->m_ruleApplicator->noFocus().valueOrDefault() && w != ignoreWindow &&
+                !isShadowedByModal(w);
+        };
+
+        // tiled above floating: test in stacking order, the stock passes below handle the rest
+        if (PWORKSPACE && CWindowState::tiledAboveFloating(WINDOWS, PWORKSPACE)) {
+            bool checkedFocusedPopup = false;
+
+            for (size_t i = WINDOWS.size(); i-- > 0;) {
+                const auto& w = WINDOWS[i];
+                if (!canFocus(w))
+                    continue;
+
+                if (w->isFloating()) {
+                    checkedFocusedPopup = false;
+
+                    if (!(properties & ALLOW_FLOATING) && !(properties & FLOATING_ONLY))
+                        continue;
+
+                    CBox box = w->getWindowBoxUnified(properties).copy().expand(!w->backend().traits().overrideRedirect ? BORDER_GRAB_AREA : 0);
+                    if (HITBOX_SHRINK > 0 && w != LASTFOCUSED)
+                        box = box.copy().expand(-HITBOX_SHRINK);
+
+                    if (box.containsPoint(pos)) {
+                        if (w->backend().isX11()) {
+                            const auto TRAITS = w->backend().traits();
+                            if (TRAITS.overrideRedirect && !TRAITS.wantsFocus)
+                                return focusState()->window();
+                        }
+
+                        return w;
+                    }
+
+                    if (!w->backend().isX11() && w->hasPopupAt(pos))
+                        return w;
+
+                    continue;
+                }
+
+                if (properties & FLOATING_ONLY)
+                    continue;
+
+                // the focused tiled window's popups are drawn above the other tiled windows of its run
+                if (!checkedFocusedPopup) {
+                    checkedFocusedPopup = true;
+                    if (LASTFOCUSED && !LASTFOCUSED->backend().isX11() && canFocus(LASTFOCUSED) && !LASTFOCUSED->isFloating()) {
+                        for (size_t j = i + 1; j-- > 0;) {
+                            const auto& runWindow = WINDOWS[j];
+                            if (runWindow == LASTFOCUSED && LASTFOCUSED->hasPopupAt(pos))
+                                return LASTFOCUSED;
+                            if (runWindow == LASTFOCUSED || (canFocus(runWindow) && runWindow->isFloating()))
+                                break;
+                        }
+                    }
+                }
+
+                CBox box = tiledBoxFor(w);
+                if (HITBOX_SHRINK > 0 && w != LASTFOCUSED)
+                    box = box.copy().expand(-HITBOX_SHRINK);
+
+                if (box.containsPoint(pos) || (!w->backend().isX11() && w->hasPopupAt(pos)))
+                    return w;
+            }
+        }
+
         if (properties & ALLOW_FLOATING) {
             // first loop over floating cuz they're above, m_lWindows should be sorted bottom->top, for tiled it doesn't matter.
             auto found = floating(true);
@@ -142,8 +270,6 @@ PHLWINDOW CViewHitTester::windowAtInternal(const Vector2D& pos, uint16_t propert
 
         if (properties & FLOATING_ONLY)
             return floating(false);
-
-        const auto PWORKSPACE = workspace ? workspace : special ? PMONITOR->m_activeSpecialWorkspace : PMONITOR->m_activeWorkspace;
 
         if (Fullscreen::controller()->hasFullscreen(PWORKSPACE) && !(properties & SKIP_FULLSCREEN_PRIORITY) && !ONLY_PRIORITY) {
             const auto FS_WINDOW = Fullscreen::controller()->getFullscreenWindow(PWORKSPACE);
@@ -192,53 +318,7 @@ PHLWINDOW CViewHitTester::windowAtInternal(const Vector2D& pos, uint16_t propert
 
             if (!w->isFloating() && w->mapped() && w->m_workspace == PWORKSPACE && w->acceptsInput() && !w->shouldntFocus() && !w->m_ruleApplicator->noFocus().valueOrDefault() &&
                 w != ignoreWindow && !isShadowedByModal(w)) {
-                CBox box = (properties & USE_PROP_TILED) ? w->getWindowBoxUnified(properties) : w->layoutBox();
-                if ((properties & INPUT_EXTENTS) && BORDER_GRAB_AREA > 0 && !w->backend().traits().overrideRedirect) {
-                    const auto WORKAREA                    = PWORKSPACE->space()->workArea();
-                    auto       isWindowCloseToWorkAreaEdge = [&](const Math::eDirection dir) -> bool {
-                        constexpr double STICK_THRESHOLD = 2.0; // This constant is taken from isAdjacent in CWindowQuery::inDirection
-                        double           aEdge           = -1;
-                        double           bEdge           = -1;
-
-                        switch (dir) {
-                            case Math::DIRECTION_LEFT:
-                                aEdge = WORKAREA.x;
-                                bEdge = box.x;
-                                break;
-                            case Math::DIRECTION_RIGHT:
-                                aEdge = WORKAREA.x + WORKAREA.width;
-                                bEdge = box.x + box.width;
-                                break;
-                            case Math::DIRECTION_UP:
-                                aEdge = WORKAREA.y;
-                                bEdge = box.y;
-                                break;
-                            case Math::DIRECTION_DOWN:
-                                aEdge = WORKAREA.y + WORKAREA.height;
-                                bEdge = box.y + box.height;
-                                break;
-                            default: break;
-                        }
-                        const double delta = aEdge - bEdge;
-                        return std::abs(delta) < STICK_THRESHOLD;
-                    };
-
-                    if (isWindowCloseToWorkAreaEdge(Math::eDirection::DIRECTION_LEFT)) {
-                        box.x -= BORDER_GRAB_AREA;
-                        box.width += BORDER_GRAB_AREA;
-                    }
-
-                    if (isWindowCloseToWorkAreaEdge(Math::eDirection::DIRECTION_RIGHT))
-                        box.width += BORDER_GRAB_AREA;
-
-                    if (isWindowCloseToWorkAreaEdge(Math::eDirection::DIRECTION_UP)) {
-                        box.y -= BORDER_GRAB_AREA;
-                        box.height += BORDER_GRAB_AREA;
-                    }
-
-                    if (isWindowCloseToWorkAreaEdge(Math::eDirection::DIRECTION_DOWN))
-                        box.height += BORDER_GRAB_AREA;
-                }
+                CBox box = tiledBoxFor(w);
                 if (HITBOX_SHRINK > 0 && w != LASTFOCUSED)
                     box = box.copy().expand(-HITBOX_SHRINK);
                 if (box.containsPoint(pos))

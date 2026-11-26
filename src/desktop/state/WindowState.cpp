@@ -1,5 +1,6 @@
 #include "WindowState.hpp"
 #include "../../event/EventBus.hpp"
+#include "../../managers/fullscreen/FullscreenController.hpp"
 #include "../../render/Renderer.hpp"
 #include "../view/window/Window.hpp"
 #include "../view/window/WindowFullscreenPolicy.hpp"
@@ -125,6 +126,24 @@ void CWindowState::moveToBottom(PHLWINDOW w) {
 
 void CWindowState::clear() {
     m_windows.clear();
+}
+
+bool CWindowState::tiledAboveFloating(const std::vector<PHLWINDOW>& windows, const PHLWORKSPACE& ws) {
+    if (!ws || Fullscreen::controller()->hasFullscreen(ws))
+        return false;
+
+    bool floatBelow = false;
+    for (auto const& w : windows) {
+        if (w->m_workspace != ws || !w->mapped() || w->isHidden() || (w->m_state & View::WINDOW_STATE_PINNED))
+            continue;
+
+        if (w->isFloating())
+            floatBelow = true;
+        else if (floatBelow)
+            return true;
+    }
+
+    return false;
 }
 
 UP<CWindowState>& Desktop::windowState() {
