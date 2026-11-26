@@ -239,8 +239,13 @@ void CXWaylandSurface::setFullscreen(bool fs) {
 }
 
 void CXWaylandSurface::setMinimized(bool mz) {
+    if (m_minimized == mz)
+        return;
+
     m_minimized = mz;
+    setWithdrawn(m_withdrawn);
     g_pXWayland->m_wm->sendState(m_self.lock());
+    xcb_flush(g_pXWayland->m_wm->getConnection());
 }
 
 void CXWaylandSurface::restackToTop() {

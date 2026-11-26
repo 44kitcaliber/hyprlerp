@@ -186,6 +186,19 @@ std::optional<CBox> CWLSurface::getSurfaceBoxGlobal() const {
     return m_view->surfaceLogicalBox();
 }
 
+std::optional<Vector2D> CWLSurface::getSurfaceOriginGlobal() const {
+    if (!desktopComponent() || !m_view->mapped())
+        return std::nullopt;
+
+    if (const auto BOX = getSurfaceBoxGlobal())
+        return BOX->pos();
+
+    if (const auto GEOM = dynamicPointerCast<IGeometric>(m_view.lock()))
+        return GEOM->position(IGeometric::GEOMETRIC_CURRENT);
+
+    return std::nullopt;
+}
+
 void CWLSurface::appendConstraint(WP<CPointerConstraint> constraint) {
     m_constraint = constraint;
 }

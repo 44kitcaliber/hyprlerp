@@ -57,6 +57,7 @@ namespace Fullscreen {
 
         void setFullscreenMode(const PHLWINDOW window, std::optional<eFullscreenMode> internal = std::nullopt, std::optional<eFullscreenMode> client = std::nullopt,
                                std::optional<bool> layoutAware = std::nullopt, eFullscreenMutationContext context = FULLSCREEN_MUTATION_NORMAL);
+        void syncMinimizedMaximizedRestore(const PHLWINDOW window);
 
         // Misc. Operations
 

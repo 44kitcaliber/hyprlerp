@@ -27,12 +27,18 @@ CAlgorithm::CAlgorithm(UP<ITiledAlgorithm>&& tiled, UP<IFloatingAlgorithm>&& flo
     ;
 }
 
+static bool isTargetMinimized(const SP<ITarget>& target) {
+    return target && target->window() && target->window()->isMinimized();
+}
+
 void CAlgorithm::addTarget(SP<ITarget> target) {
     const bool SHOULD_FLOAT = target->floating();
 
     if (SHOULD_FLOAT) {
         m_floatingTargets.emplace_back(target);
         m_floating->newTarget(target);
+    } else if (isTargetMinimized(target)) {
+        m_minimizedTiledTargets.emplace_back(target);
     } else {
         m_tiledTargets.emplace_back(target);
         m_tiled->newTarget(target);
@@ -45,6 +51,11 @@ void CAlgorithm::removeTarget(SP<ITarget> target) {
     if (IS_FLOATING) {
         std::erase(m_floatingTargets, target);
         m_floating->removeTarget(target);
+        return;
+    }
+
+    if (std::ranges::contains(m_minimizedTiledTargets, target)) {
+        std::erase(m_minimizedTiledTargets, target);
         return;
     }
 
@@ -68,6 +79,8 @@ void CAlgorithm::moveTarget(SP<ITarget> target, std::optional<Vector2D> focalPoi
             m_floating->newTarget(target);
         else
             m_floating->movedTarget(target, focalPoint);
+    } else if (isTargetMinimized(target)) {
+        m_minimizedTiledTargets.emplace_back(target);
     } else {
         m_tiledTargets.emplace_back(target);
         if (reposition)
@@ -91,6 +104,29 @@ void CAlgorithm::setFloating(SP<ITarget> target, bool floating, bool reposition)
     moveTarget(target, std::nullopt, reposition);
 
     g_pHyprRenderer->damageWindow(target->window());
+}
+
+void CAlgorithm::setTargetMinimized(SP<ITarget> target, bool minimized) {
+    if (!target || target->floating())
+        return;
+
+    auto& from = minimized ? m_tiledTargets : m_minimizedTiledTargets;
+    auto& to   = minimized ? m_minimizedTiledTargets : m_tiledTargets;
+
+    if (!std::ranges::contains(from, target))
+        return;
+
+    std::erase(from, target);
+    to.emplace_back(target);
+
+    if (minimized)
+        m_tiled->removeTarget(target);
+    else
+        m_tiled->newTarget(target);
+}
+
+bool CAlgorithm::hasMinimizedTarget(SP<ITarget> target) const {
+    return std::ranges::contains(m_minimizedTiledTargets, target);
 }
 
 size_t CAlgorithm::tiledTargets() const {
@@ -134,7 +170,9 @@ void CAlgorithm::moveTarget(const Vector2D& Δ, SP<ITarget> target) {
 }
 
 void CAlgorithm::swapTargets(SP<ITarget> a, SP<ITarget> b) {
-    auto swapFirst = [&a, &b](std::vector<WP<ITarget>>& targets) -> bool {
+    const bool MINIMIZED = std::ranges::contains(m_minimizedTiledTargets, a) || std::ranges::contains(m_minimizedTiledTargets, b);
+
+    auto       swapFirst = [&a, &b](std::vector<WP<ITarget>>& targets) -> bool {
         auto ia = std::ranges::find(targets, a);
         auto ib = std::ranges::find(targets, b);
 
@@ -149,8 +187,10 @@ void CAlgorithm::swapTargets(SP<ITarget> a, SP<ITarget> b) {
         return false;
     };
 
-    if (!swapFirst(m_tiledTargets))
-        swapFirst(m_floatingTargets);
+    swapFirst(m_tiledTargets) || swapFirst(m_floatingTargets) || swapFirst(m_minimizedTiledTargets);
+
+    if (MINIMIZED)
+        return;
 
     const WP<IModeAlgorithm> algA = a->floating() ? WP<IModeAlgorithm>(m_floating) : WP<IModeAlgorithm>(m_tiled);
     const WP<IModeAlgorithm> algB = b->floating() ? WP<IModeAlgorithm>(m_floating) : WP<IModeAlgorithm>(m_tiled);
@@ -234,7 +274,7 @@ SP<ITarget> CAlgorithm::getNextCandidate(SP<ITarget> old) {
     if (old->floating() || *FOCUSONCLOSE == 2) {
         // use window history to determine best target
         for (const auto& w : Desktop::History::windowTracker()->fullHistory() | std::views::reverse) {
-            if (!w->m_workspace || w->m_workspace->space() != m_space || !w->layoutTarget() || !w->layoutTarget()->space())
+            if (!w->m_workspace || w->m_workspace->space() != m_space || !w->layoutTarget() || !w->layoutTarget()->space() || w->isMinimized())
                 continue;
 
             return w->layoutTarget();
@@ -244,17 +284,21 @@ SP<ITarget> CAlgorithm::getNextCandidate(SP<ITarget> old) {
     } else {
         // ask the layout
         const auto CANDIDATE = m_tiled->getNextCandidate(old);
-        if (CANDIDATE)
+        if (CANDIDATE && !isTargetMinimized(CANDIDATE))
             return CANDIDATE;
 
         // no candidate, fall back
     }
 
     // fallback: try to focus anything
-    if (!m_tiledTargets.empty())
-        return m_tiledTargets.back().lock();
-    if (!m_floatingTargets.empty())
-        return m_floatingTargets.back().lock();
+    for (const auto& t : m_tiledTargets | std::views::reverse) {
+        if (const auto TARGET = t.lock(); TARGET && !isTargetMinimized(TARGET))
+            return TARGET;
+    }
+    for (const auto& t : m_floatingTargets | std::views::reverse) {
+        if (const auto TARGET = t.lock(); TARGET && !isTargetMinimized(TARGET))
+            return TARGET;
+    }
 
     // god damn it, maybe empty?
     return nullptr;

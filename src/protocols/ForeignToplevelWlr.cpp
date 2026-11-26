@@ -1,4 +1,5 @@
 #include "ForeignToplevelWlr.hpp"
+#include "core/Compositor.hpp"
 #include "core/Output.hpp"
 #include <algorithm>
 #include "../Compositor.hpp"
@@ -85,27 +86,38 @@ CForeignToplevelHandleWlr::CForeignToplevelHandleWlr(SP<CZwlrForeignToplevelHand
     m_resource->setSetMinimized([this](CZwlrForeignToplevelHandleV1* p) {
         const auto PWINDOW = m_window.lock();
 
-        if UNLIKELY (!PWINDOW)
+        if UNLIKELY (!PWINDOW || !PWINDOW->mapped())
             return;
 
-        if UNLIKELY (!PWINDOW->mapped())
-            return;
-
-        IPC::Socket2::sock()->postEvent({.event = "minimized", .data = std::format("{:x},1", rc<uintptr_t>(PWINDOW.get()))});
-        Event::bus()->m_events.window.minimize.emit(PWINDOW, true);
+        PWINDOW->setMinimized(true);
     });
 
     m_resource->setUnsetMinimized([this](CZwlrForeignToplevelHandleV1* p) {
         const auto PWINDOW = m_window.lock();
 
+        if UNLIKELY (!PWINDOW || !PWINDOW->mapped())
+            return;
+
+        PWINDOW->setMinimized(false);
+    });
+
+    m_resource->setSetRectangle([this](CZwlrForeignToplevelHandleV1* p, wl_resource* surface, int32_t x, int32_t y, int32_t w, int32_t h) {
+        if (w < 0 || h < 0) {
+            p->error(ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_ERROR_INVALID_RECTANGLE, "negative rectangle size");
+            return;
+        }
+
+        const auto PWINDOW = m_window.lock();
         if UNLIKELY (!PWINDOW)
             return;
 
-        if UNLIKELY (!PWINDOW->mapped())
+        if (!surface || w <= 0 || h <= 0) {
+            PWINDOW->setMinimizeRectangle(nullptr, {});
             return;
+        }
 
-        IPC::Socket2::sock()->postEvent({.event = "minimized", .data = std::format("{:x},0", rc<uintptr_t>(PWINDOW.get()))});
-        Event::bus()->m_events.window.minimize.emit(PWINDOW, false);
+        const auto PSURF = CWLSurfaceResource::fromResource(surface);
+        PWINDOW->setMinimizeRectangle(PSURF, CBox{sc<double>(x), sc<double>(y), sc<double>(w), sc<double>(h)});
     });
 
     m_resource->setClose([this](CZwlrForeignToplevelHandleV1* p) {
@@ -179,6 +191,11 @@ void CForeignToplevelHandleWlr::sendState() {
             *p = ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_FULLSCREEN;
         else
             *p = ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_MAXIMIZED;
+    }
+
+    if (PWINDOW->isMinimized()) {
+        auto p = sc<uint32_t*>(wl_array_add(&state, sizeof(uint32_t)));
+        *p     = ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_MINIMIZED;
     }
 
     m_resource->sendState(&state);
@@ -371,14 +388,17 @@ CForeignToplevelWlrProtocol::CForeignToplevelWlrProtocol(const wl_interface* ifa
         }
     });
 
-    static auto P5 = Event::bus()->m_events.window.fullscreen.listen([this](PHLWINDOW window) {
+    auto        onState = [this](PHLWINDOW window) {
         if (!windowValidForForeign(window))
             return;
 
         for (auto const& m : m_managers) {
             m->onState(window);
         }
-    });
+    };
+
+    static auto P5 = Event::bus()->m_events.window.fullscreen.listen(onState);
+    static auto P6 = Event::bus()->m_events.window.minimize.listen([onState](PHLWINDOW window, bool) { onState(window); });
 }
 
 void CForeignToplevelWlrProtocol::bindManager(wl_client* client, void* data, uint32_t ver, uint32_t id) {

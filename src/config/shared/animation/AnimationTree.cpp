@@ -35,6 +35,7 @@ void CAnimationTreeController::reset() {
     m_animationTree.createNode("windowsIn", "windows");
     m_animationTree.createNode("windowsOut", "windows");
     m_animationTree.createNode("windowsMove", "windows");
+    m_animationTree.createNode("windowsMinimize", "windows");
 
     // fade
     m_animationTree.createNode("fadeIn", "fade");

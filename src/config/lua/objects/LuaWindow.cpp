@@ -77,6 +77,8 @@ static int windowIndex(lua_State* L) {
         lua_pushboolean(L, w->mapped());
     else if (key == "hidden")
         lua_pushboolean(L, w->isHidden());
+    else if (key == "minimized")
+        lua_pushboolean(L, w->isMinimized());
     else if (key == "visible")
         lua_pushboolean(L, w->mapped() && w->acceptsInput() && w->alphaNonZero());
     else if (key == "accepts_input")

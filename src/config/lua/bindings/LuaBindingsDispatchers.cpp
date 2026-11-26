@@ -495,6 +495,10 @@ static int dsp_floatWindow(lua_State* L) {
     return Internal::checkResult(L, CA::floatWindow(sc<CA::eTogglableAction>((int)lua_tonumber(L, lua_upvalueindex(1))), Internal::windowFromUpval(L, 2)));
 }
 
+static int dsp_minimizeWindow(lua_State* L) {
+    return Internal::checkResult(L, CA::minimizeWindow(sc<CA::eTogglableAction>(sc<int>(lua_tonumber(L, lua_upvalueindex(1)))), Internal::windowFromUpval(L, 2)));
+}
+
 static int dsp_fullscreenWindow(lua_State* L) {
     return Internal::checkResult(L,
                                  CA::fullscreenWindow(sc<Fullscreen::eFullscreenMode>((int)lua_tonumber(L, lua_upvalueindex(1))), (bool)lua_toboolean(L, lua_upvalueindex(2)),
@@ -702,6 +706,38 @@ static int hlWindowFloat(lua_State* L) {
     lua_pushnumber(L, (int)action);
     Internal::pushWindowUpval(L, 1);
     lua_pushcclosure(L, dsp_floatWindow, 2);
+    return 1;
+}
+
+static int hlWindowMinimize(lua_State* L) {
+    CA::eTogglableAction action = CA::TOGGLE_ACTION_TOGGLE;
+    if (lua_istable(L, 1)) {
+        lua_getfield(L, 1, "action");
+        if (!lua_isnil(L, -1)) {
+            if (lua_type(L, -1) != LUA_TSTRING) {
+                lua_pop(L, 1);
+                return Internal::configError(L, "hl.window.minimize: 'action' must be a string (expected toggle/set/unset)");
+            }
+
+            const std::string_view a = lua_tostring(L, -1);
+            if (a == "toggle")
+                action = CA::TOGGLE_ACTION_TOGGLE;
+            else if (a == "set")
+                action = CA::TOGGLE_ACTION_ENABLE;
+            else if (a == "unset")
+                action = CA::TOGGLE_ACTION_DISABLE;
+            else {
+                lua_pop(L, 1);
+                return Internal::configError(L, "hl.window.minimize: invalid action \"{}\" (expected toggle/set/unset)", a);
+            }
+        }
+        lua_pop(L, 1);
+    } else if (!lua_isnoneornil(L, 1))
+        return Internal::configError(L, "hl.window.minimize: expected a table { action?, window? }");
+
+    lua_pushnumber(L, sc<int>(action));
+    Internal::pushWindowUpval(L, 1);
+    lua_pushcclosure(L, dsp_minimizeWindow, 2);
     return 1;
 }
 
@@ -1341,6 +1377,7 @@ void Internal::registerDispatcherBindings(lua_State* L) {
         Internal::setDispatcherFn(L, "kill", hlWindowKill, 1);
         Internal::setDispatcherFn(L, "signal", hlWindowSignal, 1);
         Internal::setDispatcherFn(L, "float", hlWindowFloat, 1);
+        Internal::setDispatcherFn(L, "minimize", hlWindowMinimize, 1);
         Internal::setDispatcherFn(L, "fullscreen", hlWindowFullscreen, 1);
         Internal::setDispatcherFn(L, "fullscreen_state", hlWindowFullscreenState, 1);
         Internal::setDispatcherFn(L, "pseudo", hlWindowPseudo, 1);

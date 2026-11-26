@@ -38,7 +38,10 @@ void CHyprXWaylandManager::activateSurface(SP<CWLSurfaceResource> pSurface, bool
     }
 
     if (activate) {
-        PWINDOW->backend().setMinimized(false);
+        if (PWINDOW->isMinimized())
+            PWINDOW->setMinimized(false);
+        else
+            PWINDOW->backend().setMinimized(false);
         PWINDOW->backend().restackToTop();
     }
 
@@ -47,10 +50,13 @@ void CHyprXWaylandManager::activateSurface(SP<CWLSurfaceResource> pSurface, bool
 
 void CHyprXWaylandManager::activateWindow(PHLWINDOW pWindow, bool activate) {
     if (activate) {
+        if (pWindow->isMinimized())
+            pWindow->setMinimized(false);
+        else
+            pWindow->backend().setMinimized(false);
+
         if (pWindow->backend().isX11())
             pWindow->sendWindowSize(true); // update xwayland output pos
-
-        pWindow->backend().setMinimized(false);
 
         if (!pWindow->backend().traits().overrideRedirect)
             pWindow->backend().restackToTop();

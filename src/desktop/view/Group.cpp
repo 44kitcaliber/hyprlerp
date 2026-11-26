@@ -7,6 +7,7 @@
 #include "../../layout/target/WindowGroupTarget.hpp"
 #include "../../layout/target/WindowTarget.hpp"
 #include "../../layout/target/Target.hpp"
+#include "../../layout/algorithm/Algorithm.hpp"
 #include "../../layout/space/Space.hpp"
 #include "../../layout/LayoutManager.hpp"
 #include "../../desktop/state/FocusState.hpp"
@@ -274,8 +275,32 @@ void CGroup::remove(PHLWINDOW w, Math::eDirection dir, eRemoveFromGroupReason re
         }
     }
 
-    if (!m_windows.empty())
+    if (!m_windows.empty()) {
+        std::optional<size_t> firstVisibleIdx;
+        for (size_t i = 0; i < m_windows.size(); ++i) {
+            if (const auto W = m_windows.at(i).lock(); W && !W->isMinimized()) {
+                firstVisibleIdx = i;
+                break;
+            }
+        }
+
+        if (const auto ALGO = !m_target->floating() && m_target->space() ? m_target->space()->algorithm() : nullptr) {
+            if (firstVisibleIdx) {
+                if (ALGO->hasMinimizedTarget(m_target)) {
+                    ALGO->setTargetMinimized(m_target, false);
+                    m_target->space()->recalculate();
+                }
+            } else if (!ALGO->hasMinimizedTarget(m_target)) {
+                ALGO->setTargetMinimized(m_target, true);
+                m_target->space()->recalculate();
+            }
+        }
+
+        if (firstVisibleIdx && m_windows.at(m_current).lock() && m_windows.at(m_current)->isMinimized())
+            m_current = *firstVisibleIdx;
+
         updateWindowVisibility();
+    }
 
     // do this here: otherwise the new current is hidden and workspace rules get wrong data
     if (!REMOVING_GROUP) {
@@ -301,15 +326,20 @@ void CGroup::remove(PHLWINDOW w, Math::eDirection dir, eRemoveFromGroupReason re
 void CGroup::moveCurrent(bool next) {
     size_t idx = m_current;
 
-    if (next) {
-        idx++;
-        if (idx >= m_windows.size())
-            idx = 0;
-    } else {
-        if (idx == 0)
-            idx = m_windows.size() - 1;
-        else
-            idx--;
+    for (size_t i = 0; i < m_windows.size(); ++i) {
+        if (next) {
+            idx++;
+            if (idx >= m_windows.size())
+                idx = 0;
+        } else {
+            if (idx == 0)
+                idx = m_windows.size() - 1;
+            else
+                idx--;
+        }
+
+        if (const auto W = m_windows.at(idx).lock(); W && !W->isMinimized())
+            break;
     }
 
     setCurrent(idx);

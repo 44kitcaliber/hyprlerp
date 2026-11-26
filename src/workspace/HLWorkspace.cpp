@@ -130,7 +130,7 @@ Workspace::CHLWorkspace::~CHLWorkspace() {
 
 PHLWINDOW Workspace::CHLWorkspace::getLastFocusedWindow() const {
     const auto LAST = m_focusTracker.last();
-    if (!validMapped(LAST) || LAST->m_workspace.get() != this)
+    if (!validMapped(LAST) || LAST->m_workspace.get() != this || LAST->isHidden())
         return nullptr;
 
     return LAST;

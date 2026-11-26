@@ -24,6 +24,13 @@ void CFadingOutState::add(SP<IFadeout> fadeout) {
     m_fadeouts.emplace_back(fadeout);
 }
 
+void CFadingOutState::remove(const IFadeout* fadeout) {
+    if (!fadeout)
+        return;
+
+    std::erase_if(m_fadeouts, [fadeout](const auto& f) { return !f || f.get() == fadeout; });
+}
+
 void CFadingOutState::cleanupForMonitor(PHLMONITOR monitor) {
     if (!monitor)
         return;

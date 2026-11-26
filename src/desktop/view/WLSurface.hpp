@@ -45,9 +45,10 @@ namespace Desktop::View {
         SP<IView>              view() const;
 
         // desktop components misc utils
-        std::optional<CBox>    getSurfaceBoxGlobal() const;
-        void                   appendConstraint(WP<CPointerConstraint> constraint);
-        SP<CPointerConstraint> constraint() const;
+        std::optional<CBox>     getSurfaceBoxGlobal() const;
+        std::optional<Vector2D> getSurfaceOriginGlobal() const;
+        void                    appendConstraint(WP<CPointerConstraint> constraint);
+        SP<CPointerConstraint>  constraint() const;
 
         // allow stretching. Useful for plugins.
         bool m_fillIgnoreSmall = false;

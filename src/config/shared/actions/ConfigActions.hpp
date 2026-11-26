@@ -40,6 +40,7 @@ namespace Config::Actions {
     ActionResult killWindow(std::optional<PHLWINDOW> window = std::nullopt /* Active */);
     ActionResult signalWindow(int sig, std::optional<PHLWINDOW> window = std::nullopt /* Active */);
     ActionResult floatWindow(eTogglableAction action, std::optional<PHLWINDOW> window = std::nullopt /* Active */);
+    ActionResult minimizeWindow(eTogglableAction action, std::optional<PHLWINDOW> window = std::nullopt /* Active */);
     ActionResult pseudoWindow(eTogglableAction action, std::optional<PHLWINDOW> window = std::nullopt /* Active */);
     ActionResult pinWindow(eTogglableAction action, std::optional<PHLWINDOW> window = std::nullopt /* Active */);
     ActionResult fullscreenWindow(Fullscreen::eFullscreenMode mode, bool layoutAware, std::optional<PHLWINDOW> window = std::nullopt /* Active */);

@@ -60,13 +60,17 @@ bool IFullscreenHandler::isFullscreen(SP<Layout::ITarget> target, const std::opt
 }
 
 bool IFullscreenHandler::hasFullscreen(const std::optional<bool> covering) {
-    return std::ranges::any_of(m_fsTargets, [&](const auto& e) { return (e.first && e.second.internal != FSMODE_NONE); });
+    return std::ranges::any_of(m_fsTargets, [&](const auto& e) {
+        const auto TARGET = e.first.lock();
+        return TARGET && e.second.internal != FSMODE_NONE && (!TARGET->window() || !TARGET->window()->isMinimized());
+    });
 }
 
 SP<Layout::ITarget> IFullscreenHandler::getFullscreen(const std::optional<bool> covering) {
     for (const auto& e : m_fsTargets) {
-        if (e.first && e.second.internal != FSMODE_NONE)
-            return e.first.lock();
+        const auto TARGET = e.first.lock();
+        if (TARGET && e.second.internal != FSMODE_NONE && (!TARGET->window() || !TARGET->window()->isMinimized()))
+            return TARGET;
     }
     return nullptr;
 }

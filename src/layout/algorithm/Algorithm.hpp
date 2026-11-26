@@ -31,6 +31,8 @@ namespace Layout {
         SP<ITarget>                   getNextCandidate(SP<ITarget> old);
 
         void                          setFloating(SP<ITarget> target, bool floating, bool reposition = false);
+        void                          setTargetMinimized(SP<ITarget> target, bool minimized);
+        bool                          hasMinimizedTarget(SP<ITarget> target) const;
 
         Config::ErrorResult           layoutMsg(const std::string_view& sv);
         std::optional<Vector2D>       predictSizeForNewTiledTarget();
@@ -62,6 +64,6 @@ namespace Layout {
         WP<CSpace>               m_space;
         WP<CAlgorithm>           m_self;
 
-        std::vector<WP<ITarget>> m_tiledTargets, m_floatingTargets;
+        std::vector<WP<ITarget>> m_tiledTargets, m_floatingTargets, m_minimizedTiledTargets;
     };
 }

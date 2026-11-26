@@ -17,6 +17,7 @@
 #include "../../desktop/view/window/WindowStateTracker.hpp"
 
 #include "../../event/EventBus.hpp"
+#include "../../animation/WorkspaceAnimationController.hpp"
 #include "../../output/Monitor.hpp"
 #include "../../render/Renderer.hpp"
 #include "../../debug/log/Logger.hpp"
@@ -418,6 +419,22 @@ void CFullscreenController::setFullscreenMode(const PHLWINDOW window, std::optio
     }
     if (context == FULLSCREEN_MUTATION_NORMAL && window->fullscreenPolicy().restoreClientMaximized() && getFullscreenModes(window).internal != FSMODE_FULLSCREEN)
         window->fullscreenPolicy().setRestoreClientMaximized(false);
+}
+
+void CFullscreenController::syncMinimizedMaximizedRestore(const PHLWINDOW window) {
+    if (!window || !window->m_workspace)
+        return;
+
+    window->m_ruleApplicator->propertiesChanged(Desktop::Rule::RULE_PROP_FULLSCREEN | Desktop::Rule::RULE_PROP_FULLSCREENSTATE_CLIENT |
+                                                Desktop::Rule::RULE_PROP_FULLSCREENSTATE_INTERNAL | Desktop::Rule::RULE_PROP_ON_WORKSPACE);
+
+    if (const auto FS_HANDLER = getFsHandler(window)) {
+        FS_HANDLER->setNoMembersAboveFullscreen();
+        FS_HANDLER->setTargetSizeAndPosition(window->windowTarget());
+    }
+
+    Animation::Workspace::setFullscreenFadeAnimation(window->m_workspace, Animation::Workspace::ANIMATION_TYPE_IN);
+    window->presentation().refreshValues();
 }
 
 void CFullscreenController::setWindowFullscreenModeInternal(const PHLWINDOW window, const eFullscreenMode mode, bool layoutAware, eFullscreenMutationContext context) {

@@ -19,6 +19,7 @@ namespace Desktop {
         const std::vector<SP<IFadeout>>& fadeouts() const;
 
         void                             add(SP<IFadeout> fadeout);
+        void                             remove(const IFadeout* fadeout);
         void                             cleanupForMonitor(PHLMONITOR monitor);
         void                             clear();
 

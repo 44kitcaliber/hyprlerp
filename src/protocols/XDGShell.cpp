@@ -174,6 +174,8 @@ CXDGToplevelResource::CXDGToplevelResource(SP<CXdgToplevel> resource_, SP<CXDGSu
         *p     = XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN;
         p      = sc<uint32_t*>(wl_array_add(&arr, sizeof(uint32_t)));
         *p     = XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE;
+        p      = sc<uint32_t*>(wl_array_add(&arr, sizeof(uint32_t)));
+        *p     = XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE;
         m_resource->sendWmCapabilities(&arr);
         wl_array_release(&arr);
     }
@@ -250,29 +252,21 @@ CXDGToplevelResource::CXDGToplevelResource(SP<CXdgToplevel> resource_, SP<CXDGSu
         m_events.sizeLimitsChanged.emit();
     });
 
-    auto configureIfMapped = [this] {
-        if (!m_owner || !m_owner->m_mapped)
-            return;
-
-        scheduleStateApplication();
-        m_owner->scheduleConfigure();
-    };
-
-    m_resource->setSetMaximized([this, configureIfMapped](CXdgToplevel* r) {
+    m_resource->setSetMaximized([this](CXdgToplevel* r) {
         m_state.requestsMaximize = true;
         m_events.stateChanged.emit();
         m_state.requestsMaximize.reset();
         configureIfMapped();
     });
 
-    m_resource->setUnsetMaximized([this, configureIfMapped](CXdgToplevel* r) {
+    m_resource->setUnsetMaximized([this](CXdgToplevel* r) {
         m_state.requestsMaximize = false;
         m_events.stateChanged.emit();
         m_state.requestsMaximize.reset();
         configureIfMapped();
     });
 
-    m_resource->setSetFullscreen([this, configureIfMapped](CXdgToplevel* r, wl_resource* output) {
+    m_resource->setSetFullscreen([this](CXdgToplevel* r, wl_resource* output) {
         if (output) {
             const auto OUTPUT = CWLOutputResource::fromResource(output);
             if (OUTPUT) {
@@ -289,7 +283,7 @@ CXDGToplevelResource::CXDGToplevelResource(SP<CXdgToplevel> resource_, SP<CXDGSu
         configureIfMapped();
     });
 
-    m_resource->setUnsetFullscreen([this, configureIfMapped](CXdgToplevel* r) {
+    m_resource->setUnsetFullscreen([this](CXdgToplevel* r) {
         m_state.requestsFullscreen = false;
         m_events.stateChanged.emit();
         m_state.requestsFullscreen.reset();
@@ -497,6 +491,14 @@ void CXDGToplevelResource::scheduleStateApplication() {
         return;
 
     m_stateUpdate = g_pEventLoopManager->doLaterLock([this] { applyPendingState(); });
+}
+
+void CXDGToplevelResource::configureIfMapped() {
+    if (!m_owner || !m_owner->m_mapped)
+        return;
+
+    scheduleStateApplication();
+    m_owner->scheduleConfigure();
 }
 
 void CXDGToplevelResource::applyPendingState() {

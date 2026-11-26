@@ -260,3 +260,23 @@ TEST_CASE(xdgMaximizeWhenMaximizedIsAnswered) {
     EXPECT(client->latestStates().contains("maximized"), true);
     EXPECT_CONTAINS(getFromSocket("/clients"), "fullscreen: 1");
 }
+
+TEST_CASE(minimizeByClientRequest) {
+    std::optional<CXdgStatesClient> client;
+    try {
+        client.emplace();
+    } catch (...) { FAIL_TEST("Failed to start xdg-states client"); }
+
+    EXPECT(client->fullLog().contains("caps:") && client->fullLog().contains("minimize"), true);
+    EXPECT_CONTAINS(getFromSocket("/clients"), "minimized: 0");
+
+    client->command("minimize");
+    auto CLIENTS = getFromSocket("/clients");
+    EXPECT_CONTAINS(CLIENTS, "minimized: 1");
+    EXPECT_CONTAINS(CLIENTS, "mapped: 1");
+    EXPECT_NOT(CLIENTS.contains("special:"), true); // not parked on a special workspace
+
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:xdg-states' })"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    EXPECT_CONTAINS(getFromSocket("/clients"), "minimized: 0");
+}

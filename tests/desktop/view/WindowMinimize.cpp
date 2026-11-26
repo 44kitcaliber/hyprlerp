@@ -1,0 +1,607 @@
+#include <includes.hpp>
+#include <gtest/gtest.h>
+#include <sys/socket.h>
+
+#define private public
+#include <desktop/view/window/Window.hpp>
+#undef private
+
+#include <Compositor.hpp>
+#include <animation/AnimationManager.hpp>
+#include <config/ConfigValue.hpp>
+#include <config/lua/ConfigManager.hpp>
+#include <config/shared/animation/AnimationTree.hpp>
+#include <config/shared/inotify/ConfigWatcher.hpp>
+#include <config/shared/workspace/WorkspaceRuleManager.hpp>
+#include <desktop/state/FocusState.hpp>
+#include <desktop/state/GlobalWindowController.hpp>
+#include <desktop/state/WindowState.hpp>
+#include <desktop/view/WLSurface.hpp>
+#include <desktop/view/window/WindowBackend.hpp>
+#include <event/EventBus.hpp>
+#include <layout/LayoutManager.hpp>
+#include <layout/target/Target.hpp>
+#include <managers/SeatManager.hpp>
+#include <managers/SessionLockManager.hpp>
+#include <managers/eventLoop/EventLoopManager.hpp>
+#include <managers/input/InputManager.hpp>
+#include <output/Monitor.hpp>
+#include <pointer/PointerManager.hpp>
+#include <protocols/CursorShape.hpp>
+#include <protocols/IdleInhibit.hpp>
+#include <protocols/IdleNotify.hpp>
+#include <protocols/InputMethodV2.hpp>
+#include <protocols/PresentationTime.hpp>
+#include <protocols/SessionLock.hpp>
+#include <protocols/TextInputV1.hpp>
+#include <protocols/TextInputV3.hpp>
+#include <protocols/VirtualKeyboard.hpp>
+#include <protocols/VirtualPointer.hpp>
+#include <protocols/XDGShell.hpp>
+#include <protocols/core/Compositor.hpp>
+#include <protocols/core/Seat.hpp>
+#include <render/ElementRenderer.hpp>
+#include <render/Renderer.hpp>
+#include <render/decorations/DecorationPositioner.hpp>
+#include <workspace/RegularWorkspace.hpp>
+
+using namespace Desktop::View;
+using namespace Hyprutils::OS;
+using namespace Render;
+
+namespace {
+    class CMinimizeTestOutput : public Aquamarine::IOutput {
+      public:
+        bool commit() override {
+            return false;
+        }
+        bool test() override {
+            return false;
+        }
+        SP<Aquamarine::IBackendImplementation> getBackend() override {
+            return nullptr;
+        }
+        std::vector<SDRMFormat> getRenderFormats() override {
+            return {};
+        }
+        bool pendingPageFlip() override {
+            return false;
+        }
+        bool pendingIdleFrame() override {
+            return false;
+        }
+    };
+
+    class CMinimizeTestBackend : public IWindowBackend {
+      public:
+        explicit CMinimizeTestBackend(eBackendType backendType = eBackendType::WINDOW_BACKEND_WAYLAND, SP<CWLSurfaceResource> surf = nullptr) :
+            m_type(backendType), m_surface(std::move(surf)) {}
+
+        bool valid() const override {
+            return true;
+        }
+        bool isMapped() const override {
+            return m_mapped;
+        }
+        eBackendType type() const override {
+            return m_type;
+        }
+        pid_t pid() const override {
+            return 4242;
+        }
+        SP<CWLSurfaceResource> surface() const override {
+            return m_surface;
+        }
+        PHLWINDOW parent() const override {
+            return nullptr;
+        }
+        SBackendClientID clientID() const override {
+            return {.type = m_type, .id = 1};
+        }
+        bool initialCommit() const override {
+            return false;
+        }
+        bool clientDecorated() const override {
+            return false;
+        }
+        bool hasPendingResize() const override {
+            return false;
+        }
+        SClientGeometry geometry() const override {
+            return {};
+        }
+        SGeometryHints geometryHints(eBackendState) const override {
+            return {};
+        }
+        SBackendMetadata metadata() const override {
+            return {};
+        }
+        SBackendTraits traits() const override {
+            return {};
+        }
+        double surfaceScale() const override {
+            return 1.0;
+        }
+        Vector2D reportedSize() const override {
+            return {400, 300};
+        }
+        CBox clientToLogical(const CBox& box, PHLMONITOR) const override {
+            return box;
+        }
+        CBox logicalToClient(const CBox& box, PHLMONITOR) const override {
+            return box;
+        }
+        Vector2D surfaceLocalToBuffer(const Vector2D& local) const override {
+            return local;
+        }
+        Vector2D bufferToSurfaceLocal(const Vector2D& buffer) const override {
+            return buffer;
+        }
+        void configure(const CBox&, PHLMONITOR, bool) override {}
+        void acknowledgeConfigure(const CBox&) override {}
+        void setActive(bool) override {}
+        void setFullscreen(bool) override {}
+        void setMaximized(bool) override {}
+        void setTiled(bool) override {}
+        void setResizing(bool) override {}
+        bool setSuspended(bool suspended) override {
+            m_suspended = suspended;
+            return true;
+        }
+        void setMinimized(bool minimized) override {
+            m_minimizedCalls.push_back(minimized);
+        }
+        void                   restackToTop() override {}
+        void                   close() override {}
+        void                   ping() override {}
+        void                   attach(PHLWINDOWREF) override {}
+
+        eBackendType           m_type      = eBackendType::WINDOW_BACKEND_WAYLAND;
+        bool                   m_mapped    = true;
+        bool                   m_suspended = false;
+        SP<CWLSurfaceResource> m_surface;
+        std::vector<bool>      m_minimizedCalls;
+    };
+
+    class CMinimizeTestElementRenderer : public IElementRenderer {
+      private:
+        void draw(CRenderContext&, WP<CBorderPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CClearPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CFramebufferElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CPreBlurElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CRectPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CShadowPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CInnerGlowPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CTexPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CTextureMatteElement>, const CRegion&) override {}
+    };
+
+    class CMinimizeTestRenderer : public IHyprRenderer {
+      public:
+        CMinimizeTestRenderer() : m_elements(makeUnique<CMinimizeTestElementRenderer>()) {}
+
+        eType type() override {
+            return RT_GL;
+        }
+        SRenderResult endRender(const std::function<void()>&) override {
+            return {};
+        }
+        SP<ITexture> renderText(const std::string&, CHyprColor, int, bool, const std::string&, int, int) override {
+            return nullptr;
+        }
+        UP<ISyncFDManager> createSyncFDManager() override {
+            return nullptr;
+        }
+        WP<IElementRenderer> elementRenderer() override {
+            return m_elements;
+        }
+        SP<ITexture> createStencilTexture(int, int) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(bool) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(uint32_t, uint8_t*, uint32_t, const Vector2D&, bool, bool) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(const Aquamarine::SDMABUFAttrs&, bool) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(int, int, unsigned char*) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(cairo_surface_t*) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(std::span<const float>, size_t) override {
+            return nullptr;
+        }
+        bool explicitSyncSupported() override {
+            return false;
+        }
+        bool fp16Supported() override {
+            return false;
+        }
+        std::vector<SDRMFormat> getDRMFormats() override {
+            return {};
+        }
+        std::vector<uint64_t> getDRMFormatModifiers(DRMFormat) override {
+            return {};
+        }
+        SP<IFramebuffer> createFB(const std::string&) override {
+            return nullptr;
+        }
+        void             disableScissor() override {}
+        void             blend(bool) override {}
+        void             drawShadow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, float, const SWindowRenderPresentation&) override {}
+        void             drawShadow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float,
+                                    const SWindowRenderPresentation&) override {}
+        void             drawGlow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, float) override {}
+        void             drawGlow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float) override {}
+        void             setViewport(int, int, int, int) override {}
+        SP<IFramebuffer> blurFramebuffer(CRenderContext&, SP<IFramebuffer>, float, const CRegion&, const SBlurContext&) override {
+            return nullptr;
+        }
+        void refreshBlurProvider() override {}
+        void expandBlurDamage(CRegion&, float) const override {}
+        bool blurProviderIsAnimated(CRenderContext&) const override {
+            return false;
+        }
+        bool blurProviderRequiresLiveBlur() const override {
+            return false;
+        }
+        bool reloadShaders(const std::string&) override {
+            return false;
+        }
+        void              renderOffToMain(CRenderContext&, SP<IFramebuffer>) override {}
+        SP<IRenderbuffer> getOrCreateRenderbufferInternal(SP<Aquamarine::IBuffer>, uint32_t) override {
+            return nullptr;
+        }
+        bool initRenderBuffer(CRenderContext&, SP<Aquamarine::IBuffer>, uint32_t) override {
+            return false;
+        }
+        bool beginRenderInternal(CRenderContext&, PHLMONITOR, CRegion&, bool) override {
+            return false;
+        }
+        bool beginFullFakeRenderInternal(CRenderContext&, PHLMONITOR, CRegion&, SP<IFramebuffer>, bool) override {
+            return false;
+        }
+
+        UP<CMinimizeTestElementRenderer> m_elements;
+    };
+
+    class CWindowMinimizeTest : public ::testing::Test {
+      protected:
+        void SetUp() override {
+            m_display.reset(wl_display_create());
+            ASSERT_TRUE(m_display);
+            std::array<int, 2> sockets = {-1, -1};
+            ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets.data()), 0);
+            CFileDescriptor server{sockets[0]};
+            m_socket = CFileDescriptor{sockets[1]};
+            m_client = wl_client_create(m_display.get(), server.get());
+            ASSERT_NE(m_client, nullptr);
+            server.take();
+
+            m_previousCompositor      = std::move(g_pCompositor);
+            m_previousEventLoop       = std::move(g_pEventLoopManager);
+            m_previousRenderer        = std::move(g_pHyprRenderer);
+            m_previousDecoPositioner  = std::move(g_pDecorationPositioner);
+            m_previousWindows         = std::move(Desktop::windowState());
+            m_previousEventBus        = std::move(Event::bus());
+            m_previousWatcher         = std::move(Config::watcher());
+            m_previousConfig          = std::move(Config::mgr());
+            m_previousAnimations      = std::move(Animation::mgr());
+            m_previousTree            = std::move(Config::animationTree());
+            m_previousWorkspaceRules  = std::move(Config::workspaceRuleMgr());
+            m_previousLayout          = std::move(g_layoutManager);
+            m_previousSeatMgr         = std::move(g_pSeatManager);
+            m_previousInputMgr        = std::move(g_pInputManager);
+            m_previousSessionLockMgr  = std::move(g_pSessionLockManager);
+            m_previousSeat            = std::move(PROTO::seat);
+            m_previousCursorShape     = std::move(PROTO::cursorShape);
+            m_previousIdleInhibit     = std::move(PROTO::idleInhibit);
+            m_previousIdle            = std::move(PROTO::idle);
+            m_previousSessionLock     = std::move(PROTO::sessionLock);
+            m_previousVirtualKeyboard = std::move(PROTO::virtualKeyboard);
+            m_previousVirtualPointer  = std::move(PROTO::virtualPointer);
+            m_previousTextInputV1     = std::move(PROTO::textInputV1);
+            m_previousTextInputV3     = std::move(PROTO::textInputV3);
+            m_previousIme             = std::move(PROTO::ime);
+            m_previousPresentation    = std::move(PROTO::presentation);
+            m_previousCoreCompositor  = std::move(PROTO::compositor);
+            m_previousXdgShell        = std::move(PROTO::xdgShell);
+            m_installedGlobals        = true;
+
+            Event::bus()                      = makeUnique<Event::CEventBus>();
+            m_previousPointerMgr              = std::move(Pointer::mgr());
+            Desktop::windowState()            = makeUnique<Desktop::CWindowState>();
+            g_pCompositor                     = makeUnique<CCompositor>(true);
+            g_pCompositor->m_wlDisplay        = m_display.get();
+            g_pCompositor->m_wlEventLoop      = wl_display_get_event_loop(m_display.get());
+            g_pCompositor->m_drm.fd           = -1;
+            g_pCompositor->m_drmRenderNode.fd = -1;
+            g_pCompositor->m_instancePath     = std::string(128, 'x');
+            Aquamarine::SBackendImplementationOptions backendOpts;
+            backendOpts.backendType    = Aquamarine::AQ_BACKEND_NULL;
+            g_pCompositor->m_aqBackend = Aquamarine::CBackend::create({backendOpts}, Aquamarine::SBackendOptions{});
+            ASSERT_TRUE(g_pCompositor->m_aqBackend);
+            g_pEventLoopManager = makeUnique<CEventLoopManager>(m_display.get(), g_pCompositor->m_wlEventLoop);
+            Config::watcher()   = makeUnique<Config::CConfigWatcher>();
+            Config::mgr()       = makeUnique<Config::Lua::CConfigManager>();
+            CConfigValueBase::flushCaches();
+            Animation::mgr()           = makeUnique<Animation::CHyprAnimationManager>();
+            Config::animationTree()    = makeUnique<Config::CAnimationTreeController>();
+            Config::workspaceRuleMgr() = makeUnique<Config::CWorkspaceRuleManager>();
+            g_layoutManager            = makeUnique<Layout::CLayoutManager>();
+            g_pDecorationPositioner    = makeUnique<CDecorationPositioner>();
+            g_pHyprRenderer            = makeUnique<CMinimizeTestRenderer>();
+            if (g_pHyprRenderer->m_cursorTicker)
+                wl_event_source_timer_update(g_pHyprRenderer->m_cursorTicker, 0);
+
+            PROTO::presentation    = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "win-min-presentation");
+            PROTO::compositor      = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "win-min-compositor");
+            PROTO::xdgShell        = makeUnique<CXDGShellProtocol>(&xdg_wm_base_interface, 6, "win-min-xdg");
+            PROTO::seat            = makeUnique<CWLSeatProtocol>(&wl_seat_interface, 9, "win-min-seat");
+            PROTO::cursorShape     = makeUnique<CCursorShapeProtocol>(&wp_cursor_shape_manager_v1_interface, 2, "win-min-cursor-shape");
+            PROTO::idleInhibit     = makeUnique<CIdleInhibitProtocol>(&zwp_idle_inhibit_manager_v1_interface, 1, "win-min-idle-inhibit");
+            PROTO::idle            = makeUnique<CIdleNotifyProtocol>(&ext_idle_notifier_v1_interface, 2, "win-min-idle");
+            PROTO::sessionLock     = makeUnique<CSessionLockProtocol>(&ext_session_lock_manager_v1_interface, 1, "win-min-session-lock");
+            PROTO::virtualKeyboard = makeUnique<CVirtualKeyboardProtocol>(&zwp_virtual_keyboard_manager_v1_interface, 1, "win-min-vkb");
+            PROTO::virtualPointer  = makeUnique<CVirtualPointerProtocol>(&zwlr_virtual_pointer_manager_v1_interface, 2, "win-min-vp");
+            PROTO::textInputV1     = makeUnique<CTextInputV1Protocol>(&zwp_text_input_manager_v1_interface, 1, "win-min-ti1");
+            PROTO::textInputV3     = makeUnique<CTextInputV3Protocol>(&zwp_text_input_manager_v3_interface, 1, "win-min-ti3");
+            PROTO::ime             = makeUnique<CInputMethodV2Protocol>(&zwp_input_method_manager_v2_interface, 1, "win-min-ime");
+
+            g_pSeatManager        = makeUnique<CSeatManager>();
+            g_pInputManager       = makeUnique<CInputManager>();
+            g_pSessionLockManager = makeUnique<CSessionLockManager>();
+            Pointer::mgr()        = makeUnique<Pointer::CPointerManager>();
+
+            auto output            = makeShared<CMinimizeTestOutput>();
+            output->name           = "min-test-mon";
+            m_monitor              = makeShared<Monitor::CMonitor>(output);
+            m_monitor->m_self      = m_monitor;
+            m_monitor->m_position  = {100, 50};
+            m_monitor->m_size      = {1920, 1080};
+            m_monitor->m_pixelSize = m_monitor->m_transformedSize = {1920, 1080};
+            m_monitor->m_reservedArea                             = {40, 20, 30, 10};
+
+            m_workspace = Workspace::CRegularWorkspace::create(Workspace::SWorkspaceNumberedID{1}, m_monitor, "1");
+            ASSERT_TRUE(m_workspace);
+            m_workspace->setVisible(true);
+        }
+
+        void TearDown() override {
+            m_windows.clear();
+            m_workspace.reset();
+            m_monitor.reset();
+            if (m_display)
+                wl_display_destroy_clients(m_display.get());
+            if (!m_installedGlobals)
+                return;
+
+            Pointer::mgr()             = std::move(m_previousPointerMgr);
+            g_pSessionLockManager      = std::move(m_previousSessionLockMgr);
+            g_pInputManager            = std::move(m_previousInputMgr);
+            g_pSeatManager             = std::move(m_previousSeatMgr);
+            PROTO::ime                 = std::move(m_previousIme);
+            PROTO::textInputV3         = std::move(m_previousTextInputV3);
+            PROTO::textInputV1         = std::move(m_previousTextInputV1);
+            PROTO::virtualPointer      = std::move(m_previousVirtualPointer);
+            PROTO::virtualKeyboard     = std::move(m_previousVirtualKeyboard);
+            PROTO::sessionLock         = std::move(m_previousSessionLock);
+            PROTO::idle                = std::move(m_previousIdle);
+            PROTO::idleInhibit         = std::move(m_previousIdleInhibit);
+            PROTO::cursorShape         = std::move(m_previousCursorShape);
+            PROTO::seat                = std::move(m_previousSeat);
+            PROTO::xdgShell            = std::move(m_previousXdgShell);
+            PROTO::compositor          = std::move(m_previousCoreCompositor);
+            PROTO::presentation        = std::move(m_previousPresentation);
+            g_layoutManager            = std::move(m_previousLayout);
+            Config::workspaceRuleMgr() = std::move(m_previousWorkspaceRules);
+            g_pDecorationPositioner    = std::move(m_previousDecoPositioner);
+            g_pHyprRenderer            = std::move(m_previousRenderer);
+            Animation::mgr()           = std::move(m_previousAnimations);
+            Config::animationTree()    = std::move(m_previousTree);
+            Config::mgr()              = std::move(m_previousConfig);
+            Config::watcher()          = std::move(m_previousWatcher);
+            if (Config::mgr())
+                CConfigValueBase::flushCaches();
+            g_pEventLoopManager    = std::move(m_previousEventLoop);
+            g_pCompositor          = std::move(m_previousCompositor);
+            Desktop::windowState() = std::move(m_previousWindows);
+            Event::bus()           = std::move(m_previousEventBus);
+        }
+
+        SP<CWLSurfaceResource> createSurface() {
+            auto surf    = makeShared<CWLSurfaceResource>(makeShared<CWlSurface>(m_client, 6, m_nextID++));
+            surf->m_self = surf;
+            return surf;
+        }
+
+        PHLWINDOW createTestWindow(eBackendType type, CMinimizeTestBackend** outBackend = nullptr, SP<CWLSurfaceResource> surf = nullptr) {
+            auto  backendPtr = makeUnique<CMinimizeTestBackend>(type, std::move(surf));
+            auto* raw        = backendPtr.get();
+            auto  win        = CWindow::create(std::move(backendPtr));
+            Desktop::windowState()->removeSafe(win);
+            win->m_isMapped  = true;
+            win->m_workspace = m_workspace;
+            win->m_monitor   = m_monitor;
+            m_windows.emplace_back(win);
+            if (outBackend)
+                *outBackend = raw;
+            return win;
+        }
+
+        std::unique_ptr<wl_display, decltype(&wl_display_destroy)> m_display{nullptr, wl_display_destroy};
+        CFileDescriptor                                            m_socket;
+        wl_client*                                                 m_client = nullptr;
+        uint32_t                                                   m_nextID = 2;
+        PHLMONITOR                                                 m_monitor;
+        PHLWORKSPACE                                               m_workspace;
+        std::vector<PHLWINDOW>                                     m_windows;
+
+        bool                                                       m_installedGlobals = false;
+        UP<CCompositor>                                            m_previousCompositor;
+        UP<CEventLoopManager>                                      m_previousEventLoop;
+        UP<IHyprRenderer>                                          m_previousRenderer;
+        UP<CDecorationPositioner>                                  m_previousDecoPositioner;
+        UP<Desktop::CWindowState>                                  m_previousWindows;
+        UP<Event::CEventBus>                                       m_previousEventBus;
+        UP<Config::CConfigWatcher>                                 m_previousWatcher;
+        UP<Config::IConfigManager>                                 m_previousConfig;
+        UP<Animation::CHyprAnimationManager>                       m_previousAnimations;
+        UP<Config::CAnimationTreeController>                       m_previousTree;
+        UP<Config::CWorkspaceRuleManager>                          m_previousWorkspaceRules;
+        UP<Layout::CLayoutManager>                                 m_previousLayout;
+        UP<CSeatManager>                                           m_previousSeatMgr;
+        UP<CInputManager>                                          m_previousInputMgr;
+        UP<CSessionLockManager>                                    m_previousSessionLockMgr;
+        UP<Pointer::CPointerManager>                               m_previousPointerMgr;
+        UP<CWLSeatProtocol>                                        m_previousSeat;
+        UP<CCursorShapeProtocol>                                   m_previousCursorShape;
+        UP<CIdleInhibitProtocol>                                   m_previousIdleInhibit;
+        UP<CIdleNotifyProtocol>                                    m_previousIdle;
+        UP<CSessionLockProtocol>                                   m_previousSessionLock;
+        UP<CVirtualKeyboardProtocol>                               m_previousVirtualKeyboard;
+        UP<CVirtualPointerProtocol>                                m_previousVirtualPointer;
+        UP<CTextInputV1Protocol>                                   m_previousTextInputV1;
+        UP<CTextInputV3Protocol>                                   m_previousTextInputV3;
+        UP<CInputMethodV2Protocol>                                 m_previousIme;
+        UP<CPresentationProtocol>                                  m_previousPresentation;
+        UP<CWLCompositorProtocol>                                  m_previousCoreCompositor;
+        UP<CXDGShellProtocol>                                      m_previousXdgShell;
+    };
+}
+
+TEST_F(CWindowMinimizeTest, MinimizeTargetBoxNullMonitorReturnsEmpty) {
+    auto win = createTestWindow(eBackendType::WINDOW_BACKEND_WAYLAND);
+    win->m_monitor.reset();
+
+    const CBox BOX = win->minimizeTargetBox();
+    EXPECT_TRUE(BOX.empty());
+    EXPECT_EQ(BOX, CBox(0, 0, 0, 0));
+}
+
+TEST_F(CWindowMinimizeTest, MinimizeTargetBoxFallbackAndNonPositiveReset) {
+    auto win = createTestWindow(eBackendType::WINDOW_BACKEND_WAYLAND);
+
+    // Work area is {140, 70, 1850, 1050} (logicalBox {100, 50, 1920, 1080} minus {left=40, top=20, right=30, bottom=10}).
+    const auto AREA = m_monitor->logicalBoxMinusReserved();
+    const CBox WANT{AREA.x + (AREA.w - 64.0) / 2.0, AREA.y + AREA.h - 32.0, 64.0, 32.0};
+    EXPECT_EQ(win->minimizeTargetBox(), WANT);
+
+    auto dockSurf = createSurface();
+    auto dockWin  = createTestWindow(eBackendType::WINDOW_BACKEND_WAYLAND, nullptr, dockSurf);
+    dockWin->positionAnimation()->setValueAndWarp({300, 900});
+    dockWin->sizeAnimation()->setValueAndWarp({200, 80});
+
+    // Valid rectangle overrides fallback.
+    win->setMinimizeRectangle(dockSurf, {10, 20, 30, 15});
+    EXPECT_EQ(win->minimizeTargetBox(), CBox(310, 920, 30, 15));
+
+    // Zero or negative width/height clears stored rectangle and restores fallback.
+    win->setMinimizeRectangle(dockSurf, {10, 20, 0, 15});
+    EXPECT_EQ(win->minimizeTargetBox(), WANT);
+
+    win->setMinimizeRectangle(dockSurf, {10, 20, 30, 15});
+    EXPECT_EQ(win->minimizeTargetBox(), CBox(310, 920, 30, 15));
+    win->setMinimizeRectangle(dockSurf, {10, 20, -5, 15});
+    EXPECT_EQ(win->minimizeTargetBox(), WANT);
+
+    win->setMinimizeRectangle(dockSurf, {10, 20, 30, 0});
+    EXPECT_EQ(win->minimizeTargetBox(), WANT);
+
+    win->setMinimizeRectangle(dockSurf, {10, 20, 30, -1});
+    EXPECT_EQ(win->minimizeTargetBox(), WANT);
+
+    // Null surface also clears stored rectangle.
+    win->setMinimizeRectangle(dockSurf, {10, 20, 30, 15});
+    win->setMinimizeRectangle(nullptr, {10, 20, 30, 15});
+    EXPECT_EQ(win->minimizeTargetBox(), WANT);
+}
+
+TEST_F(CWindowMinimizeTest, MinimizeTargetBoxClampsToMonitorAndCachesUnmappedOrigin) {
+    auto win      = createTestWindow(eBackendType::WINDOW_BACKEND_WAYLAND);
+    auto dockSurf = createSurface();
+    auto dockWin  = createTestWindow(eBackendType::WINDOW_BACKEND_WAYLAND, nullptr, dockSurf);
+    dockWin->positionAnimation()->setValueAndWarp({200, 100});
+    dockWin->sizeAnimation()->setValueAndWarp({200, 80});
+
+    const auto MON = m_monitor->logicalBox(); // {100, 50, 1920, 1080}
+
+    // Below and right of monitor: clamped to bottom-right inside monitor.
+    win->setMinimizeRectangle(dockSurf, {5000, 5000, 40, 25});
+    EXPECT_EQ(win->minimizeTargetBox(), CBox(MON.x + MON.w - 40, MON.y + MON.h - 25, 40, 25));
+
+    // Above and left of monitor: clamped to top-left inside monitor.
+    win->setMinimizeRectangle(dockSurf, {-500, -500, 40, 25});
+    EXPECT_EQ(win->minimizeTargetBox(), CBox(MON.x, MON.y, 40, 25));
+
+    // Larger than monitor: clamped to monitor dimensions at monitor origin.
+    win->setMinimizeRectangle(dockSurf, {50, 50, 3000, 2000});
+    EXPECT_EQ(win->minimizeTargetBox(), MON);
+
+    // Cached global box survives dock surface unmap.
+    win->setMinimizeRectangle(dockSurf, {10, 20, 30, 15});
+    EXPECT_EQ(win->minimizeTargetBox(), CBox(210, 120, 30, 15));
+    dockWin->m_isMapped = false;
+    EXPECT_EQ(win->minimizeTargetBox(), CBox(210, 120, 30, 15));
+}
+
+TEST_F(CWindowMinimizeTest, X11OnUpdateStateAndSetMinimizedRoundTrip) {
+    CMinimizeTestBackend* backend = nullptr;
+    auto                  win     = createTestWindow(eBackendType::WINDOW_BACKEND_X11, &backend);
+    ASSERT_NE(backend, nullptr);
+    win->m_monitor.reset();
+
+    std::vector<std::pair<PHLWINDOW, bool>> events;
+    auto                                    listener = Event::bus()->m_events.window.minimize.listen([&events](PHLWINDOW w, bool minimized) { events.emplace_back(w, minimized); });
+
+    // Unmapped guard: state request while unmapped is a no-op.
+    win->m_isMapped = false;
+    backend->m_events.stateRequest.emit({.minimized = true});
+    EXPECT_FALSE(win->isMinimized());
+    EXPECT_TRUE(backend->m_minimizedCalls.empty());
+    EXPECT_TRUE(events.empty());
+
+    // Mapped X11 iconify request drives CWindow::setMinimized(true), updates isHidden, and syncs backend.
+    win->m_isMapped = true;
+    backend->m_events.stateRequest.emit({.minimized = true});
+    EXPECT_TRUE(win->isMinimized());
+    EXPECT_TRUE(win->isHidden());
+    EXPECT_TRUE(backend->m_suspended);
+    ASSERT_EQ(backend->m_minimizedCalls.size(), 1U);
+    EXPECT_TRUE(backend->m_minimizedCalls[0]);
+    ASSERT_EQ(events.size(), 1U);
+    EXPECT_EQ(events[0].first, win);
+    EXPECT_TRUE(events[0].second);
+
+    // Duplicate minimize request is idempotent.
+    backend->m_events.stateRequest.emit({.minimized = true});
+    EXPECT_EQ(backend->m_minimizedCalls.size(), 1U);
+    EXPECT_EQ(events.size(), 1U);
+
+    // NormalState / _NET_WM_STATE_HIDDEN removal restores and syncs backend.
+    backend->m_events.stateRequest.emit({.minimized = false});
+    EXPECT_FALSE(win->isMinimized());
+    EXPECT_FALSE(win->isHidden());
+    EXPECT_FALSE(backend->m_suspended);
+    ASSERT_EQ(backend->m_minimizedCalls.size(), 2U);
+    EXPECT_FALSE(backend->m_minimizedCalls[1]);
+    ASSERT_EQ(events.size(), 2U);
+    EXPECT_EQ(events[1].first, win);
+    EXPECT_FALSE(events[1].second);
+
+    // Activating a minimized X11 window (e.g. _NET_ACTIVE_WINDOW) unminimizes it and syncs backend.
+    backend->m_events.stateRequest.emit({.minimized = true});
+    EXPECT_TRUE(win->isMinimized());
+    win->activate(true);
+    EXPECT_FALSE(win->isMinimized());
+    ASSERT_EQ(events.size(), 4U);
+    EXPECT_TRUE(events[2].second);
+    EXPECT_FALSE(events[3].second);
+    ASSERT_GE(backend->m_minimizedCalls.size(), 4U);
+    EXPECT_FALSE(backend->m_minimizedCalls.back());
+}

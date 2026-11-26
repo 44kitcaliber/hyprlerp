@@ -3626,7 +3626,7 @@ void IHyprRenderer::renderFadeouts(CRenderContext& ctx, PHLMONITOR monitor, Desk
 
     std::vector<SP<Desktop::IFadeout>> fadeouts;
     for (auto const& fadeout : Desktop::fadingOutState()->fadeouts()) {
-        if (!fadeout || fadeout->monitor() != monitor)
+        if (!fadeout || fadeout->monitor() != monitor || fadeout->done())
             continue;
 
         const auto SOURCE = fadeout->source();

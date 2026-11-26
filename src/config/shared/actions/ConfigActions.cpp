@@ -267,6 +267,23 @@ ActionResult Actions::floatWindow(eTogglableAction action, std::optional<PHLWIND
     return {};
 }
 
+ActionResult Actions::minimizeWindow(eTogglableAction action, std::optional<PHLWINDOW> w) {
+    auto window = xtract(w);
+    if (!window)
+        return {};
+
+    bool wantMinimize = false;
+    switch (action) {
+        case TOGGLE_ACTION_TOGGLE: wantMinimize = !window->isMinimized(); break;
+        case TOGGLE_ACTION_ENABLE: wantMinimize = true; break;
+        case TOGGLE_ACTION_DISABLE: wantMinimize = false; break;
+    }
+
+    window->setMinimized(wantMinimize);
+
+    return {};
+}
+
 ActionResult Actions::pseudoWindow(eTogglableAction action, std::optional<PHLWINDOW> w) {
     auto window = xtract(w);
     if (!window)
@@ -542,6 +559,9 @@ ActionResult Actions::focus(PHLWINDOW window) {
     const auto PWORKSPACE = window->m_workspace;
     if (!PWORKSPACE)
         return actionError("Window has no workspace", eActionErrorLevel::WARNING, eActionErrorCode::INVALID_STATE);
+
+    if (window->isMinimized())
+        window->setMinimized(false);
 
     auto constraintGuard = g_pInputManager->pointerConstraints().suspend();
 

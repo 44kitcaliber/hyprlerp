@@ -1,4 +1,5 @@
 #include "WindowFadeout.hpp"
+#include "FadingOutState.hpp"
 #include "WindowState.hpp"
 #include "../view/window/Window.hpp"
 #include "../view/window/WindowPresentation.hpp"
@@ -49,8 +50,9 @@ static void damageWeakFadeout(WP<T> fadeout) {
         damageFadeoutMonitor(FADEOUT->monitor());
 }
 
-SP<CWindowFadeout> CWindowFadeout::create(PHLWINDOW window, SP<Render::IFramebuffer> snapshot, float sourceAlpha, SP<Render::IFramebuffer> workspaceSnapshot) {
-    static auto PBLURXRAY = CConfigValue<Config::INTEGER>("decoration:blur:xray");
+SP<CWindowFadeout> CWindowFadeout::createBase(PHLWINDOW window, SP<Render::IFramebuffer> snapshot, SP<Render::IFramebuffer> workspaceSnapshot, std::optional<CBox> sourceBox) {
+    static auto PBLURXRAY  = CConfigValue<Config::INTEGER>("decoration:blur:xray");
+    static auto PDIMAROUND = CConfigValue<Config::FLOAT>("decoration:dim_around");
 
     if (!window || (!snapshot && !workspaceSnapshot))
         return nullptr;
@@ -59,14 +61,15 @@ SP<CWindowFadeout> CWindowFadeout::create(PHLWINDOW window, SP<Render::IFramebuf
     if (!MONITOR)
         return nullptr;
 
-    auto fadeout                    = SP<CWindowFadeout>(new CWindowFadeout());
+    const auto SNAPSHOT_BOX         = sourceBox.value_or(window->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT));
+    auto       fadeout              = SP<CWindowFadeout>(new CWindowFadeout());
     fadeout->m_monitor              = MONITOR;
     fadeout->m_workspace            = window->m_workspace;
     fadeout->m_framebuffer          = snapshot;
     fadeout->m_workspaceFramebuffer = workspaceSnapshot;
     fadeout->m_zIndex               = windowZIndex(window);
-    fadeout->m_sourcePos            = window->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) - MONITOR->m_position;
-    fadeout->m_sourceSize           = window->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+    fadeout->m_sourcePos            = SNAPSHOT_BOX.pos() - MONITOR->m_position;
+    fadeout->m_sourceSize           = SNAPSHOT_BOX.size();
     fadeout->m_source               = {
         .type          = eFadeoutSource::WINDOW,
         .workspace     = window->m_workspace,
@@ -81,9 +84,23 @@ SP<CWindowFadeout> CWindowFadeout::create(PHLWINDOW window, SP<Render::IFramebuf
     fadeout->m_blur          = shouldBlurWindow(window);
     fadeout->m_blurXray      = window->m_ruleApplicator->xray().valueOr(*PBLURXRAY != 0);
 
-    static auto PDIMAROUND = CConfigValue<Config::FLOAT>("decoration:dim_around");
     if (*PDIMAROUND && window->m_ruleApplicator->dimAround().valueOrDefault())
         fadeout->m_effects.dimAroundAlpha = *PDIMAROUND;
+
+    return fadeout;
+}
+
+static void attachFadeoutDamageCallbacks(const SP<CWindowFadeout>& fadeout, PHLANIMVAR<Vector2D>& pos, PHLANIMVAR<Vector2D>& size, PHLANIMVAR<float>& alpha) {
+    const WP<CWindowFadeout> WEAK = fadeout;
+    pos->setUpdateCallback([WEAK](auto) { damageWeakFadeout(WEAK); });
+    size->setUpdateCallback([WEAK](auto) { damageWeakFadeout(WEAK); });
+    alpha->setUpdateCallback([WEAK](auto) { damageWeakFadeout(WEAK); });
+}
+
+SP<CWindowFadeout> CWindowFadeout::create(PHLWINDOW window, SP<Render::IFramebuffer> snapshot, float sourceAlpha, SP<Render::IFramebuffer> workspaceSnapshot) {
+    auto fadeout = createBase(window, std::move(snapshot), std::move(workspaceSnapshot));
+    if (!fadeout)
+        return nullptr;
 
     const auto ANIMCTX = window->presentation().animateOut();
 
@@ -91,10 +108,7 @@ SP<CWindowFadeout> CWindowFadeout::create(PHLWINDOW window, SP<Render::IFramebuf
     Animation::mgr()->createAnimation(ANIMCTX.size.from, fadeout->m_realSize, Config::animationTree()->getAnimationPropertyConfig("windowsOut"), AVARDAMAGE_NONE);
     Animation::mgr()->createAnimation(sourceAlpha, fadeout->m_alpha, Config::animationTree()->getAnimationPropertyConfig("fadeOut"), AVARDAMAGE_NONE);
 
-    const WP<CWindowFadeout> WEAK = fadeout;
-    fadeout->m_realPosition->setUpdateCallback([WEAK](auto) { damageWeakFadeout(WEAK); });
-    fadeout->m_realSize->setUpdateCallback([WEAK](auto) { damageWeakFadeout(WEAK); });
-    fadeout->m_alpha->setUpdateCallback([WEAK](auto) { damageWeakFadeout(WEAK); });
+    attachFadeoutDamageCallbacks(fadeout, fadeout->m_realPosition, fadeout->m_realSize, fadeout->m_alpha);
 
     fadeout->m_realPosition->setValueAndWarp(ANIMCTX.pos.from);
     fadeout->m_realSize->setValueAndWarp(ANIMCTX.size.from);
@@ -110,6 +124,56 @@ SP<CWindowFadeout> CWindowFadeout::create(PHLWINDOW window, SP<Render::IFramebuf
     }
 
     return fadeout;
+}
+
+SP<CWindowFadeout> CWindowFadeout::createForMinimize(PHLWINDOW window, SP<Render::IFramebuffer> snapshot, float sourceAlpha, const CBox& sourceBox, const CBox& targetBox) {
+    auto fadeout = createBase(window, std::move(snapshot), nullptr, sourceBox);
+    if (!fadeout)
+        return nullptr;
+
+    const auto MINIMIZE_CFG = Config::animationTree()->getAnimationPropertyConfig("windowsMinimize");
+
+    Animation::mgr()->createAnimation(sourceBox.pos(), fadeout->m_realPosition, MINIMIZE_CFG, AVARDAMAGE_NONE);
+    Animation::mgr()->createAnimation(sourceBox.size(), fadeout->m_realSize, MINIMIZE_CFG, AVARDAMAGE_NONE);
+    Animation::mgr()->createAnimation(sourceAlpha, fadeout->m_alpha, MINIMIZE_CFG, AVARDAMAGE_NONE);
+
+    attachFadeoutDamageCallbacks(fadeout, fadeout->m_realPosition, fadeout->m_realSize, fadeout->m_alpha);
+
+    fadeout->m_realPosition->setValueAndWarp(sourceBox.pos());
+    fadeout->m_realSize->setValueAndWarp(sourceBox.size());
+    fadeout->m_alpha->setValueAndWarp(sourceAlpha);
+
+    *fadeout->m_realPosition = targetBox.pos();
+    *fadeout->m_realSize     = targetBox.size();
+    *fadeout->m_alpha        = 0.F;
+
+    return fadeout;
+}
+
+void CWindowFadeout::cancel() {
+    if (m_cancelled)
+        return;
+
+    m_cancelled = true;
+    damageFadeoutMonitor(m_monitor);
+
+    if (m_alpha) {
+        m_alpha->resetAllCallbacks();
+        m_alpha->setValueAndWarp(0.F);
+    }
+
+    if (m_realPosition) {
+        m_realPosition->resetAllCallbacks();
+        m_realPosition->setValueAndWarp(m_realPosition->value());
+    }
+
+    if (m_realSize) {
+        m_realSize->resetAllCallbacks();
+        m_realSize->setValueAndWarp(m_realSize->value());
+    }
+
+    if (fadingOutState())
+        fadingOutState()->remove(this);
 }
 
 PHLMONITORREF CWindowFadeout::monitor() const {
@@ -141,7 +205,7 @@ float CWindowFadeout::alpha() const {
 }
 
 bool CWindowFadeout::done() const {
-    return m_alpha->value() == 0.F && !m_alpha->isBeingAnimated() && !m_realPosition->isBeingAnimated() && !m_realSize->isBeingAnimated();
+    return m_cancelled || (m_alpha->value() == 0.F && !m_alpha->isBeingAnimated() && !m_realPosition->isBeingAnimated() && !m_realSize->isBeingAnimated());
 }
 
 SFadeoutRenderEffects CWindowFadeout::effects() const {

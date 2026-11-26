@@ -1,0 +1,548 @@
+#include <includes.hpp>
+#include <gtest/gtest.h>
+
+#define private public
+#include <desktop/view/window/Window.hpp>
+#undef private
+
+#include <Compositor.hpp>
+#include <animation/AnimationManager.hpp>
+#include <config/ConfigValue.hpp>
+#include <config/lua/ConfigManager.hpp>
+#include <config/shared/animation/AnimationTree.hpp>
+#include <config/shared/inotify/ConfigWatcher.hpp>
+#include <config/shared/workspace/WorkspaceRuleManager.hpp>
+#include <desktop/history/WindowHistoryTracker.hpp>
+#include <desktop/state/FocusState.hpp>
+#include <desktop/state/GlobalWindowController.hpp>
+#include <desktop/state/WindowState.hpp>
+#include <desktop/view/window/WindowBackend.hpp>
+#include <event/EventBus.hpp>
+#include <layout/LayoutManager.hpp>
+#include <layout/algorithm/Algorithm.hpp>
+#include <layout/algorithm/FloatingAlgorithm.hpp>
+#include <layout/algorithm/TiledAlgorithm.hpp>
+#include <layout/space/Space.hpp>
+#include <layout/supplementary/WorkspaceAlgoMatcher.hpp>
+#include <layout/target/WindowTarget.hpp>
+#include <managers/eventLoop/EventLoopManager.hpp>
+#include <protocols/PresentationTime.hpp>
+#include <protocols/XDGShell.hpp>
+#include <protocols/core/Compositor.hpp>
+#include <render/ElementRenderer.hpp>
+#include <render/Renderer.hpp>
+#include <render/decorations/DecorationPositioner.hpp>
+#include <workspace/RegularWorkspace.hpp>
+
+using namespace Desktop::View;
+using namespace Hyprutils::OS;
+using namespace Layout;
+using namespace Render;
+
+namespace {
+    class CStubWindowBackend : public IWindowBackend {
+      public:
+        bool valid() const override {
+            return true;
+        }
+        bool isMapped() const override {
+            return true;
+        }
+        eBackendType type() const override {
+            return eBackendType::WINDOW_BACKEND_WAYLAND;
+        }
+        pid_t pid() const override {
+            return 1000;
+        }
+        SP<CWLSurfaceResource> surface() const override {
+            return nullptr;
+        }
+        PHLWINDOW parent() const override {
+            return nullptr;
+        }
+        SBackendClientID clientID() const override {
+            return {};
+        }
+        bool initialCommit() const override {
+            return false;
+        }
+        bool clientDecorated() const override {
+            return false;
+        }
+        bool hasPendingResize() const override {
+            return false;
+        }
+        SClientGeometry geometry() const override {
+            return {};
+        }
+        SGeometryHints geometryHints(eBackendState) const override {
+            return {};
+        }
+        SBackendMetadata metadata() const override {
+            return {};
+        }
+        SBackendTraits traits() const override {
+            return {};
+        }
+        double surfaceScale() const override {
+            return 1.0;
+        }
+        Vector2D reportedSize() const override {
+            return {400, 300};
+        }
+        CBox clientToLogical(const CBox& box, PHLMONITOR) const override {
+            return box;
+        }
+        CBox logicalToClient(const CBox& box, PHLMONITOR) const override {
+            return box;
+        }
+        Vector2D surfaceLocalToBuffer(const Vector2D& local) const override {
+            return local;
+        }
+        Vector2D bufferToSurfaceLocal(const Vector2D& buffer) const override {
+            return buffer;
+        }
+        void configure(const CBox&, PHLMONITOR, bool) override {}
+        void acknowledgeConfigure(const CBox&) override {}
+        void setActive(bool) override {}
+        void setFullscreen(bool) override {}
+        void setMaximized(bool) override {}
+        void setTiled(bool) override {}
+        void setResizing(bool) override {}
+        bool setSuspended(bool) override {
+            return false;
+        }
+        void setMinimized(bool) override {}
+        void restackToTop() override {}
+        void close() override {}
+        void ping() override {}
+        void attach(PHLWINDOWREF) override {}
+    };
+
+    class CMockTiledAlgorithm : public ITiledAlgorithm {
+      public:
+        void newTarget(SP<ITarget> target) override {
+            m_newCalls.emplace_back(target);
+            m_targets.emplace_back(target);
+        }
+        void movedTarget(SP<ITarget> target, std::optional<Vector2D>) override {
+            m_movedCalls.emplace_back(target);
+            m_targets.emplace_back(target);
+        }
+        void removeTarget(SP<ITarget> target) override {
+            m_removeCalls.emplace_back(target);
+            std::erase(m_targets, target);
+        }
+        void resizeTarget(const Vector2D&, SP<ITarget>, eRectCorner) override {}
+        void recalculate(eRecalculateReason) override {}
+        void swapTargets(SP<ITarget>, SP<ITarget>) override {
+            ++m_swapCount;
+        }
+        void        moveTargetInDirection(SP<ITarget>, Math::eDirection, bool) override {}
+        SP<ITarget> getNextCandidate(SP<ITarget>) override {
+            return m_nextCandidate.lock();
+        }
+
+        std::vector<WP<ITarget>> m_targets;
+        std::vector<WP<ITarget>> m_newCalls;
+        std::vector<WP<ITarget>> m_movedCalls;
+        std::vector<WP<ITarget>> m_removeCalls;
+        WP<ITarget>              m_nextCandidate;
+        size_t                   m_swapCount = 0;
+    };
+
+    class CMockFloatingAlgorithm : public IFloatingAlgorithm {
+      public:
+        void newTarget(SP<ITarget> target) override {
+            m_newCalls.emplace_back(target);
+        }
+        void movedTarget(SP<ITarget> target, std::optional<Vector2D>) override {
+            m_movedCalls.emplace_back(target);
+        }
+        void removeTarget(SP<ITarget> target) override {
+            m_removeCalls.emplace_back(target);
+        }
+        void                     resizeTarget(const Vector2D&, SP<ITarget>, eRectCorner) override {}
+        void                     swapTargets(SP<ITarget>, SP<ITarget>) override {}
+        void                     moveTargetInDirection(SP<ITarget>, Math::eDirection, bool) override {}
+        void                     moveTarget(const Vector2D&, SP<ITarget>) override {}
+        void                     setTargetGeom(const CBox&, SP<ITarget>) override {}
+
+        std::vector<WP<ITarget>> m_newCalls;
+        std::vector<WP<ITarget>> m_movedCalls;
+        std::vector<WP<ITarget>> m_removeCalls;
+    };
+
+    class CNullElementRenderer : public IElementRenderer {
+      private:
+        void draw(CRenderContext&, WP<CBorderPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CClearPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CFramebufferElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CPreBlurElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CRectPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CShadowPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CInnerGlowPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CTexPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CTextureMatteElement>, const CRegion&) override {}
+    };
+
+    class CNullRenderer : public IHyprRenderer {
+      public:
+        CNullRenderer() : m_elements(makeUnique<CNullElementRenderer>()) {}
+
+        eType type() override {
+            return RT_GL;
+        }
+        SRenderResult endRender(const std::function<void()>&) override {
+            return {};
+        }
+        SP<ITexture> renderText(const std::string&, CHyprColor, int, bool, const std::string&, int, int) override {
+            return nullptr;
+        }
+        UP<ISyncFDManager> createSyncFDManager() override {
+            return nullptr;
+        }
+        WP<IElementRenderer> elementRenderer() override {
+            return m_elements;
+        }
+        SP<ITexture> createStencilTexture(int, int) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(bool) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(uint32_t, uint8_t*, uint32_t, const Vector2D&, bool, bool) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(const Aquamarine::SDMABUFAttrs&, bool) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(int, int, unsigned char*) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(cairo_surface_t*) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(std::span<const float>, size_t) override {
+            return nullptr;
+        }
+        bool explicitSyncSupported() override {
+            return false;
+        }
+        bool fp16Supported() override {
+            return false;
+        }
+        std::vector<SDRMFormat> getDRMFormats() override {
+            return {};
+        }
+        std::vector<uint64_t> getDRMFormatModifiers(DRMFormat) override {
+            return {};
+        }
+        SP<IFramebuffer> createFB(const std::string&) override {
+            return nullptr;
+        }
+        void             disableScissor() override {}
+        void             blend(bool) override {}
+        void             drawShadow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, float, const SWindowRenderPresentation&) override {}
+        void             drawShadow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float,
+                                    const SWindowRenderPresentation&) override {}
+        void             drawGlow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, float) override {}
+        void             drawGlow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float) override {}
+        void             setViewport(int, int, int, int) override {}
+        SP<IFramebuffer> blurFramebuffer(CRenderContext&, SP<IFramebuffer>, float, const CRegion&, const SBlurContext&) override {
+            return nullptr;
+        }
+        void refreshBlurProvider() override {}
+        void expandBlurDamage(CRegion&, float) const override {}
+        bool blurProviderIsAnimated(CRenderContext&) const override {
+            return false;
+        }
+        bool blurProviderRequiresLiveBlur() const override {
+            return false;
+        }
+        bool reloadShaders(const std::string&) override {
+            return false;
+        }
+        void              renderOffToMain(CRenderContext&, SP<IFramebuffer>) override {}
+        SP<IRenderbuffer> getOrCreateRenderbufferInternal(SP<Aquamarine::IBuffer>, uint32_t) override {
+            return nullptr;
+        }
+        bool initRenderBuffer(CRenderContext&, SP<Aquamarine::IBuffer>, uint32_t) override {
+            return false;
+        }
+        bool beginRenderInternal(CRenderContext&, PHLMONITOR, CRegion&, bool) override {
+            return false;
+        }
+        bool beginFullFakeRenderInternal(CRenderContext&, PHLMONITOR, CRegion&, SP<IFramebuffer>, bool) override {
+            return false;
+        }
+
+        UP<CNullElementRenderer> m_elements;
+    };
+
+    class CAlgorithmMinimizeTest : public ::testing::Test {
+      protected:
+        void SetUp() override {
+            m_display.reset(wl_display_create());
+            ASSERT_TRUE(m_display);
+
+            m_previousCompositor     = std::move(g_pCompositor);
+            m_previousEventLoop      = std::move(g_pEventLoopManager);
+            m_previousRenderer       = std::move(g_pHyprRenderer);
+            m_previousDecoPositioner = std::move(g_pDecorationPositioner);
+            m_previousWindows        = std::move(Desktop::windowState());
+            m_previousEventBus       = std::move(Event::bus());
+            m_previousWatcher        = std::move(Config::watcher());
+            m_previousConfig         = std::move(Config::mgr());
+            m_previousAnimations     = std::move(Animation::mgr());
+            m_previousTree           = std::move(Config::animationTree());
+            m_previousWorkspaceRules = std::move(Config::workspaceRuleMgr());
+            m_previousLayout         = std::move(g_layoutManager);
+            m_previousPresentation   = std::move(PROTO::presentation);
+            m_previousCoreCompositor = std::move(PROTO::compositor);
+            m_previousXdgShell       = std::move(PROTO::xdgShell);
+            m_installedGlobals       = true;
+
+            Event::bus()                      = makeUnique<Event::CEventBus>();
+            Desktop::windowState()            = makeUnique<Desktop::CWindowState>();
+            g_pCompositor                     = makeUnique<CCompositor>(true);
+            g_pCompositor->m_wlDisplay        = m_display.get();
+            g_pCompositor->m_wlEventLoop      = wl_display_get_event_loop(m_display.get());
+            g_pCompositor->m_drm.fd           = -1;
+            g_pCompositor->m_drmRenderNode.fd = -1;
+            g_pCompositor->m_instancePath     = std::string(128, 'x');
+            Aquamarine::SBackendImplementationOptions backendOpts;
+            backendOpts.backendType    = Aquamarine::AQ_BACKEND_NULL;
+            g_pCompositor->m_aqBackend = Aquamarine::CBackend::create({backendOpts}, Aquamarine::SBackendOptions{});
+            ASSERT_TRUE(g_pCompositor->m_aqBackend);
+            g_pEventLoopManager = makeUnique<CEventLoopManager>(m_display.get(), g_pCompositor->m_wlEventLoop);
+            Config::watcher()   = makeUnique<Config::CConfigWatcher>();
+            Config::mgr()       = makeUnique<Config::Lua::CConfigManager>();
+            CConfigValueBase::flushCaches();
+            Animation::mgr()           = makeUnique<Animation::CHyprAnimationManager>();
+            Config::animationTree()    = makeUnique<Config::CAnimationTreeController>();
+            Config::workspaceRuleMgr() = makeUnique<Config::CWorkspaceRuleManager>();
+            g_layoutManager            = makeUnique<Layout::CLayoutManager>();
+            g_pDecorationPositioner    = makeUnique<CDecorationPositioner>();
+            g_pHyprRenderer            = makeUnique<CNullRenderer>();
+            if (g_pHyprRenderer->m_cursorTicker)
+                wl_event_source_timer_update(g_pHyprRenderer->m_cursorTicker, 0);
+
+            PROTO::presentation = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "algo-test-presentation");
+            PROTO::compositor   = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "algo-test-compositor");
+            PROTO::xdgShell     = makeUnique<CXDGShellProtocol>(&xdg_wm_base_interface, 6, "algo-test-shell");
+
+            m_workspace = Workspace::CRegularWorkspace::create(Workspace::SWorkspaceNumberedID{1}, nullptr, "1");
+            ASSERT_TRUE(m_workspace);
+            m_space = m_workspace->space();
+            ASSERT_TRUE(m_space);
+
+            auto tiled    = makeUnique<CMockTiledAlgorithm>();
+            auto floating = makeUnique<CMockFloatingAlgorithm>();
+            m_tiled       = tiled.get();
+            m_floating    = floating.get();
+            m_algo        = CAlgorithm::create(std::move(tiled), std::move(floating), m_space);
+            m_space->setAlgorithmProvider(m_algo);
+        }
+
+        void TearDown() override {
+            m_windows.clear();
+            m_algo.reset();
+            m_space.reset();
+            m_workspace.reset();
+            if (!m_installedGlobals)
+                return;
+
+            PROTO::xdgShell            = std::move(m_previousXdgShell);
+            PROTO::compositor          = std::move(m_previousCoreCompositor);
+            PROTO::presentation        = std::move(m_previousPresentation);
+            g_layoutManager            = std::move(m_previousLayout);
+            Config::workspaceRuleMgr() = std::move(m_previousWorkspaceRules);
+            g_pDecorationPositioner    = std::move(m_previousDecoPositioner);
+            g_pHyprRenderer            = std::move(m_previousRenderer);
+            Animation::mgr()           = std::move(m_previousAnimations);
+            Config::animationTree()    = std::move(m_previousTree);
+            Config::mgr()              = std::move(m_previousConfig);
+            Config::watcher()          = std::move(m_previousWatcher);
+            if (Config::mgr())
+                CConfigValueBase::flushCaches();
+            g_pEventLoopManager    = std::move(m_previousEventLoop);
+            g_pCompositor          = std::move(m_previousCompositor);
+            Desktop::windowState() = std::move(m_previousWindows);
+            Event::bus()           = std::move(m_previousEventBus);
+        }
+
+        PHLWINDOW makeWindow(bool floating = false, bool minimized = false) {
+            auto w = CWindow::create(makeUnique<CStubWindowBackend>());
+            Desktop::windowState()->removeSafe(w);
+            w->m_isMapped  = true;
+            w->m_workspace = m_workspace;
+            w->m_minimized = minimized;
+            w->layoutTarget()->setFloating(floating);
+            w->layoutTarget()->setSpaceGhost(m_space);
+            m_windows.emplace_back(w);
+            return w;
+        }
+
+        std::unique_ptr<wl_display, decltype(&wl_display_destroy)> m_display{nullptr, wl_display_destroy};
+        PHLWORKSPACE                                               m_workspace;
+        SP<CSpace>                                                 m_space;
+        SP<CAlgorithm>                                             m_algo;
+        CMockTiledAlgorithm*                                       m_tiled    = nullptr;
+        CMockFloatingAlgorithm*                                    m_floating = nullptr;
+        std::vector<PHLWINDOW>                                     m_windows;
+
+        bool                                                       m_installedGlobals = false;
+        UP<CCompositor>                                            m_previousCompositor;
+        UP<CEventLoopManager>                                      m_previousEventLoop;
+        UP<IHyprRenderer>                                          m_previousRenderer;
+        UP<CDecorationPositioner>                                  m_previousDecoPositioner;
+        UP<Desktop::CWindowState>                                  m_previousWindows;
+        UP<Event::CEventBus>                                       m_previousEventBus;
+        UP<Config::CConfigWatcher>                                 m_previousWatcher;
+        UP<Config::IConfigManager>                                 m_previousConfig;
+        UP<Animation::CHyprAnimationManager>                       m_previousAnimations;
+        UP<Config::CAnimationTreeController>                       m_previousTree;
+        UP<Config::CWorkspaceRuleManager>                          m_previousWorkspaceRules;
+        UP<Layout::CLayoutManager>                                 m_previousLayout;
+        UP<CPresentationProtocol>                                  m_previousPresentation;
+        UP<CWLCompositorProtocol>                                  m_previousCoreCompositor;
+        UP<CXDGShellProtocol>                                      m_previousXdgShell;
+    };
+}
+
+TEST_F(CAlgorithmMinimizeTest, SetTargetMinimizedMovesTiledBetweenActiveAndMinimizedLists) {
+    auto w1 = makeWindow(false, false);
+    auto w2 = makeWindow(false, false);
+    auto wf = makeWindow(true, false);
+
+    m_algo->addTarget(w1->layoutTarget());
+    m_algo->addTarget(w2->layoutTarget());
+    m_algo->addTarget(wf->layoutTarget());
+    EXPECT_EQ(m_algo->tiledTargets(), 2U);
+    EXPECT_EQ(m_algo->floatingTargets(), 1U);
+    EXPECT_EQ(m_tiled->m_targets.size(), 2U);
+
+    // Floating target is unaffected by setTargetMinimized.
+    m_algo->setTargetMinimized(wf->layoutTarget(), true);
+    EXPECT_EQ(m_algo->floatingTargets(), 1U);
+    EXPECT_TRUE(m_floating->m_removeCalls.empty());
+
+    // Minimizing a tiled target removes it from active tiled targets and notifies ITiledAlgorithm.
+    m_algo->setTargetMinimized(w2->layoutTarget(), true);
+    EXPECT_EQ(m_algo->tiledTargets(), 1U);
+    ASSERT_EQ(m_tiled->m_removeCalls.size(), 1U);
+    EXPECT_EQ(m_tiled->m_removeCalls[0].lock(), w2->layoutTarget());
+
+    // Redundant minimize is a no-op.
+    m_algo->setTargetMinimized(w2->layoutTarget(), true);
+    EXPECT_EQ(m_algo->tiledTargets(), 1U);
+    EXPECT_EQ(m_tiled->m_removeCalls.size(), 1U);
+
+    // Restoring moves it back to active tiled targets and calls ITiledAlgorithm::newTarget.
+    m_tiled->m_newCalls.clear();
+    m_algo->setTargetMinimized(w2->layoutTarget(), false);
+    EXPECT_EQ(m_algo->tiledTargets(), 2U);
+    ASSERT_EQ(m_tiled->m_newCalls.size(), 1U);
+    EXPECT_EQ(m_tiled->m_newCalls[0].lock(), w2->layoutTarget());
+
+    // Redundant restore is a no-op.
+    m_algo->setTargetMinimized(w2->layoutTarget(), false);
+    EXPECT_EQ(m_algo->tiledTargets(), 2U);
+    EXPECT_EQ(m_tiled->m_newCalls.size(), 1U);
+}
+
+TEST_F(CAlgorithmMinimizeTest, AddAndMoveWhileMinimizedKeepTiledOutOfActiveLayout) {
+    auto wAdd = makeWindow(false, true);
+    m_algo->addTarget(wAdd->layoutTarget());
+    EXPECT_EQ(m_algo->tiledTargets(), 0U);
+    EXPECT_TRUE(m_tiled->m_newCalls.empty());
+
+    auto wMove = makeWindow(false, true);
+    m_algo->moveTarget(wMove->layoutTarget(), std::nullopt, false);
+    EXPECT_EQ(m_algo->tiledTargets(), 0U);
+    EXPECT_TRUE(m_tiled->m_movedCalls.empty());
+    EXPECT_TRUE(m_tiled->m_newCalls.empty());
+
+    // Restoring inserts both deferred tiled targets into the tiled algorithm.
+    wAdd->m_minimized = false;
+    m_algo->setTargetMinimized(wAdd->layoutTarget(), false);
+    wMove->m_minimized = false;
+    m_algo->setTargetMinimized(wMove->layoutTarget(), false);
+    EXPECT_EQ(m_algo->tiledTargets(), 2U);
+    EXPECT_EQ(m_tiled->m_newCalls.size(), 2U);
+
+    // Minimized floating targets still enter m_floatingTargets on add/move.
+    auto wfAdd  = makeWindow(true, true);
+    auto wfMove = makeWindow(true, true);
+    m_algo->addTarget(wfAdd->layoutTarget());
+    m_algo->moveTarget(wfMove->layoutTarget(), std::nullopt, false);
+    EXPECT_EQ(m_algo->floatingTargets(), 2U);
+    EXPECT_EQ(m_floating->m_newCalls.size(), 1U);
+    EXPECT_EQ(m_floating->m_movedCalls.size(), 1U);
+}
+
+TEST_F(CAlgorithmMinimizeTest, GetNextCandidateSkipsMinimizedTiledAndFloating) {
+    auto t1 = makeWindow(false, false);
+    auto t2 = makeWindow(false, false);
+    auto f1 = makeWindow(true, false);
+    auto f2 = makeWindow(true, false);
+
+    m_algo->addTarget(t1->layoutTarget());
+    m_algo->addTarget(t2->layoutTarget());
+    m_algo->addTarget(f1->layoutTarget());
+    m_algo->addTarget(f2->layoutTarget());
+
+    // If tiled algo returns a minimized candidate, CAlgorithm skips it and falls back to visible targets.
+    t2->m_minimized          = true;
+    m_tiled->m_nextCandidate = t2->layoutTarget();
+    f2->m_minimized          = true;
+
+    const auto cand = m_algo->getNextCandidate(t1->layoutTarget());
+    ASSERT_TRUE(cand);
+    EXPECT_FALSE(cand->window()->isMinimized());
+    EXPECT_EQ(cand, t1->layoutTarget());
+
+    // If all tiled targets are minimized and f2 is minimized, fallback picks f1.
+    t1->m_minimized = true;
+    EXPECT_EQ(m_algo->getNextCandidate(t2->layoutTarget()), f1->layoutTarget());
+
+    // If all targets are minimized, getNextCandidate returns nullptr.
+    f1->m_minimized = true;
+    EXPECT_EQ(m_algo->getNextCandidate(f2->layoutTarget()), nullptr);
+}
+
+TEST_F(CAlgorithmMinimizeTest, RemoveTargetCleansUpMinimizedTiledTarget) {
+    auto w = makeWindow(false, false);
+    m_algo->addTarget(w->layoutTarget());
+    m_algo->setTargetMinimized(w->layoutTarget(), true);
+    EXPECT_EQ(m_algo->tiledTargets(), 0U);
+
+    m_tiled->m_removeCalls.clear();
+    m_algo->removeTarget(w->layoutTarget());
+    EXPECT_TRUE(m_tiled->m_removeCalls.empty());
+
+    // Restoring after removal must not re-insert into active tiled targets.
+    m_tiled->m_newCalls.clear();
+    m_algo->setTargetMinimized(w->layoutTarget(), false);
+    EXPECT_EQ(m_algo->tiledTargets(), 0U);
+    EXPECT_TRUE(m_tiled->m_newCalls.empty());
+}
+
+TEST_F(CAlgorithmMinimizeTest, SwapTargetsOnMinimizedTiledTarget) {
+    auto w1 = makeWindow(false, false);
+    auto w2 = makeWindow(false, false);
+    m_algo->addTarget(w1->layoutTarget());
+    m_algo->addTarget(w2->layoutTarget());
+    m_algo->setTargetMinimized(w1->layoutTarget(), true);
+    m_algo->setTargetMinimized(w2->layoutTarget(), true);
+    EXPECT_EQ(m_algo->tiledTargets(), 0U);
+
+    m_algo->swapTargets(w1->layoutTarget(), w2->layoutTarget());
+    EXPECT_EQ(m_tiled->m_swapCount, 0U);
+    EXPECT_EQ(m_algo->tiledTargets(), 0U);
+
+    m_algo->setTargetMinimized(w1->layoutTarget(), false);
+    m_algo->setTargetMinimized(w2->layoutTarget(), false);
+    EXPECT_EQ(m_algo->tiledTargets(), 2U);
+}

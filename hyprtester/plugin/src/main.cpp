@@ -29,8 +29,11 @@
 #include <src/desktop/view/LayerSurface.hpp>
 #include <src/desktop/view/window/WindowFullscreenPolicy.hpp>
 #include <src/desktop/view/window/WindowPresentation.hpp>
+#include <src/desktop/view/window/Window.hpp>
 #include <src/desktop/state/ViewState.hpp>
+#include <src/desktop/state/WindowFadeout.hpp>
 #include <src/desktop/state/WindowState.hpp>
+#include <src/render/Framebuffer.hpp>
 #include <src/workspace/HLWorkspace.hpp>
 #include <src/layout/target/Target.hpp>
 #include <src/layout/target/WindowTarget.hpp>
@@ -1825,6 +1828,77 @@ static int luaExpectWorkspaceLifecycleState(lua_State* L) {
     return luaResult(L, ::expectWorkspaceLifecycleState(luaL_checkstring(L, 1)));
 }
 
+static int luaExpectWindowAnimatingTo(lua_State* L) {
+    const std::string KLASS     = luaL_checkstring(L, 1);
+    const CBox        WANT      = {luaL_checknumber(L, 2), luaL_checknumber(L, 3), luaL_checknumber(L, 4), luaL_checknumber(L, 5)};
+    const bool        ANIMATING = lua_toboolean(L, 6);
+    for (const auto& w : Desktop::windowState()->windows()) {
+        if (!w->mapped() || w->metadata().appID() != KLASS)
+            continue;
+        const CBox GOAL = {w->position(Desktop::View::IGeometric::GEOMETRIC_GOAL), w->size(Desktop::View::IGeometric::GEOMETRIC_GOAL)};
+        const CBox CUR  = {w->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT), w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT)};
+        const bool NEAR = std::abs(GOAL.x - WANT.x) < 2 && std::abs(GOAL.y - WANT.y) < 2 && std::abs(GOAL.w - WANT.w) < 2 && std::abs(GOAL.h - WANT.h) < 2;
+        if (!NEAR)
+            return luaResult(
+                L, {.success = false, .error = std::format("Window goal {},{} {}x{}, expected {},{} {}x{}", GOAL.x, GOAL.y, GOAL.w, GOAL.h, WANT.x, WANT.y, WANT.w, WANT.h)});
+        const bool MOVING = std::abs(CUR.x - GOAL.x) > 1 || std::abs(CUR.y - GOAL.y) > 1 || std::abs(CUR.w - GOAL.w) > 1 || std::abs(CUR.h - GOAL.h) > 1;
+        if (MOVING != ANIMATING)
+            return luaResult(L,
+                             {.success = false, .error = std::format("Window animating is {} (current {},{} {}x{}), expected {}", MOVING, CUR.x, CUR.y, CUR.w, CUR.h, ANIMATING)});
+        return luaResult(L, {.success = true});
+    }
+    return luaResult(L, {.success = false, .error = "No such window"});
+}
+
+static int luaExpectMinimizeGhost(lua_State* L) {
+    const auto W = windowByClass(luaL_checkstring(L, 1));
+    if (!W)
+        return luaResult(L, {.success = false, .error = "No such window"});
+    const auto GHOST = W->minimizeGhost();
+    if (lua_isnone(L, 2) || lua_isnil(L, 2))
+        return luaResult(L, {.success = !GHOST || GHOST->done(), .error = "Expected no minimize ghost"});
+    if (!GHOST || GHOST->done())
+        return luaResult(L, {.success = false, .error = "No minimize ghost"});
+
+    const CBox WANT = {luaL_checknumber(L, 2), luaL_checknumber(L, 3), luaL_checknumber(L, 4), luaL_checknumber(L, 5)};
+    const CBox G    = GHOST->geometricBox(Desktop::View::IGeometric::GEOMETRIC_GOAL);
+    const CBox C    = GHOST->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+    if (!(std::abs(G.x - WANT.x) < 2 && std::abs(G.y - WANT.y) < 2 && std::abs(G.w - WANT.w) < 2 && std::abs(G.h - WANT.h) < 2))
+        return luaResult(L, {.success = false, .error = std::format("Ghost goal {},{} {}x{}, expected {},{} {}x{}", G.x, G.y, G.w, G.h, WANT.x, WANT.y, WANT.w, WANT.h)});
+    if (!lua_isnone(L, 6)) {
+        const bool MOVING = std::abs(C.x - G.x) > 1 || std::abs(C.y - G.y) > 1 || std::abs(C.w - G.w) > 1 || std::abs(C.h - G.h) > 1;
+        if (MOVING != lua_toboolean(L, 6))
+            return luaResult(L, {.success = false, .error = std::format("Ghost animating is {} (current {},{} {}x{}, alpha {})", MOVING, C.x, C.y, C.w, C.h, GHOST->alpha())});
+    }
+    return luaResult(L, {.success = true});
+}
+
+static int luaExpectWindowFadeBelow(lua_State* L) {
+    const auto W = windowByClass(luaL_checkstring(L, 1));
+    if (!W)
+        return luaResult(L, {.success = false, .error = "No such window"});
+    const float A = W->presentation().alphaValue(Desktop::View::WINDOW_ALPHA_FADE);
+    return luaResult(L, {.success = A < luaL_checknumber(L, 2), .error = std::format("Window fade alpha is {}", A)});
+}
+
+static bool                g_minimizeTakeover = false;
+static CHyprSignalListener g_minimizeListener;
+static bool                g_minimizeSnapshotSeen = false;
+static Vector2D            g_minimizeSnapshotSize;
+
+static int                 luaExpectMinimizeSnapshotSeen(lua_State* L) {
+    const bool WANT = lua_toboolean(L, 1);
+    if (g_minimizeSnapshotSeen != WANT || (WANT && (g_minimizeSnapshotSize.x < 1 || g_minimizeSnapshotSize.y < 1)))
+        return luaResult(
+            L, {.success = false, .error = std::format("snapshot seen {} ({}x{}), expected {}", g_minimizeSnapshotSeen, g_minimizeSnapshotSize.x, g_minimizeSnapshotSize.y, WANT)});
+    return luaResult(L, {.success = true});
+}
+
+static int luaSetMinimizeTakeover(lua_State* L) {
+    g_minimizeTakeover = lua_toboolean(L, 1);
+    return luaResult(L, {.success = true});
+}
+
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     PHANDLE = handle;
 
@@ -1883,6 +1957,20 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     addLuaFn("window_soft_focus", ::luaSoftFocusWindowByClass);
     addLuaFn("floating_focus_on_fullscreen", ::luaFloatingFocusOnFullscreen);
     addLuaFn("expect_workspace_lifecycle_state", ::luaExpectWorkspaceLifecycleState);
+    addLuaFn("expect_window_animating_to", ::luaExpectWindowAnimatingTo);
+    addLuaFn("expect_minimize_ghost", ::luaExpectMinimizeGhost);
+    addLuaFn("expect_window_fade_below", ::luaExpectWindowFadeBelow);
+    addLuaFn("set_minimize_takeover", ::luaSetMinimizeTakeover);
+    addLuaFn("expect_minimize_snapshot_seen", ::luaExpectMinimizeSnapshotSeen);
+    g_minimizeListener = Event::bus()->m_events.window.minimize.listen([](PHLWINDOW window, bool minimized) {
+        if (minimized && window) {
+            const auto SNAP        = window->minimizeSnapshot();
+            g_minimizeSnapshotSeen = SNAP && !window->minimizeGhost();
+            g_minimizeSnapshotSize = SNAP ? SNAP->m_size : Vector2D{};
+        }
+        if (g_minimizeTakeover && window)
+            window->takeOverMinimizeVisual();
+    });
     WorkspaceGestures::registerFunctions();
     SpecialWorkspaceGestures::registerFunctions();
     XWaylandSelection::registerFunctions();
@@ -1903,6 +1991,8 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {
+    g_minimizeListener.reset();
+    g_minimizeTakeover = false;
     WorkspaceGestures::reset();
     SpecialWorkspaceGestures::reset();
     restoreCursorFixture();
