@@ -1,3 +1,5 @@
+> **hyprlume** is an independent Hyprland fork for the Lume desktop; not affiliated with Hyprland or hyprwm.
+
 <div align = center>
 
 <img src="https://raw.githubusercontent.com/hyprwm/Hyprland/main/assets/header.svg" width="750" height="300" alt="banner">
