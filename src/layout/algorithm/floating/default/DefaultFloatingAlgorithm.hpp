@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../FloatingAlgorithm.hpp"
+#include "../../../../helpers/AnimatedVariable.hpp"
 #include "../../../../helpers/signal/Signal.hpp"
 
 #include <map>
@@ -16,40 +17,73 @@ namespace Layout::Floating {
         CDefaultFloatingAlgorithm();
         virtual ~CDefaultFloatingAlgorithm();
 
-        virtual void newTarget(SP<ITarget> target);
-        virtual void movedTarget(SP<ITarget> target, std::optional<Vector2D> focalPoint = std::nullopt);
-        virtual void removeTarget(SP<ITarget> target);
+        virtual void                             newTarget(SP<ITarget> target);
+        virtual void                             movedTarget(SP<ITarget> target, std::optional<Vector2D> focalPoint = std::nullopt);
+        virtual void                             removeTarget(SP<ITarget> target);
 
-        virtual void resizeTarget(const Vector2D& Δ, SP<ITarget> target, eRectCorner corner = CORNER_NONE);
-        virtual void moveTarget(const Vector2D& Δ, SP<ITarget> target);
+        virtual void                             resizeTarget(const Vector2D& Δ, SP<ITarget> target, eRectCorner corner = CORNER_NONE);
+        virtual void                             moveTarget(const Vector2D& Δ, SP<ITarget> target);
 
-        virtual void setTargetGeom(const CBox& geom, SP<ITarget> target);
+        virtual void                             setTargetGeom(const CBox& geom, SP<ITarget> target);
 
-        virtual void swapTargets(SP<ITarget> a, SP<ITarget> b);
-        virtual void moveTargetInDirection(SP<ITarget> t, Math::eDirection dir, bool silent);
+        virtual void                             swapTargets(SP<ITarget> a, SP<ITarget> b);
+        virtual void                             moveTargetInDirection(SP<ITarget> t, Math::eDirection dir, bool silent);
 
-        virtual void recenter(SP<ITarget> t);
-        virtual void recalculate(eRecalculateReason reason = RECALCULATE_REASON_UNKNOWN);
+        virtual void                             recenter(SP<ITarget> t);
+        virtual void                             recalculate(eRecalculateReason reason = RECALCULATE_REASON_UNKNOWN);
+
+        virtual void                             dragBegan(SP<ITarget> target, const Vector2D& pointer);
+        virtual void                             dragMoved(SP<ITarget> target, const Vector2D& pointer);
+        virtual void                             dragEnded(SP<ITarget> target, const Vector2D& pointer);
+        virtual std::optional<CBox>              dragPreview() const;
+        virtual std::optional<SDragPreviewState> dragPreviewState() const;
 
       private:
-        CBox                fitBoxInWorkArea(const CBox& box, SP<ITarget> t, bool fully = true);
-        std::optional<CBox> placeNewTarget(SP<ITarget> target, const std::optional<Vector2D>& desiredSize, bool hasClientPos, bool posOverridden);
-        void                recordTargetSize(const PHLWINDOW& window);
-        void                flushSpaceTargets();
-        void                initAreaIfUnset();
-
-        void                updateTarget(SP<ITarget>);
-
-        CBox                setPositionGlobal(SP<ITarget> t, const CBox& box);
-
-        struct SWindowData {
-            CBox lastBox;
+        struct SEdgeZoneResult {
+            std::optional<CBox> box;
+            bool                maximize = false;
         };
 
-        std::map<WP<ITarget>, SWindowData> m_datas;
-        bool                               m_haveArea = false;
-        CBox                               m_area;
-        CHyprSignalListener                m_windowCloseListener;
-        CHyprSignalListener                m_exitListener;
+        struct SWindowData {
+            CBox                    lastBox;
+            std::optional<Vector2D> fullSize;
+        };
+
+        struct SEdgeTileData {
+            CBox preTileBox;
+            CBox tiledBox;
+            CBox relArea;
+        };
+
+        CBox                                 fitBoxInWorkArea(const CBox& box, SP<ITarget> t, bool fully = true);
+        std::optional<CBox>                  placeNewTarget(SP<ITarget> target, const std::optional<Vector2D>& desiredSize, bool hasClientPos, bool posOverridden);
+        void                                 recordTargetSize(const PHLWINDOW& window);
+        void                                 flushSpaceTargets();
+        void                                 initAreaIfUnset();
+        void                                 pruneExpiredTargets();
+
+        SEdgeZoneResult                      evaluateEdgeZone(const SP<ITarget>& target, const Vector2D& pointer) const;
+        void                                 setPreviewGoal(const std::optional<CBox>& box, const SP<ITarget>& target);
+        void                                 resetPreview();
+        void                                 damagePreview();
+
+        void                                 updateTarget(SP<ITarget>);
+
+        CBox                                 setPositionGlobal(SP<ITarget> t, const CBox& box);
+
+        std::map<WP<ITarget>, SWindowData>   m_datas;
+        std::map<WP<ITarget>, SEdgeTileData> m_tiledTargets;
+        bool                                 m_haveArea = false;
+        CBox                                 m_area;
+        WP<ITarget>                          m_dragTarget;
+        CBox                                 m_preDragBox;
+        PHLANIMVAR<Vector2D>                 m_previewPos;
+        PHLANIMVAR<Vector2D>                 m_previewSize;
+        PHLANIMVAR<float>                    m_previewAlpha;
+        std::optional<CBox>                  m_previewGoalBox;
+        WP<ITarget>                          m_previewTarget;
+        CBox                                 m_previewDamagedBox;
+        CHyprSignalListener                  m_windowCloseListener;
+        CHyprSignalListener                  m_exitListener;
     };
 };

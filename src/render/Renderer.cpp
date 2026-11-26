@@ -34,6 +34,8 @@
 #include "../debug/Overlay.hpp"
 #include "../notification/NotificationOverlay.hpp"
 #include "../layout/LayoutManager.hpp"
+#include "../layout/algorithm/Algorithm.hpp"
+#include "../layout/algorithm/FloatingAlgorithm.hpp"
 #include "../layout/space/Space.hpp"
 #include "../i18n/Engine.hpp"
 #include "../desktop/DesktopTypes.hpp"
@@ -1342,6 +1344,28 @@ void IHyprRenderer::renderAllClientsForWorkspace(CRenderContext& ctx, PHLMONITOR
 
     if (mode != eSceneMode::MONITOR)
         renderFadeouts(ctx, pMonitor, Desktop::FADEOUT_PLANE_WINDOW_PINNED, pWorkspace, mode);
+
+    if (mode == eSceneMode::MONITOR) {
+        const auto renderEdgeTilePreview = [&](const PHLWORKSPACE& ws) {
+            if (!ws || !ws->space() || !ws->space()->algorithm() || !ws->space()->algorithm()->floatingAlgo())
+                return;
+
+            const auto PREVIEW = ws->space()->algorithm()->floatingAlgo()->dragPreviewState();
+            if (!PREVIEW || PREVIEW->alpha <= 0.F)
+                return;
+
+            CRectPassElement::SRectData data;
+            data.box   = CBox{PREVIEW->box.pos() - pMonitor->m_position, PREVIEW->box.size()}.scale(pMonitor->m_scale);
+            data.color = CHyprColor(0.45F, 0.6F, 1.F, 0.28F * std::clamp(PREVIEW->alpha, 0.F, 1.F));
+            data.round = sc<int>(std::lround(12.0 * pMonitor->m_scale));
+
+            addPassElement(ctx, makeUnique<CRectPassElement>(data));
+        };
+
+        renderEdgeTilePreview(pWorkspace);
+        if (pMonitor->m_activeSpecialWorkspace && pMonitor->m_activeSpecialWorkspace != pWorkspace)
+            renderEdgeTilePreview(pMonitor->m_activeSpecialWorkspace);
+    }
 
     Event::bus()->m_events.render.stage.emit({RENDER_POST_WINDOWS, pMonitor, ctx});
 

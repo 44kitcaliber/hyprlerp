@@ -5,10 +5,19 @@
 
 #include "ModeAlgorithm.hpp"
 
+#include <optional>
+
 namespace Layout {
 
     class ITarget;
     class CAlgorithm;
+
+    struct SDragPreviewState {
+        CBox  box;
+        CBox  goalBox;
+        float alpha     = 0;
+        float goalAlpha = 0;
+    };
 
     class IFloatingAlgorithm : public IModeAlgorithm {
       public:
@@ -18,11 +27,17 @@ namespace Layout {
         virtual void moveTarget(const Vector2D& Δ, SP<ITarget> target) = 0;
 
         // a target is moved to a pos x size
-        virtual void setTargetGeom(const CBox& geom, SP<ITarget> target) = 0;
+        virtual void                             setTargetGeom(const CBox& geom, SP<ITarget> target) = 0;
 
-        virtual void recenter(SP<ITarget> t);
+        virtual void                             recenter(SP<ITarget> t);
 
-        virtual void recalculate(eRecalculateReason reason = RECALCULATE_REASON_UNKNOWN);
+        virtual void                             recalculate(eRecalculateReason reason = RECALCULATE_REASON_UNKNOWN);
+
+        virtual void                             dragBegan(SP<ITarget> target, const Vector2D& pointer);
+        virtual void                             dragMoved(SP<ITarget> target, const Vector2D& pointer);
+        virtual void                             dragEnded(SP<ITarget> target, const Vector2D& pointer);
+        virtual std::optional<CBox>              dragPreview() const;
+        virtual std::optional<SDragPreviewState> dragPreviewState() const;
 
       protected:
         IFloatingAlgorithm() = default;

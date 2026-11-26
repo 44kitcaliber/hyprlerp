@@ -25,3 +25,23 @@ void IFloatingAlgorithm::recenter(SP<ITarget> t) {
 
     t->setPositionGlobal({m_parent->space()->workArea().middle() - LAST / 2.F, LAST});
 }
+
+void IFloatingAlgorithm::dragBegan(SP<ITarget> target, const Vector2D& pointer) {
+    ;
+}
+
+void IFloatingAlgorithm::dragMoved(SP<ITarget> target, const Vector2D& pointer) {
+    ;
+}
+
+void IFloatingAlgorithm::dragEnded(SP<ITarget> target, const Vector2D& pointer) {
+    ;
+}
+
+std::optional<CBox> IFloatingAlgorithm::dragPreview() const {
+    return std::nullopt;
+}
+
+std::optional<SDragPreviewState> IFloatingAlgorithm::dragPreviewState() const {
+    return std::nullopt;
+}

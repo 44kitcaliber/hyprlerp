@@ -50,6 +50,9 @@
 #include <src/config/ConfigValue.hpp>
 #include <src/config/shared/animation/AnimationTree.hpp>
 #include <src/animation/AnimationManager.hpp>
+#include <src/layout/algorithm/Algorithm.hpp>
+#include <src/layout/algorithm/FloatingAlgorithm.hpp>
+#include <src/layout/space/Space.hpp>
 #include <src/render/WindowRenderPresentation.hpp>
 #include <src/render/scene/SceneSelection.hpp>
 #include <hyprutils/utils/ScopeGuard.hpp>
@@ -1843,6 +1846,61 @@ static int luaExpectWorkspaceLifecycleState(lua_State* L) {
     return luaResult(L, ::expectWorkspaceLifecycleState(luaL_checkstring(L, 1)));
 }
 
+// is the active workspace's floating layout previewing an edge-tiling zone?
+static int luaExpectEdgeTilePreview(lua_State* L) {
+    const bool EXPECT  = lua_toboolean(L, 1);
+    const auto MONITOR = Desktop::focusState()->monitor();
+    if (!MONITOR || !MONITOR->m_activeWorkspace)
+        return luaResult(L, {.success = false, .error = "No active workspace"});
+
+    const auto& ALGORITHM = MONITOR->m_activeWorkspace->space()->algorithm()->floatingAlgo();
+    const bool  HAS       = ALGORITHM && ALGORITHM->dragPreview().has_value();
+    return luaResult(L, {.success = HAS == EXPECT, .error = EXPECT ? "Expected an edge-tiling preview" : "Expected no edge-tiling preview"});
+}
+
+// the edge-tiling preview is animated. goalAlpha is where its alpha is heading, drawn whether it
+// would be drawn right now (current alpha above 0); the renderer skips it otherwise.
+static int luaExpectEdgeTilePreviewState(lua_State* L) {
+    const float GOAL_ALPHA = luaL_checknumber(L, 1);
+    const bool  DRAWN      = lua_toboolean(L, 2);
+    const auto  MONITOR    = Desktop::focusState()->monitor();
+    if (!MONITOR || !MONITOR->m_activeWorkspace)
+        return luaResult(L, {.success = false, .error = "No active workspace"});
+
+    const auto& ALGORITHM = MONITOR->m_activeWorkspace->space()->algorithm()->floatingAlgo();
+    const auto  STATE     = ALGORITHM ? ALGORITHM->dragPreviewState() : std::nullopt;
+    const float GOAL      = STATE ? STATE->goalAlpha : 0.F;
+    const bool  IS_DRAWN  = STATE && STATE->alpha > 0.F;
+    if (GOAL != GOAL_ALPHA)
+        return luaResult(L, {.success = false, .error = std::format("Preview alpha goal is {}, expected {}", GOAL, GOAL_ALPHA)});
+    if (IS_DRAWN != DRAWN)
+        return luaResult(L, {.success = false, .error = std::format("Preview drawn is {} (alpha {}), expected {}", IS_DRAWN, STATE ? STATE->alpha : 0.F, DRAWN)});
+    return luaResult(L, {.success = true});
+}
+
+// Is the preview box heading for (x, y, w, h)? Optionally also: is it mid-flight (current differs from goal)?
+static int luaExpectEdgeTilePreviewBox(lua_State* L) {
+    const CBox WANT{luaL_checknumber(L, 1), luaL_checknumber(L, 2), luaL_checknumber(L, 3), luaL_checknumber(L, 4)};
+    const auto MONITOR = Desktop::focusState()->monitor();
+    if (!MONITOR || !MONITOR->m_activeWorkspace)
+        return luaResult(L, {.success = false, .error = "No active workspace"});
+    const auto& ALGORITHM = MONITOR->m_activeWorkspace->space()->algorithm()->floatingAlgo();
+    const auto  STATE     = ALGORITHM ? ALGORITHM->dragPreviewState() : std::nullopt;
+    if (!STATE)
+        return luaResult(L, {.success = false, .error = "No preview"});
+    const auto G  = STATE->goalBox;
+    const bool OK = std::abs(G.x - WANT.x) < 2 && std::abs(G.y - WANT.y) < 2 && std::abs(G.w - WANT.w) < 2 && std::abs(G.h - WANT.h) < 2;
+    if (!OK)
+        return luaResult(L, {.success = false, .error = std::format("Preview goal box {},{} {}x{}, expected {},{} {}x{}", G.x, G.y, G.w, G.h, WANT.x, WANT.y, WANT.w, WANT.h)});
+    if (!lua_isnone(L, 5)) {
+        const auto C      = STATE->box;
+        const bool MOVING = std::abs(C.x - G.x) > 1 || std::abs(C.y - G.y) > 1 || std::abs(C.w - G.w) > 1 || std::abs(C.h - G.h) > 1;
+        if (MOVING != lua_toboolean(L, 5))
+            return luaResult(L, {.success = false, .error = std::format("Preview animating is {} (current {},{} {}x{})", MOVING, C.x, C.y, C.w, C.h)});
+    }
+    return luaResult(L, {.success = true});
+}
+
 static int luaExpectWindowAnimatingTo(lua_State* L) {
     const std::string KLASS     = luaL_checkstring(L, 1);
     const CBox        WANT      = {luaL_checknumber(L, 2), luaL_checknumber(L, 3), luaL_checknumber(L, 4), luaL_checknumber(L, 5)};
@@ -1973,6 +2031,9 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     addLuaFn("floating_focus_on_fullscreen", ::luaFloatingFocusOnFullscreen);
     addLuaFn("expect_allowed_over_fullscreen", ::luaExpectAllowedOverFullscreen);
     addLuaFn("expect_workspace_lifecycle_state", ::luaExpectWorkspaceLifecycleState);
+    addLuaFn("expect_edge_tile_preview", ::luaExpectEdgeTilePreview);
+    addLuaFn("expect_edge_tile_preview_state", ::luaExpectEdgeTilePreviewState);
+    addLuaFn("expect_edge_tile_preview_box", ::luaExpectEdgeTilePreviewBox);
     addLuaFn("expect_window_animating_to", ::luaExpectWindowAnimatingTo);
     addLuaFn("expect_minimize_ghost", ::luaExpectMinimizeGhost);
     addLuaFn("expect_window_fade_below", ::luaExpectWindowFadeBelow);

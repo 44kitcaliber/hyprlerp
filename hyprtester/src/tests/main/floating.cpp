@@ -280,6 +280,219 @@ TEST_CASE(floatingSnapToEdge) {
     EXPECT(near(B.w, 500), true);
 }
 
+TEST_CASE(floatingEdgeTileHalf) {
+    SDragScope scope;
+    configureDrag("lume-half");
+    SPAWN_KITTY("lume-half");
+    placeWindow("lume-half");
+    const auto M = monitorBox();
+
+    const auto L = dragWindow("lume-half", M.x + 1, M.y + M.h / 2);
+    NLog::log("{}left half {},{} {}x{}", Colors::YELLOW, L.x, L.y, L.w, L.h);
+    EXPECT(near(L.x, M.x, 3) && near(L.y, M.y, 3), true);
+    EXPECT(near(L.w, M.w / 2, 3) && near(L.h, M.h, 3), true);
+
+    // Tiled once; drag it from the left half to the right edge.
+    const auto R = dragWindow("lume-half", M.x + M.w - 2, M.y + M.h / 2);
+    NLog::log("{}right half {},{} {}x{}", Colors::YELLOW, R.x, R.y, R.w, R.h);
+    EXPECT(near(R.x, M.x + M.w / 2, 3) && near(R.y, M.y, 3), true);
+    EXPECT(near(R.w, M.w / 2, 3) && near(R.h, M.h, 3), true);
+}
+
+TEST_CASE(floatingEdgeTileQuarter) {
+    SDragScope scope;
+    configureDrag("lume-quarter");
+    SPAWN_KITTY("lume-quarter");
+    placeWindow("lume-quarter");
+    const auto M = monitorBox();
+
+    const auto TL = dragWindow("lume-quarter", M.x + 1, M.y + 1);
+    NLog::log("{}top-left {},{} {}x{}", Colors::YELLOW, TL.x, TL.y, TL.w, TL.h);
+    EXPECT(near(TL.x, M.x, 3) && near(TL.y, M.y, 3) && near(TL.w, M.w / 2, 3) && near(TL.h, M.h / 2, 3), true);
+
+    const auto BR = dragWindow("lume-quarter", M.x + M.w - 2, M.y + M.h - 2);
+    NLog::log("{}bottom-right {},{} {}x{}", Colors::YELLOW, BR.x, BR.y, BR.w, BR.h);
+    EXPECT(near(BR.x, M.x + M.w / 2, 3) && near(BR.y, M.y + M.h / 2, 3) && near(BR.w, M.w / 2, 3) && near(BR.h, M.h / 2, 3), true);
+}
+
+TEST_CASE(floatingEdgeTileTopMaximizes) {
+    SDragScope scope;
+    configureDrag("lume-top");
+    SPAWN_KITTY("lume-top");
+    placeWindow("lume-top");
+    const auto M  = monitorBox();
+    const auto B0 = windowBox("lume-top");
+
+    const auto B = dragWindow("lume-top", M.x + M.w / 2, M.y + 1);
+    NLog::log("{}top maximize {},{} {}x{}", Colors::YELLOW, B.x, B.y, B.w, B.h);
+    EXPECT(fillsWorkArea(B, M), true);
+    ASSERT_CONTAINS(getFromSocket("/activewindow"), "fullscreen: 1");
+
+    // Un-maximizing returns to the box the drag started from.
+    OK(getFromSocket("/dispatch hl.dsp.window.fullscreen({ mode = 'maximized', action = 'unset', window = 'class:lume-top' })"));
+    const auto B1 = windowBox("lume-top");
+    NLog::log("{}top restore {},{} {}x{} vs {},{} {}x{}", Colors::YELLOW, B1.x, B1.y, B1.w, B1.h, B0.x, B0.y, B0.w, B0.h);
+    EXPECT(sameBox(B1, B0), true);
+}
+
+TEST_CASE(floatingEdgeTileRestoreOnDrag) {
+    SDragScope scope;
+    configureDrag("lume-restore");
+    SPAWN_KITTY("lume-restore");
+    placeWindow("lume-restore");
+    const auto M = monitorBox();
+
+    const auto L = dragWindow("lume-restore", M.x + 1, M.y + M.h / 2);
+    EXPECT(near(L.w, M.w / 2, 3), true);
+
+    // Grab the tiled window 1/4 across and drag away: it returns to 500x400 with the pointer at the same proportion.
+    const double GX = L.x + L.w / 4, GY = L.y + L.h / 2;
+    cursorTo(GX, GY);
+    press();
+    cursorTo(800, 500);
+    release();
+    const auto B = windowBox("lume-restore");
+    NLog::log("{}restored {},{} {}x{}", Colors::YELLOW, B.x, B.y, B.w, B.h);
+    EXPECT(near(B.w, 500, 3) && near(B.h, 400, 3), true);
+    EXPECT(near(800 - B.x, B.w / 4, 6), true);
+    EXPECT(near(500 - B.y, B.h / 2, 6), true);
+}
+
+// the edge-tile restore record must not outlive the window's stay on a workspace. A window edge-tiled, sent to another
+// workspace and brought back is a plain float: a later work-area change must not refit it as a tile.
+TEST_CASE(floatingEdgeTileRecordDroppedOnWorkspaceMove) {
+    SDragScope scope;
+    configureDrag("lume-tilemove");
+    SPAWN_KITTY("lume-tilemove");
+    placeWindow("lume-tilemove");
+    const auto M = monitorBox();
+
+    const auto L = dragWindow("lume-tilemove", M.x + 1, M.y + M.h / 2);
+    EXPECT(near(L.w, M.w / 2, 3), true);
+
+    OK(getFromSocket("/dispatch hl.dsp.window.move({ workspace = '2', follow = false, window = 'class:lume-tilemove' })"));
+    Tests::sync();
+    OK(getFromSocket("/dispatch hl.dsp.window.move({ workspace = '1', follow = false, window = 'class:lume-tilemove' })"));
+    Tests::sync();
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+
+    // Reserve 200px on the left: a stale tile record would refit the window to half of the new work area.
+    OK(getFromSocket(std::format("/eval hl.monitor({{ output = '{}', reserved = {{ top = 0, right = 0, bottom = 0, left = 200 }} }})", monitorName())));
+    Tests::sync();
+    const auto B = windowBox("lume-tilemove");
+    NLog::log("{}after reserve {},{} {}x{} (was {}x{})", Colors::YELLOW, B.x, B.y, B.w, B.h, L.w, L.h);
+    EXPECT(near(B.w, L.w, 3), true);
+}
+
+TEST_CASE(floatingEdgeTilePreview) {
+    SDragScope scope;
+    configureDrag("lume-preview");
+    SPAWN_KITTY("lume-preview");
+    placeWindow("lume-preview");
+    const auto M = monitorBox();
+    const auto B = windowBox("lume-preview");
+
+    cursorTo(B.x + B.w / 2, B.y + B.h / 2);
+    press();
+    cursorTo(M.x + M.w / 2, M.y + M.h / 2);
+    OK(getFromSocket("/eval hl.plugin.test.expect_edge_tile_preview(false)")); // not near an edge
+    cursorTo(M.x + 1, M.y + M.h / 2);
+    OK(getFromSocket("/eval hl.plugin.test.expect_edge_tile_preview(true)"));
+    cursorTo(M.x + M.w / 2, M.y + M.h / 2);
+    OK(getFromSocket("/eval hl.plugin.test.expect_edge_tile_preview(false)")); // leaving the zone clears it
+    cursorTo(M.x + M.w - 2, M.y + M.h / 2);
+    OK(getFromSocket("/eval hl.plugin.test.expect_edge_tile_preview(true)"));
+    release();
+    OK(getFromSocket("/eval hl.plugin.test.expect_edge_tile_preview(false)")); // gone after release
+}
+
+// edge tiling is animated. The preview fades and slides, the window glides into the zone.
+TEST_CASE(floatingEdgeTilePreviewAnimates) {
+    SDragScope scope;
+    configureDrag("lume-pvanim");
+    getFromSocket("/eval hl.config({ animations = { enabled = true } })"); // the test config disables them; the scope's /reload restores that
+    SPAWN_KITTY("lume-pvanim");
+    placeWindow("lume-pvanim");
+    const auto M = monitorBox();
+    const auto B = windowBox("lume-pvanim");
+
+    cursorTo(B.x + B.w / 2, B.y + B.h / 2);
+    press();
+    cursorTo(M.x + M.w / 2, M.y + M.h / 2);
+    OK(getFromSocket("/eval hl.plugin.test.expect_edge_tile_preview_state(0, false)"));
+
+    // Entering the left zone: alpha heads for 1, and the box grows from the window's own box (so it is mid-flight).
+    cursorTo(M.x + 1, M.y + M.h / 2);
+    OK(getFromSocket("/eval hl.plugin.test.expect_edge_tile_preview_state(1, false)"));
+    OK(getFromSocket(std::format("/eval hl.plugin.test.expect_edge_tile_preview_box({}, {}, {}, {}, true)", M.x, M.y, M.w / 2, M.h)));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+    OK(getFromSocket("/eval hl.plugin.test.expect_edge_tile_preview_state(1, true)"));
+    OK(getFromSocket(std::format("/eval hl.plugin.test.expect_edge_tile_preview_box({}, {}, {}, {}, false)", M.x, M.y, M.w / 2, M.h)));
+
+    // Moving to the right zone slides the box rather than hiding and re-showing it.
+    cursorTo(M.x + M.w - 2, M.y + M.h / 2);
+    OK(getFromSocket("/eval hl.plugin.test.expect_edge_tile_preview_state(1, true)"));
+    OK(getFromSocket(std::format("/eval hl.plugin.test.expect_edge_tile_preview_box({}, {}, {}, {}, true)", M.x + M.w / 2, M.y, M.w / 2, M.h)));
+
+    // Leaving fades out: still drawn at first, gone once alpha reaches 0.
+    cursorTo(M.x + M.w / 2, M.y + M.h / 2);
+    OK(getFromSocket("/eval hl.plugin.test.expect_edge_tile_preview_state(0, true)"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+    OK(getFromSocket("/eval hl.plugin.test.expect_edge_tile_preview_state(0, false)"));
+    release();
+}
+
+TEST_CASE(floatingEdgeTileWindowAnimates) {
+    SDragScope scope;
+    configureDrag("lume-winanim");
+    getFromSocket("/eval hl.config({ animations = { enabled = true } })");
+    SPAWN_KITTY("lume-winanim");
+    placeWindow("lume-winanim");
+    const auto M = monitorBox();
+    const auto B = windowBox("lume-winanim");
+
+    cursorTo(B.x + B.w / 2, B.y + B.h / 2);
+    press();
+    cursorTo(M.x + 1, M.y + M.h / 2);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1200)); // the preview is fully shown
+    release();
+    // Released over the zone: the goal is the zone at once, the window itself is still on its way there.
+    OK(getFromSocket(std::format("/eval hl.plugin.test.expect_window_animating_to('lume-winanim', {}, {}, {}, {}, true)", M.x, M.y, M.w / 2, M.h)));
+    OK(getFromSocket("/eval hl.plugin.test.expect_edge_tile_preview_state(0, true)"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    OK(getFromSocket(std::format("/eval hl.plugin.test.expect_window_animating_to('lume-winanim', {}, {}, {}, {}, false)", M.x, M.y, M.w / 2, M.h)));
+    OK(getFromSocket("/eval hl.plugin.test.expect_edge_tile_preview_state(0, false)"));
+
+    // Dragging the tiled window away restores it, gliding back out rather than jumping.
+    const auto L = windowBox("lume-winanim");
+    cursorTo(L.x + L.w / 4, L.y + L.h / 2);
+    press();
+    cursorTo(800, 500);
+    release();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    const auto R = windowBox("lume-winanim");
+    EXPECT(near(R.w, 500, 3) && near(R.h, 400, 3), true);
+}
+
+TEST_CASE(floatingEdgeTileAnimationsDisabled) {
+    SDragScope scope;
+    configureDrag("lume-noanim");
+    getFromSocket("/eval hl.config({ animations = { enabled = false } })");
+    SPAWN_KITTY("lume-noanim");
+    placeWindow("lume-noanim");
+    const auto M = monitorBox();
+    const auto B = windowBox("lume-noanim");
+
+    cursorTo(B.x + B.w / 2, B.y + B.h / 2);
+    press();
+    cursorTo(M.x + 1, M.y + M.h / 2);
+    release();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    // Instant: no glide, no fade.
+    OK(getFromSocket(std::format("/eval hl.plugin.test.expect_window_animating_to('lume-noanim', {}, {}, {}, {}, false)", M.x, M.y, M.w / 2, M.h)));
+    OK(getFromSocket("/eval hl.plugin.test.expect_edge_tile_preview_state(0, false)"));
+}
+
 // constraints on every floating geometry path.
 TEST_CASE(floatingKeepOnScreen) {
     SLumeScope scope;
@@ -326,6 +539,25 @@ TEST_CASE(floatingSizeHintsRespected) {
     B = windowBox("lume-hint");
     NLog::log("{}above max {}x{}", Colors::YELLOW, B.w, B.h);
     EXPECT(B.w <= 702 && B.h <= 502, true);
+}
+
+TEST_CASE(floatingEdgeTileRespectsMaxSize) {
+    SDragScope scope;
+    configureDrag("lume-maxz");
+    OK(getFromSocket("/eval hl.window_rule({ match = { class = '^lume-maxz$' }, min_size = '200 150', max_size = '700 500' })"));
+    SPAWN_KITTY("lume-maxz");
+    placeWindow("lume-maxz");
+    const auto M  = monitorBox();
+    const auto B0 = windowBox("lume-maxz");
+
+    // The half and the maximized box are larger than the window's maximum: it is not tiled or maximized.
+    const auto L = dragWindow("lume-maxz", M.x + 1, M.y + M.h / 2);
+    NLog::log("{}left edge with max hint {},{} {}x{}", Colors::YELLOW, L.x, L.y, L.w, L.h);
+    EXPECT(L.w <= 702 && L.h <= 502, true);
+    const auto T = dragWindow("lume-maxz", M.x + M.w / 2, M.y + 1);
+    EXPECT(T.w <= 702 && T.h <= 502, true);
+    EXPECT(getFromSocket("/activewindow").contains("fullscreen: 1"), false);
+    (void)B0;
 }
 
 // A floating window with a maximum size smaller than the work area cannot be maximized (mutter: can_maximize),
@@ -441,16 +673,20 @@ TEST_CASE(floatingHotplugMovesFloats) {
 
 TEST_CASE(floatingWorkAreaChangeRefitsTiled) {
     SDragScope scope;
-    configureDrag("lume-wa-m");
-    SPAWN_KITTY("lume-wa-m");
+    configureDrag("lume-wa-[tm]");
     const auto M = monitorBox();
 
-    // Floating-maximized window follows the reduced work area when a monitor reservation is added.
-    // TODO(Feature 5): add edge-tiled window half (lume-wa-t dragged to left edge) once Feature 5 edge-tiling lands.
+    // One window edge-tiled to the left half, the other floating-maximized.
+    SPAWN_KITTY("lume-wa-t");
+    placeWindow("lume-wa-t");
+    const auto L = dragWindow("lume-wa-t", M.x + 1, M.y + M.h / 2);
+    EXPECT(near(L.w, M.w / 2, 3) && near(L.h, M.h, 3), true);
+
+    SPAWN_KITTY("lume-wa-m");
     OK(getFromSocket("/dispatch hl.dsp.window.fullscreen({ mode = 'maximized', action = 'set', window = 'class:lume-wa-m' })"));
     std::this_thread::sleep_for(std::chrono::milliseconds(600));
 
-    // Reserve 60px at the top of the monitor: the maximized window follows the new work area.
+    // Reserve 60px at the top of the monitor: both follow the new work area.
     OK(getFromSocket(std::format("/eval hl.monitor({{ output = '{}', reserved = {{ top = 60, right = 0, bottom = 0, left = 0 }} }})", monitorName())));
     Tests::sync();
     std::this_thread::sleep_for(std::chrono::milliseconds(600));
@@ -459,4 +695,9 @@ TEST_CASE(floatingWorkAreaChangeRefitsTiled) {
     NLog::log("{}maximized after reserve {},{} {}x{}", Colors::YELLOW, MAXED.x, MAXED.y, MAXED.w, MAXED.h);
     EXPECT(MAXED.y >= M.y + 60 - 1, true);
     EXPECT(MAXED.y + MAXED.h <= M.y + M.h + 1 && MAXED.h >= M.h - 60 - 16, true);
+
+    const auto TILED = windowBox("lume-wa-t");
+    NLog::log("{}tiled after reserve {},{} {}x{}", Colors::YELLOW, TILED.x, TILED.y, TILED.w, TILED.h);
+    EXPECT(TILED.y >= M.y + 60 - 1, true);
+    EXPECT(near(TILED.w, M.w / 2, 3) && near(TILED.h, M.h - 60, 3), true);
 }

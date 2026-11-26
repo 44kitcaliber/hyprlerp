@@ -1,0 +1,845 @@
+#include <includes.hpp>
+#include <gtest/gtest.h>
+
+#define private   public
+#define protected public
+#include <desktop/view/window/Window.hpp>
+#include <layout/algorithm/Algorithm.hpp>
+#include <layout/algorithm/floating/default/DefaultFloatingAlgorithm.hpp>
+#include <layout/space/Space.hpp>
+#include <layout/supplementary/DragController.hpp>
+#include <output/Monitor.hpp>
+#include <state/MonitorState.hpp>
+#undef protected
+#undef private
+
+#include <Compositor.hpp>
+#include <animation/AnimationManager.hpp>
+#include <config/ConfigValue.hpp>
+#include <config/lua/ConfigManager.hpp>
+#include <config/shared/animation/AnimationTree.hpp>
+#include <config/shared/inotify/ConfigWatcher.hpp>
+#include <config/shared/monitor/MonitorRuleManager.hpp>
+#include <config/shared/workspace/WorkspaceRuleManager.hpp>
+#include <desktop/state/FocusState.hpp>
+#include <desktop/state/WindowState.hpp>
+#include <desktop/view/window/WindowBackend.hpp>
+#include <event/EventBus.hpp>
+#include <layout/LayoutManager.hpp>
+#include <layout/algorithm/TiledAlgorithm.hpp>
+#include <layout/target/WindowTarget.hpp>
+#include <managers/SessionLockManager.hpp>
+#include <managers/SeatManager.hpp>
+#include <managers/eventLoop/EventLoopManager.hpp>
+#include <managers/fullscreen/FullscreenController.hpp>
+#include <managers/input/InputManager.hpp>
+#include <pointer/PointerManager.hpp>
+#include <protocols/CursorShape.hpp>
+#include <protocols/IdleInhibit.hpp>
+#include <protocols/IdleNotify.hpp>
+#include <protocols/InputMethodV2.hpp>
+#include <protocols/PresentationTime.hpp>
+#include <protocols/SessionLock.hpp>
+#include <protocols/TextInputV1.hpp>
+#include <protocols/TextInputV3.hpp>
+#include <protocols/VirtualKeyboard.hpp>
+#include <protocols/VirtualPointer.hpp>
+#include <protocols/XDGShell.hpp>
+#include <protocols/core/Compositor.hpp>
+#include <protocols/core/Seat.hpp>
+#include <render/ElementRenderer.hpp>
+#include <render/Renderer.hpp>
+#include <render/decorations/DecorationPositioner.hpp>
+#include <workspace/RegularWorkspace.hpp>
+
+#include <chrono>
+#include <thread>
+#include <vector>
+
+using namespace Desktop::View;
+using namespace Fullscreen;
+using namespace Layout;
+using namespace Layout::Floating;
+using namespace Render;
+
+namespace {
+    class CEdgeTileTestOutput : public Aquamarine::IOutput {
+      public:
+        bool commit() override {
+            return false;
+        }
+        bool test() override {
+            return false;
+        }
+        SP<Aquamarine::IBackendImplementation> getBackend() override {
+            return nullptr;
+        }
+        std::vector<SDRMFormat> getRenderFormats() override {
+            return {};
+        }
+        bool pendingPageFlip() override {
+            return false;
+        }
+        bool pendingIdleFrame() override {
+            return false;
+        }
+    };
+
+    class CEdgeTileStubBackend : public IWindowBackend {
+      public:
+        bool valid() const override {
+            return true;
+        }
+        bool isMapped() const override {
+            return true;
+        }
+        eBackendType type() const override {
+            return eBackendType::WINDOW_BACKEND_WAYLAND;
+        }
+        pid_t pid() const override {
+            return 4000;
+        }
+        SP<CWLSurfaceResource> surface() const override {
+            return nullptr;
+        }
+        PHLWINDOW parent() const override {
+            return nullptr;
+        }
+        SBackendClientID clientID() const override {
+            return {};
+        }
+        bool initialCommit() const override {
+            return false;
+        }
+        bool clientDecorated() const override {
+            return false;
+        }
+        bool hasPendingResize() const override {
+            return false;
+        }
+        SClientGeometry geometry() const override {
+            return {};
+        }
+        SGeometryHints geometryHints(eBackendState) const override {
+            return m_hints;
+        }
+        SBackendMetadata metadata() const override {
+            return {};
+        }
+        SBackendTraits traits() const override {
+            return {};
+        }
+        double surfaceScale() const override {
+            return 1.0;
+        }
+        Vector2D reportedSize() const override {
+            return {500, 400};
+        }
+        CBox clientToLogical(const CBox& box, PHLMONITOR) const override {
+            return box;
+        }
+        CBox logicalToClient(const CBox& box, PHLMONITOR) const override {
+            return box;
+        }
+        Vector2D surfaceLocalToBuffer(const Vector2D& local) const override {
+            return local;
+        }
+        Vector2D bufferToSurfaceLocal(const Vector2D& buffer) const override {
+            return buffer;
+        }
+        void configure(const CBox&, PHLMONITOR, bool) override {}
+        void acknowledgeConfigure(const CBox&) override {}
+        void setActive(bool) override {}
+        void setFullscreen(bool) override {}
+        void setMaximized(bool) override {}
+        void setTiled(bool) override {}
+        void setResizing(bool) override {}
+        bool setSuspended(bool) override {
+            return false;
+        }
+        void           setMinimized(bool) override {}
+        void           restackToTop() override {}
+        void           close() override {}
+        void           ping() override {}
+        void           attach(PHLWINDOWREF) override {}
+
+        SGeometryHints m_hints;
+    };
+
+    class CNullTiledAlgorithm : public ITiledAlgorithm {
+      public:
+        void        newTarget(SP<ITarget>) override {}
+        void        movedTarget(SP<ITarget>, std::optional<Vector2D>) override {}
+        void        removeTarget(SP<ITarget>) override {}
+        void        resizeTarget(const Vector2D&, SP<ITarget>, eRectCorner) override {}
+        void        recalculate(eRecalculateReason) override {}
+        void        swapTargets(SP<ITarget>, SP<ITarget>) override {}
+        void        moveTargetInDirection(SP<ITarget>, Math::eDirection, bool) override {}
+        SP<ITarget> getNextCandidate(SP<ITarget>) override {
+            return nullptr;
+        }
+    };
+
+    class CNullElementRenderer : public IElementRenderer {
+      private:
+        void draw(CRenderContext&, WP<CBorderPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CClearPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CFramebufferElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CPreBlurElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CRectPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CShadowPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CInnerGlowPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CTexPassElement>, const CRegion&) override {}
+        void draw(CRenderContext&, WP<CTextureMatteElement>, const CRegion&) override {}
+    };
+
+    class CNullRenderer : public IHyprRenderer {
+      public:
+        CNullRenderer() : m_elements(makeUnique<CNullElementRenderer>()) {}
+
+        eType type() override {
+            return RT_GL;
+        }
+        SRenderResult endRender(const std::function<void()>&) override {
+            return {};
+        }
+        SP<ITexture> renderText(const std::string&, CHyprColor, int, bool, const std::string&, int, int) override {
+            return nullptr;
+        }
+        UP<ISyncFDManager> createSyncFDManager() override {
+            return nullptr;
+        }
+        WP<IElementRenderer> elementRenderer() override {
+            return m_elements;
+        }
+        SP<ITexture> createStencilTexture(int, int) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(bool) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(uint32_t, uint8_t*, uint32_t, const Vector2D&, bool, bool) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(const Aquamarine::SDMABUFAttrs&, bool) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(int, int, unsigned char*) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(cairo_surface_t*) override {
+            return nullptr;
+        }
+        SP<ITexture> createTexture(std::span<const float>, size_t) override {
+            return nullptr;
+        }
+        bool explicitSyncSupported() override {
+            return false;
+        }
+        bool fp16Supported() override {
+            return false;
+        }
+        std::vector<SDRMFormat> getDRMFormats() override {
+            return {};
+        }
+        std::vector<uint64_t> getDRMFormatModifiers(DRMFormat) override {
+            return {};
+        }
+        SP<IFramebuffer> createFB(const std::string&) override {
+            return nullptr;
+        }
+        void             disableScissor() override {}
+        void             blend(bool) override {}
+        void             drawShadow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, float, const SWindowRenderPresentation&) override {}
+        void             drawShadow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float,
+                                    const SWindowRenderPresentation&) override {}
+        void             drawGlow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, float) override {}
+        void             drawGlow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float) override {}
+        void             setViewport(int, int, int, int) override {}
+        SP<IFramebuffer> blurFramebuffer(CRenderContext&, SP<IFramebuffer>, float, const CRegion&, const SBlurContext&) override {
+            return nullptr;
+        }
+        void refreshBlurProvider() override {}
+        void expandBlurDamage(CRegion&, float) const override {}
+        bool blurProviderIsAnimated(CRenderContext&) const override {
+            return false;
+        }
+        bool blurProviderRequiresLiveBlur() const override {
+            return false;
+        }
+        bool reloadShaders(const std::string&) override {
+            return false;
+        }
+        void              renderOffToMain(CRenderContext&, SP<IFramebuffer>) override {}
+        SP<IRenderbuffer> getOrCreateRenderbufferInternal(SP<Aquamarine::IBuffer>, uint32_t) override {
+            return nullptr;
+        }
+        bool initRenderBuffer(CRenderContext&, SP<Aquamarine::IBuffer>, uint32_t) override {
+            return false;
+        }
+        bool beginRenderInternal(CRenderContext&, PHLMONITOR, CRegion&, bool) override {
+            return false;
+        }
+        bool beginFullFakeRenderInternal(CRenderContext&, PHLMONITOR, CRegion&, SP<IFramebuffer>, bool) override {
+            return false;
+        }
+
+        UP<CNullElementRenderer> m_elements;
+    };
+
+    class FloatingEdgeTilingUnit : public ::testing::Test {
+      protected:
+        void SetUp() override {
+            m_display.reset(wl_display_create());
+            ASSERT_TRUE(m_display);
+
+            m_previousCompositor      = std::move(g_pCompositor);
+            m_previousEventLoop       = std::move(g_pEventLoopManager);
+            m_previousRenderer        = std::move(g_pHyprRenderer);
+            m_previousDecoPositioner  = std::move(g_pDecorationPositioner);
+            m_previousWindows         = std::move(Desktop::windowState());
+            m_previousFocus           = std::move(Desktop::focusState());
+            m_previousFullscreen      = std::move(Fullscreen::controller());
+            m_previousMonitorState    = std::move(State::monitorState());
+            m_previousEventBus        = std::move(Event::bus());
+            Event::bus()              = makeUnique<Event::CEventBus>();
+            m_previousWatcher         = std::move(Config::watcher());
+            m_previousConfig          = std::move(Config::mgr());
+            m_previousAnimations      = std::move(Animation::mgr());
+            m_previousTree            = std::move(Config::animationTree());
+            m_previousMonitorRules    = std::move(Config::monitorRuleMgr());
+            m_previousWorkspaceRules  = std::move(Config::workspaceRuleMgr());
+            m_previousLayout          = std::move(g_layoutManager);
+            m_previousSeatMgr         = std::move(g_pSeatManager);
+            m_previousInputMgr        = std::move(g_pInputManager);
+            m_previousSessionLockMgr  = std::move(g_pSessionLockManager);
+            m_previousPointerMgr      = std::move(Pointer::mgr());
+            m_previousSeat            = std::move(PROTO::seat);
+            m_previousCursorShape     = std::move(PROTO::cursorShape);
+            m_previousIdleInhibit     = std::move(PROTO::idleInhibit);
+            m_previousIdle            = std::move(PROTO::idle);
+            m_previousSessionLock     = std::move(PROTO::sessionLock);
+            m_previousVirtualKeyboard = std::move(PROTO::virtualKeyboard);
+            m_previousVirtualPointer  = std::move(PROTO::virtualPointer);
+            m_previousTextInputV1     = std::move(PROTO::textInputV1);
+            m_previousTextInputV3     = std::move(PROTO::textInputV3);
+            m_previousIme             = std::move(PROTO::ime);
+            m_previousPresentation    = std::move(PROTO::presentation);
+            m_previousCoreCompositor  = std::move(PROTO::compositor);
+            m_previousXdgShell        = std::move(PROTO::xdgShell);
+            m_installedGlobals        = true;
+
+            Desktop::windowState()            = makeUnique<Desktop::CWindowState>();
+            Desktop::focusState()             = makeShared<Desktop::CFocusState>();
+            Fullscreen::controller()          = makeUnique<Fullscreen::CFullscreenController>();
+            State::monitorState()             = makeUnique<State::CMonitorStateTracker>();
+            g_pCompositor                     = makeUnique<CCompositor>(true);
+            g_pCompositor->m_wlDisplay        = m_display.get();
+            g_pCompositor->m_wlEventLoop      = wl_display_get_event_loop(m_display.get());
+            g_pCompositor->m_drm.fd           = -1;
+            g_pCompositor->m_drmRenderNode.fd = -1;
+            g_pCompositor->m_instancePath     = std::string(128, 'x');
+            Aquamarine::SBackendImplementationOptions backendOpts;
+            backendOpts.backendType    = Aquamarine::AQ_BACKEND_NULL;
+            g_pCompositor->m_aqBackend = Aquamarine::CBackend::create({backendOpts}, Aquamarine::SBackendOptions{});
+            ASSERT_TRUE(g_pCompositor->m_aqBackend);
+            g_pEventLoopManager = makeUnique<CEventLoopManager>(m_display.get(), g_pCompositor->m_wlEventLoop);
+            Config::watcher()   = makeUnique<Config::CConfigWatcher>();
+            Config::mgr()       = makeUnique<Config::Lua::CConfigManager>();
+            CConfigValueBase::flushCaches();
+            Animation::mgr()           = makeUnique<Animation::CHyprAnimationManager>();
+            Config::animationTree()    = makeUnique<Config::CAnimationTreeController>();
+            Config::monitorRuleMgr()   = makeUnique<Config::CMonitorRuleManager>();
+            Config::workspaceRuleMgr() = makeUnique<Config::CWorkspaceRuleManager>();
+            g_layoutManager            = makeUnique<Layout::CLayoutManager>();
+            g_pDecorationPositioner    = makeUnique<CDecorationPositioner>();
+            g_pHyprRenderer            = makeUnique<CNullRenderer>();
+            if (g_pHyprRenderer->m_cursorTicker)
+                wl_event_source_timer_update(g_pHyprRenderer->m_cursorTicker, 0);
+
+            PROTO::presentation    = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "edge-tile-test-presentation");
+            PROTO::compositor      = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "edge-tile-test-compositor");
+            PROTO::xdgShell        = makeUnique<CXDGShellProtocol>(&xdg_wm_base_interface, 6, "edge-tile-test-shell");
+            PROTO::seat            = makeUnique<CWLSeatProtocol>(&wl_seat_interface, 9, "edge-tile-test-seat");
+            PROTO::cursorShape     = makeUnique<CCursorShapeProtocol>(&wp_cursor_shape_manager_v1_interface, 2, "edge-tile-test-cursor-shape");
+            PROTO::idleInhibit     = makeUnique<CIdleInhibitProtocol>(&zwp_idle_inhibit_manager_v1_interface, 1, "edge-tile-test-idle-inhibit");
+            PROTO::idle            = makeUnique<CIdleNotifyProtocol>(&ext_idle_notifier_v1_interface, 2, "edge-tile-test-idle");
+            PROTO::sessionLock     = makeUnique<CSessionLockProtocol>(&ext_session_lock_manager_v1_interface, 1, "edge-tile-test-session-lock");
+            PROTO::virtualKeyboard = makeUnique<CVirtualKeyboardProtocol>(&zwp_virtual_keyboard_manager_v1_interface, 1, "edge-tile-test-vkb");
+            PROTO::virtualPointer  = makeUnique<CVirtualPointerProtocol>(&zwlr_virtual_pointer_manager_v1_interface, 2, "edge-tile-test-vp");
+            PROTO::textInputV1     = makeUnique<CTextInputV1Protocol>(&zwp_text_input_manager_v1_interface, 1, "edge-tile-test-ti1");
+            PROTO::textInputV3     = makeUnique<CTextInputV3Protocol>(&zwp_text_input_manager_v3_interface, 1, "edge-tile-test-ti3");
+            PROTO::ime             = makeUnique<CInputMethodV2Protocol>(&zwp_input_method_manager_v2_interface, 1, "edge-tile-test-ime");
+
+            g_pSeatManager        = makeUnique<CSeatManager>();
+            g_pInputManager       = makeUnique<CInputManager>();
+            g_pSessionLockManager = makeUnique<CSessionLockManager>();
+            Pointer::mgr()        = makeUnique<Pointer::CPointerManager>();
+
+            m_monitor = makeMonitor("edge-mon-1", {0, 0}, {1920, 1080});
+            State::monitorState()->m_monitors.push_back(m_monitor);
+
+            m_workspace = Workspace::CRegularWorkspace::create(Workspace::SWorkspaceNumberedID{1}, m_monitor, "1");
+            ASSERT_TRUE(m_workspace);
+            m_monitor->m_activeWorkspace = m_workspace;
+            m_workspace->setVisible(true);
+            m_space = m_workspace->space();
+            ASSERT_TRUE(m_space);
+            m_space->m_workArea         = {0, 0, 1920, 1080};
+            m_space->m_floatingWorkArea = {0, 0, 1920, 1080};
+
+            auto tiled    = makeUnique<CNullTiledAlgorithm>();
+            auto floating = makeUnique<CDefaultFloatingAlgorithm>();
+            m_floating    = floating.get();
+            m_algo        = CAlgorithm::create(std::move(tiled), std::move(floating), m_space);
+            m_space->setAlgorithmProvider(m_algo);
+
+            setEdgeTilingConfig(true, 8);
+            setAnimationsConfig(false);
+        }
+
+        void TearDown() override {
+            if (g_layoutManager && g_layoutManager->dragController()) {
+                g_layoutManager->dragController()->m_target.reset();
+                g_layoutManager->dragController()->m_dragMode = MBIND_INVALID;
+            }
+            if (Desktop::windowState())
+                Desktop::windowState()->clear();
+            m_windows.clear();
+            m_algo.reset();
+            m_space.reset();
+            m_workspace.reset();
+            m_monitor.reset();
+            if (!m_installedGlobals)
+                return;
+
+            Pointer::mgr()             = std::move(m_previousPointerMgr);
+            g_pSessionLockManager      = std::move(m_previousSessionLockMgr);
+            g_pInputManager            = std::move(m_previousInputMgr);
+            g_pSeatManager             = std::move(m_previousSeatMgr);
+            PROTO::ime                 = std::move(m_previousIme);
+            PROTO::textInputV3         = std::move(m_previousTextInputV3);
+            PROTO::textInputV1         = std::move(m_previousTextInputV1);
+            PROTO::virtualPointer      = std::move(m_previousVirtualPointer);
+            PROTO::virtualKeyboard     = std::move(m_previousVirtualKeyboard);
+            PROTO::sessionLock         = std::move(m_previousSessionLock);
+            PROTO::idle                = std::move(m_previousIdle);
+            PROTO::idleInhibit         = std::move(m_previousIdleInhibit);
+            PROTO::cursorShape         = std::move(m_previousCursorShape);
+            PROTO::seat                = std::move(m_previousSeat);
+            PROTO::xdgShell            = std::move(m_previousXdgShell);
+            PROTO::compositor          = std::move(m_previousCoreCompositor);
+            PROTO::presentation        = std::move(m_previousPresentation);
+            g_layoutManager            = std::move(m_previousLayout);
+            Config::workspaceRuleMgr() = std::move(m_previousWorkspaceRules);
+            Config::monitorRuleMgr()   = std::move(m_previousMonitorRules);
+            g_pDecorationPositioner    = std::move(m_previousDecoPositioner);
+            g_pHyprRenderer            = std::move(m_previousRenderer);
+            Animation::mgr()           = std::move(m_previousAnimations);
+            Config::animationTree()    = std::move(m_previousTree);
+            Config::mgr()              = std::move(m_previousConfig);
+            Config::watcher()          = std::move(m_previousWatcher);
+            if (Config::mgr())
+                CConfigValueBase::flushCaches();
+            g_pEventLoopManager      = std::move(m_previousEventLoop);
+            g_pCompositor            = std::move(m_previousCompositor);
+            Event::bus()             = std::move(m_previousEventBus);
+            State::monitorState()    = std::move(m_previousMonitorState);
+            Fullscreen::controller() = std::move(m_previousFullscreen);
+            Desktop::focusState()    = std::move(m_previousFocus);
+            Desktop::windowState()   = std::move(m_previousWindows);
+        }
+
+        static void setEdgeTilingConfig(bool enabled, int threshold) {
+            *CConfigValue<Config::BOOL>("general:floating_edge_tiling").ptr()       = enabled;
+            *CConfigValue<Config::INTEGER>("general:floating_edge_threshold").ptr() = threshold;
+        }
+
+        static void setAnimationsConfig(bool enabled) {
+            *CConfigValue<Config::BOOL>("animations:enabled").ptr() = enabled;
+            Config::animationTree()->setConfigForNode("windowsMove", enabled, 10.F, "default");
+            Config::animationTree()->setConfigForNode("fadeIn", enabled, 10.F, "default");
+            Config::animationTree()->setConfigForNode("fadeOut", enabled, 10.F, "default");
+        }
+
+        PHLMONITOR makeMonitor(const std::string& name, const Vector2D& pos, const Vector2D& size) {
+            auto output      = makeShared<CEdgeTileTestOutput>();
+            output->name     = name;
+            auto mon         = makeShared<Monitor::CMonitor>(output);
+            mon->m_self      = mon;
+            mon->m_enabled   = true;
+            mon->m_position  = pos;
+            mon->m_size      = size;
+            mon->m_pixelSize = mon->m_transformedSize = size;
+            mon->m_damage.setSize(size);
+            mon->m_damage.m_current.clear();
+            return mon;
+        }
+
+        PHLWINDOW makeWindow(const CBox& box = {400, 300, 500, 400}, bool floating = true, CEdgeTileStubBackend** outBackend = nullptr) {
+            auto  backendPtr = makeUnique<CEdgeTileStubBackend>();
+            auto* raw        = backendPtr.get();
+            auto  w          = CWindow::create(std::move(backendPtr));
+            w->m_isMapped    = true;
+            w->m_workspace   = m_workspace;
+            w->m_monitor     = m_monitor;
+            w->layoutTarget()->setFloating(floating);
+            w->layoutTarget()->setSpaceGhost(m_space);
+            m_space->m_targets.emplace_back(w->layoutTarget());
+            if (floating)
+                m_algo->m_floatingTargets.emplace_back(w->layoutTarget());
+            m_floating->setTargetGeom(box, w->layoutTarget());
+            w->layoutTarget()->warpPositionSize();
+            m_windows.emplace_back(w);
+            if (outBackend)
+                *outBackend = raw;
+            return w;
+        }
+
+        void tileTargetAt(const SP<ITarget>& target, const Vector2D& pointer) {
+            m_floating->dragBegan(target, target->position().middle());
+            m_floating->dragMoved(target, pointer);
+            m_floating->dragEnded(target, pointer);
+            target->warpPositionSize();
+        }
+
+        std::unique_ptr<wl_display, decltype(&wl_display_destroy)> m_display{nullptr, wl_display_destroy};
+        PHLMONITOR                                                 m_monitor;
+        PHLWORKSPACE                                               m_workspace;
+        SP<CSpace>                                                 m_space;
+        SP<CAlgorithm>                                             m_algo;
+        CDefaultFloatingAlgorithm*                                 m_floating = nullptr;
+        std::vector<PHLWINDOW>                                     m_windows;
+
+        bool                                                       m_installedGlobals = false;
+        UP<CCompositor>                                            m_previousCompositor;
+        UP<CEventLoopManager>                                      m_previousEventLoop;
+        UP<IHyprRenderer>                                          m_previousRenderer;
+        UP<CDecorationPositioner>                                  m_previousDecoPositioner;
+        UP<Desktop::CWindowState>                                  m_previousWindows;
+        SP<Desktop::CFocusState>                                   m_previousFocus;
+        UP<Fullscreen::CFullscreenController>                      m_previousFullscreen;
+        UP<State::CMonitorStateTracker>                            m_previousMonitorState;
+        UP<Event::CEventBus>                                       m_previousEventBus;
+        UP<Config::CConfigWatcher>                                 m_previousWatcher;
+        UP<Config::IConfigManager>                                 m_previousConfig;
+        UP<Animation::CHyprAnimationManager>                       m_previousAnimations;
+        UP<Config::CAnimationTreeController>                       m_previousTree;
+        UP<Config::CMonitorRuleManager>                            m_previousMonitorRules;
+        UP<Config::CWorkspaceRuleManager>                          m_previousWorkspaceRules;
+        UP<Layout::CLayoutManager>                                 m_previousLayout;
+        UP<CSeatManager>                                           m_previousSeatMgr;
+        UP<CInputManager>                                          m_previousInputMgr;
+        UP<CSessionLockManager>                                    m_previousSessionLockMgr;
+        UP<Pointer::CPointerManager>                               m_previousPointerMgr;
+        UP<CWLSeatProtocol>                                        m_previousSeat;
+        UP<CCursorShapeProtocol>                                   m_previousCursorShape;
+        UP<CIdleInhibitProtocol>                                   m_previousIdleInhibit;
+        UP<CIdleNotifyProtocol>                                    m_previousIdle;
+        UP<CSessionLockProtocol>                                   m_previousSessionLock;
+        UP<CVirtualKeyboardProtocol>                               m_previousVirtualKeyboard;
+        UP<CVirtualPointerProtocol>                                m_previousVirtualPointer;
+        UP<CTextInputV1Protocol>                                   m_previousTextInputV1;
+        UP<CTextInputV3Protocol>                                   m_previousTextInputV3;
+        UP<CInputMethodV2Protocol>                                 m_previousIme;
+        UP<CPresentationProtocol>                                  m_previousPresentation;
+        UP<CWLCompositorProtocol>                                  m_previousCoreCompositor;
+        UP<CXDGShellProtocol>                                      m_previousXdgShell;
+    };
+}
+
+TEST_F(FloatingEdgeTilingUnit, ZoneDetectionAndPrecedence) {
+    CEdgeTileStubBackend* backend = nullptr;
+    auto                  w       = makeWindow({400, 300, 500, 400}, true, &backend);
+    const auto            T       = w->layoutTarget();
+
+    // Default threshold = 8, corner = 48, MON = {0,0,1920,1080}, AREA = {0,0,1920,1080}.
+    auto leftHalf = m_floating->evaluateEdgeZone(T, {8, 540});
+    ASSERT_TRUE(leftHalf.box.has_value());
+    EXPECT_FALSE(leftHalf.maximize);
+    EXPECT_EQ(*leftHalf.box, CBox(0, 0, 960, 1080));
+
+    auto rightHalf = m_floating->evaluateEdgeZone(T, {1912, 540});
+    ASSERT_TRUE(rightHalf.box.has_value());
+    EXPECT_FALSE(rightHalf.maximize);
+    EXPECT_EQ(*rightHalf.box, CBox(960, 0, 960, 1080));
+
+    // All 4 corners (6 * threshold = 48px band along vertical edges).
+    auto topLeft = m_floating->evaluateEdgeZone(T, {1, 48});
+    ASSERT_TRUE(topLeft.box.has_value());
+    EXPECT_FALSE(topLeft.maximize);
+    EXPECT_EQ(*topLeft.box, CBox(0, 0, 960, 540));
+
+    auto botLeft = m_floating->evaluateEdgeZone(T, {1, 1032});
+    ASSERT_TRUE(botLeft.box.has_value());
+    EXPECT_FALSE(botLeft.maximize);
+    EXPECT_EQ(*botLeft.box, CBox(0, 540, 960, 540));
+
+    auto topRight = m_floating->evaluateEdgeZone(T, {1918, 48});
+    ASSERT_TRUE(topRight.box.has_value());
+    EXPECT_FALSE(topRight.maximize);
+    EXPECT_EQ(*topRight.box, CBox(960, 0, 960, 540));
+
+    auto botRight = m_floating->evaluateEdgeZone(T, {1918, 1032});
+    ASSERT_TRUE(botRight.box.has_value());
+    EXPECT_FALSE(botRight.maximize);
+    EXPECT_EQ(*botRight.box, CBox(960, 540, 960, 540));
+
+    // Corner precedence over top maximize: (1, 1) and (1918, 1) are top quarters, not maximize.
+    auto cornerOverTopLeft = m_floating->evaluateEdgeZone(T, {1, 1});
+    ASSERT_TRUE(cornerOverTopLeft.box.has_value());
+    EXPECT_FALSE(cornerOverTopLeft.maximize);
+    EXPECT_EQ(*cornerOverTopLeft.box, CBox(0, 0, 960, 540));
+
+    auto cornerOverTopRight = m_floating->evaluateEdgeZone(T, {1918, 1});
+    ASSERT_TRUE(cornerOverTopRight.box.has_value());
+    EXPECT_FALSE(cornerOverTopRight.maximize);
+    EXPECT_EQ(*cornerOverTopRight.box, CBox(960, 0, 960, 540));
+
+    // Top edge outside corner bands maximizes.
+    auto topMax = m_floating->evaluateEdgeZone(T, {960, 8});
+    ASSERT_TRUE(topMax.box.has_value());
+    EXPECT_TRUE(topMax.maximize);
+    EXPECT_EQ(*topMax.box, CBox(0, 0, 1920, 1080));
+
+    // Bottom edge outside corner bands and interior points offer no zone.
+    EXPECT_FALSE(m_floating->evaluateEdgeZone(T, {960, 1079}).box.has_value());
+    EXPECT_FALSE(m_floating->evaluateEdgeZone(T, {960, 540}).box.has_value());
+
+    // Out-of-monitor pointer rejection.
+    EXPECT_FALSE(m_floating->evaluateEdgeZone(T, {-1, 540}).box.has_value());
+    EXPECT_FALSE(m_floating->evaluateEdgeZone(T, {1920, 540}).box.has_value());
+    EXPECT_FALSE(m_floating->evaluateEdgeZone(T, {960, -1}).box.has_value());
+
+    // Hit-testing still uses monitor logicalBox while geometry uses reserved-adjusted workArea.
+    m_space->m_floatingWorkArea = {20, 60, 1900, 1020};
+    auto reservedTopLeft        = m_floating->evaluateEdgeZone(T, {1, 1});
+    ASSERT_TRUE(reservedTopLeft.box.has_value());
+    EXPECT_EQ(*reservedTopLeft.box, CBox(20, 60, 950, 510));
+    m_space->m_floatingWorkArea = {0, 0, 1920, 1080};
+
+    // Threshold < 1 clamps to 1.
+    setEdgeTilingConfig(true, 0);
+    EXPECT_TRUE(m_floating->evaluateEdgeZone(T, {1, 540}).box.has_value());
+    EXPECT_FALSE(m_floating->evaluateEdgeZone(T, {2, 540}).box.has_value());
+
+    // Disabling floating_edge_tiling rejects all zones.
+    setEdgeTilingConfig(false, 8);
+    EXPECT_FALSE(m_floating->evaluateEdgeZone(T, {1, 540}).box.has_value());
+    EXPECT_FALSE(m_floating->evaluateEdgeZone(T, {960, 1}).box.has_value());
+    setEdgeTilingConfig(true, 8);
+
+    // Fixed-size exclusion (min == max on both axes).
+    backend->m_hints.minSize = Vector2D{500, 400};
+    backend->m_hints.maxSize = Vector2D{500, 400};
+    EXPECT_FALSE(m_floating->evaluateEdgeZone(T, {1, 540}).box.has_value());
+
+    // minSize / maxSize rejection with 1 px rounding tolerance (left half is 960x1080).
+    backend->m_hints.maxSize.reset();
+    backend->m_hints.minSize = Vector2D{961, 100};
+    EXPECT_TRUE(m_floating->evaluateEdgeZone(T, {1, 540}).box.has_value());
+    backend->m_hints.minSize = Vector2D{962, 100};
+    EXPECT_FALSE(m_floating->evaluateEdgeZone(T, {1, 540}).box.has_value());
+
+    backend->m_hints.minSize.reset();
+    backend->m_hints.maxSize = Vector2D{959, 1080};
+    EXPECT_TRUE(m_floating->evaluateEdgeZone(T, {1, 540}).box.has_value());
+    backend->m_hints.maxSize = Vector2D{958, 1080};
+    EXPECT_FALSE(m_floating->evaluateEdgeZone(T, {1, 540}).box.has_value());
+}
+
+TEST_F(FloatingEdgeTilingUnit, DragLifecycleAndBookkeeping) {
+    auto       w = makeWindow({300, 200, 500, 400});
+    const auto T = w->layoutTarget();
+
+    // dragMoved tracks zone transitions.
+    m_floating->dragBegan(T, {550, 400});
+    m_floating->dragMoved(T, {960, 540});
+    EXPECT_FALSE(m_floating->dragPreview().has_value());
+    m_floating->dragMoved(T, {2, 540});
+    ASSERT_TRUE(m_floating->dragPreview().has_value());
+    EXPECT_EQ(*m_floating->dragPreview(), CBox(0, 0, 960, 1080));
+    m_floating->dragMoved(T, {960, 540});
+    EXPECT_FALSE(m_floating->dragPreview().has_value());
+
+    // dragEnded on left half records preTileBox, tiledBox, and relative work-area fractions.
+    m_floating->dragMoved(T, {2, 540});
+    m_floating->dragEnded(T, {2, 540});
+    EXPECT_FALSE(m_floating->dragPreview().has_value());
+    EXPECT_EQ(T->position(), CBox(0, 0, 960, 1080));
+    ASSERT_TRUE(m_floating->m_tiledTargets.contains(T));
+    const auto RECORD = m_floating->m_tiledTargets.at(T);
+    EXPECT_EQ(RECORD.preTileBox, CBox(300, 200, 500, 400));
+    EXPECT_EQ(RECORD.tiledBox, CBox(0, 0, 960, 1080));
+    EXPECT_DOUBLE_EQ(RECORD.relArea.x, 0.0);
+    EXPECT_DOUBLE_EQ(RECORD.relArea.y, 0.0);
+    EXPECT_DOUBLE_EQ(RECORD.relArea.w, 0.5);
+    EXPECT_DOUBLE_EQ(RECORD.relArea.h, 1.0);
+
+    // dragBegan on untouched tiled box (< 3 px tolerance) erases record and restores pre-tile size proportionally under pointer.
+    // Pointer at (240, 540) = 25% across, 50% down -> pos = (240 - 125, 540 - 200) = (115, 340).
+    m_floating->dragBegan(T, {240, 540});
+    EXPECT_FALSE(m_floating->m_tiledTargets.contains(T));
+    EXPECT_EQ(T->position(), CBox(115, 340, 500, 400));
+
+    // Re-tile to right half, then simulate external move/resize (>= 3 px): dragBegan erases record without resizing.
+    m_floating->dragMoved(T, {1918, 540});
+    m_floating->dragEnded(T, {1918, 540});
+    ASSERT_TRUE(m_floating->m_tiledTargets.contains(T));
+    const CBox EXTERNALLY_CHANGED{964, 10, 900, 900};
+    m_floating->setTargetGeom(EXTERNALLY_CHANGED, T);
+    m_floating->dragBegan(T, {1200, 400});
+    EXPECT_FALSE(m_floating->m_tiledTargets.contains(T));
+    EXPECT_EQ(T->position(), EXTERNALLY_CHANGED);
+
+    // Top-edge drop restores pre-drag box before invoking FSMODE_MAXIMIZED and creates no tile record.
+    m_floating->dragMoved(T, {960, 2});
+    m_floating->dragEnded(T, {960, 2});
+    EXPECT_FALSE(m_floating->m_tiledTargets.contains(T));
+    EXPECT_TRUE(Fullscreen::controller()->isFullscreen(w, FSMODE_MAXIMIZED));
+    ASSERT_TRUE(m_floating->m_datas.contains(T));
+    EXPECT_EQ(m_floating->m_datas.at(T).lastBox, EXTERNALLY_CHANGED);
+
+    Fullscreen::controller()->setFullscreenMode(w, FSMODE_NONE);
+    EXPECT_EQ(T->position(), EXTERNALLY_CHANGED);
+}
+
+TEST_F(FloatingEdgeTilingUnit, RemoveTargetDropsTileRecord) {
+    auto       w = makeWindow({400, 300, 500, 400});
+    const auto T = w->layoutTarget();
+
+    tileTargetAt(T, {2, 540});
+    ASSERT_TRUE(m_floating->m_tiledTargets.contains(T));
+    EXPECT_EQ(T->position(), CBox(0, 0, 960, 1080));
+
+    // Initialize m_area before removing target.
+    m_floating->recalculate();
+    m_floating->removeTarget(T);
+    EXPECT_FALSE(m_floating->m_tiledTargets.contains(T));
+
+    // Returning to the space and changing work area must treat the window as a plain float, not refit as a 50% tile.
+    m_space->m_floatingWorkArea = {0, 60, 1600, 900};
+    m_floating->recalculate();
+    EXPECT_EQ(T->position(), CBox(0, 60, 960, 900));
+}
+
+TEST_F(FloatingEdgeTilingUnit, RecalculateRefitsEdgeTiledAndDropsStale) {
+    auto wFit    = makeWindow({100, 100, 500, 400});
+    auto wStale  = makeWindow({200, 100, 500, 400});
+    auto wPinned = makeWindow({300, 100, 500, 400});
+    auto wHidden = makeWindow({400, 100, 500, 400});
+    auto wMax    = makeWindow({500, 100, 500, 400});
+    auto wDrag   = makeWindow({600, 100, 500, 400});
+
+    tileTargetAt(wFit->layoutTarget(), {2, 540});     // left half
+    tileTargetAt(wStale->layoutTarget(), {2, 540});   // left half, then resized >= 3px
+    tileTargetAt(wPinned->layoutTarget(), {2, 540});  // left half, then pinned
+    tileTargetAt(wHidden->layoutTarget(), {2, 540});  // left half, then hidden
+    tileTargetAt(wMax->layoutTarget(), {1918, 540});  // right half, then maximized
+    tileTargetAt(wDrag->layoutTarget(), {1918, 540}); // right half, then actively dragged
+
+    // Initialize m_area while all windows are at baseline geometry.
+    m_floating->recalculate();
+
+    // Mutate states before changing work area.
+    m_floating->setTargetGeom({50, 50, 700, 600}, wStale->layoutTarget());
+    wPinned->m_state |= WINDOW_STATE_PINNED;
+    wHidden->setHidden(true);
+    Fullscreen::controller()->setFullscreenMode(wMax, FSMODE_MAXIMIZED);
+    g_layoutManager->dragController()->m_target = wDrag->layoutTarget();
+
+    const CBox PINNED_POS = wPinned->layoutTarget()->position();
+    const CBox HIDDEN_POS = wHidden->layoutTarget()->position();
+    const CBox DRAG_POS   = wDrag->layoutTarget()->position();
+
+    m_space->m_floatingWorkArea = {40, 60, 1600, 900};
+    m_floating->recalculate();
+
+    // Matching edge-tiled target proportionally refits (rel {0, 0, 0.5, 1} * {40, 60, 1600, 900}) and updates tiledBox.
+    const CBox EXPECTED_REFIT{40, 60, 800, 900};
+    EXPECT_EQ(wFit->layoutTarget()->position(), EXPECTED_REFIT);
+    ASSERT_TRUE(m_floating->m_tiledTargets.contains(wFit->layoutTarget()));
+    EXPECT_EQ(m_floating->m_tiledTargets.at(wFit->layoutTarget()).tiledBox, EXPECTED_REFIT);
+
+    // Stale tile record is dropped and falls through to plain-float clamping inside {40, 60, 1600, 900}.
+    EXPECT_FALSE(m_floating->m_tiledTargets.contains(wStale->layoutTarget()));
+    EXPECT_EQ(wStale->layoutTarget()->position(), CBox(50, 60, 700, 600));
+
+    // Pinned, hidden, maximized, and actively dragged targets are skipped by the tile-refit / plain-float loop.
+    EXPECT_EQ(wPinned->layoutTarget()->position(), PINNED_POS);
+    EXPECT_EQ(wHidden->layoutTarget()->position(), HIDDEN_POS);
+    EXPECT_EQ(wDrag->layoutTarget()->position(), DRAG_POS);
+    EXPECT_EQ(wMax->layoutTarget()->position(), CBox(40, 60, 1600, 900));
+}
+
+TEST_F(FloatingEdgeTilingUnit, PreviewAnimationStateAndDamage) {
+    setAnimationsConfig(true);
+    auto       w = makeWindow({400, 300, 500, 400});
+    const auto T = w->layoutTarget();
+
+    EXPECT_FALSE(m_floating->dragPreviewState().has_value());
+    m_monitor->m_damage.m_current.clear();
+
+    // Entering from alpha <= 0 warps preview box to window's position/size and starts fadeIn (no damage until alpha > 0).
+    m_floating->dragMoved(T, {2, 540});
+    auto st = m_floating->dragPreviewState();
+    ASSERT_TRUE(st.has_value());
+    EXPECT_FLOAT_EQ(st->goalAlpha, 1.F);
+    EXPECT_EQ(st->goalBox, CBox(0, 0, 960, 1080));
+    EXPECT_EQ(st->box, CBox(400, 300, 500, 400));
+    EXPECT_FALSE(m_monitor->m_damage.hasChanged());
+
+    // Advance animations slightly so alpha > 0 and box is mid-flight, emitting damage updates.
+    m_monitor->m_damage.m_current.clear();
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    Animation::mgr()->tick();
+    st = m_floating->dragPreviewState();
+    ASSERT_TRUE(st.has_value());
+    EXPECT_GT(st->alpha, 0.F);
+    EXPECT_NE(st->box, CBox(400, 300, 500, 400));
+    EXPECT_TRUE(m_monitor->m_damage.hasChanged());
+
+    // Switching to another zone while alpha > 0 slides from current box (does not snap back to window box).
+    const CBox MID_BOX = st->box;
+    m_monitor->m_damage.m_current.clear();
+    m_floating->dragMoved(T, {1918, 540});
+    st = m_floating->dragPreviewState();
+    ASSERT_TRUE(st.has_value());
+    EXPECT_FLOAT_EQ(st->goalAlpha, 1.F);
+    EXPECT_EQ(st->goalBox, CBox(960, 0, 960, 1080));
+    EXPECT_EQ(st->box, MID_BOX);
+    EXPECT_TRUE(m_monitor->m_damage.hasChanged());
+
+    // Exiting zone switches to fadeOut (goalAlpha = 0) while keeping dragPreviewState() non-null until alpha <= 0.
+    m_monitor->m_damage.m_current.clear();
+    m_floating->dragMoved(T, {960, 540});
+    st = m_floating->dragPreviewState();
+    ASSERT_TRUE(st.has_value());
+    EXPECT_FLOAT_EQ(st->goalAlpha, 0.F);
+    EXPECT_GT(st->alpha, 0.F);
+    EXPECT_EQ(st->goalBox, CBox(960, 0, 960, 1080));
+    EXPECT_TRUE(m_monitor->m_damage.hasChanged());
+
+    // Once alpha reaches 0, dragPreviewState() returns std::nullopt.
+    m_monitor->m_damage.m_current.clear();
+    m_floating->m_previewAlpha->warp();
+    EXPECT_FALSE(m_floating->dragPreviewState().has_value());
+    EXPECT_TRUE(m_monitor->m_damage.hasChanged());
+
+    // With animations disabled, enter and exit warp immediately and emit damage.
+    setAnimationsConfig(false);
+    m_monitor->m_damage.m_current.clear();
+    m_floating->dragMoved(T, {2, 540});
+    st = m_floating->dragPreviewState();
+    ASSERT_TRUE(st.has_value());
+    EXPECT_FLOAT_EQ(st->alpha, 1.F);
+    EXPECT_FLOAT_EQ(st->goalAlpha, 1.F);
+    EXPECT_EQ(st->box, CBox(0, 0, 960, 1080));
+    EXPECT_EQ(st->goalBox, CBox(0, 0, 960, 1080));
+    EXPECT_TRUE(m_monitor->m_damage.hasChanged());
+
+    m_monitor->m_damage.m_current.clear();
+    m_floating->dragMoved(T, {960, 540});
+    EXPECT_FALSE(m_floating->dragPreviewState().has_value());
+    EXPECT_TRUE(m_monitor->m_damage.hasChanged());
+}

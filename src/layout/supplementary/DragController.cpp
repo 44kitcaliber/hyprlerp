@@ -4,6 +4,8 @@
 #include "../../desktop/view/window/WindowPresentation.hpp"
 
 #include "../LayoutManager.hpp"
+#include "../algorithm/Algorithm.hpp"
+#include "../algorithm/FloatingAlgorithm.hpp"
 #include "../space/Space.hpp"
 #include "../target/WindowTarget.hpp"
 
@@ -25,9 +27,7 @@
 using namespace Layout;
 using namespace Layout::Supplementary;
 
-static constexpr auto RESIZE_GATE_TIMEOUT = std::chrono::milliseconds(100);
-
-static bool           isResizeMode(eMouseBindMode mode) {
+static bool isResizeMode(eMouseBindMode mode) {
     return mode == MBIND_RESIZE || mode == MBIND_RESIZE_FORCE_RATIO || mode == MBIND_RESIZE_BLOCK_RATIO;
 }
 
@@ -59,6 +59,15 @@ static void setClientResizingState(SP<ITarget> target, bool resizing) {
     target->window()->backend().setResizing(resizing);
 }
 
+static IFloatingAlgorithm* floatingAlgoOf(const SP<ITarget>& target) {
+    if (!target->space() || !target->space()->algorithm())
+        return nullptr;
+
+    return target->space()->algorithm()->floatingAlgo().get();
+}
+
+static constexpr auto RESIZE_GATE_TIMEOUT = std::chrono::milliseconds(100);
+
 CDragStateController::~CDragStateController() {
     if (m_resizeTimeoutTimer) {
         m_resizeTimeoutTimer->cancel();
@@ -71,14 +80,11 @@ void CDragStateController::clearResizeGate() {
     m_pendingResizePos.reset();
     m_lastResizeTime.reset();
     m_resizeReplayLock.reset();
-    if (m_resizeTimeoutTimer && g_pEventLoopManager)
+    if (m_resizeTimeoutTimer)
         m_resizeTimeoutTimer->updateTimeout(std::nullopt);
 }
 
 void CDragStateController::armResizeTimeout() {
-    if (!g_pEventLoopManager)
-        return;
-
     if (!m_resizeTimeoutTimer) {
         m_resizeTimeoutTimer = makeShared<CEventLoopTimer>(RESIZE_GATE_TIMEOUT, [this](SP<CEventLoopTimer>, void*) { onResizeTimeout(); }, nullptr);
         g_pEventLoopManager->addTimer(m_resizeTimeoutTimer);
@@ -105,17 +111,12 @@ void CDragStateController::onWindowCommitted(PHLWINDOW window) {
     if (!TARGET || TARGET->window() != window)
         return;
 
-    if (m_resizeReplayLock || !g_pEventLoopManager)
+    if (m_resizeReplayLock)
         return;
 
     m_resizeReplayLock = g_pEventLoopManager->doLaterLock([this] {
         m_resizeReplayLock.reset();
-        if (!isResizeMode(m_dragMode) || !m_pendingResizePos.has_value() || m_target.expired())
-            return;
-
-        const auto POS = *m_pendingResizePos;
-        m_pendingResizePos.reset();
-        mouseMoveInternal(POS, true, true);
+        onResizeTimeout();
     });
 }
 
@@ -210,6 +211,9 @@ bool CDragStateController::updateDragWindow() {
             MAPDRAGHOTSPOT(DRAGGINGTARGET, PRE_DRAG_BOX);
         }
     }
+
+    if (const auto ALGO = floatingAlgoOf(DRAGGINGTARGET); ALGO && m_dragThresholdReached && m_dragMode == MBIND_MOVE && !m_draggingTiled && DRAGGINGTARGET->floating())
+        ALGO->dragBegan(DRAGGINGTARGET, g_pInputManager->getMouseCoordsInternal());
 
     const auto DRAG_ORIGINAL_BOX = DRAGGINGTARGET->position();
 
@@ -353,6 +357,9 @@ bool CDragStateController::dragEnd() {
     Pointer::Cursor::overrideController->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
     m_target.reset();
     m_wasDraggingWindow = true;
+
+    if (const auto ALGO = floatingAlgoOf(draggingTarget); ALGO && m_dragMode == MBIND_MOVE && !m_draggingTiled && m_dragThresholdReached && draggingTarget->floating())
+        ALGO->dragEnded(draggingTarget, g_pInputManager->getMouseCoordsInternal());
 
     if (m_dragMode == MBIND_MOVE && draggingTarget->window()) {
         draggingTarget->damageEntire();
@@ -516,6 +523,10 @@ void CDragStateController::mouseMoveInternal(const Vector2D& mousePos, bool bypa
             g_layoutManager->setTargetGeom({newPos, newSize}, DRAGGINGTARGET);
         else
             DRAGGINGTARGET->setPositionGlobal({newPos, newSize});
+
+        if (const auto ALGO = floatingAlgoOf(DRAGGINGTARGET); ALGO && DRAGGINGTARGET->floating() && !m_draggingTiled && m_dragThresholdReached)
+            ALGO->dragMoved(DRAGGINGTARGET, mousePos);
+
         DRAGGINGTARGET->warpPositionSize();
     } else if (isResizeMode(m_dragMode)) {
         if (DRAGGINGTARGET->floating()) {
@@ -593,8 +604,13 @@ void CDragStateController::mouseMoveInternal(const Vector2D& mousePos, bool bypa
     const auto PMONITOR = State::monitorState()->query().vec(middle).run();
 
     if (PMONITOR && PMONITOR->m_activeWorkspace && DRAGGINGTARGET->floating() /* If we're resizing a tiled target, don't do this */) {
-        const auto WS = PMONITOR->m_activeSpecialWorkspace ? PMONITOR->m_activeSpecialWorkspace : PMONITOR->m_activeWorkspace;
+        const auto OLD_SPACE = DRAGGINGTARGET->space();
+        const auto WS        = PMONITOR->m_activeSpecialWorkspace ? PMONITOR->m_activeSpecialWorkspace : PMONITOR->m_activeWorkspace;
         DRAGGINGTARGET->assignToSpace(WS->space());
+
+        if (const auto ALGO = floatingAlgoOf(DRAGGINGTARGET);
+            ALGO && m_dragMode == MBIND_MOVE && !m_draggingTiled && m_dragThresholdReached && DRAGGINGTARGET->space() != OLD_SPACE)
+            ALGO->dragMoved(DRAGGINGTARGET, mousePos);
     }
 
     DRAGGINGTARGET->damageEntire();

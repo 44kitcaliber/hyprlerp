@@ -5,7 +5,9 @@
 #include "../../../target/WindowTarget.hpp"
 #include "../../../space/Space.hpp"
 
+#include "../../../../animation/AnimationManager.hpp"
 #include "../../../../config/ConfigValue.hpp"
+#include "../../../../config/shared/animation/AnimationTree.hpp"
 #include "../../../../Compositor.hpp"
 #include "../../../../desktop/rule/windowRule/WindowRuleApplicator.hpp"
 #include "../../../../desktop/state/WindowState.hpp"
@@ -16,6 +18,7 @@
 #include "../../../../managers/fullscreen/FullscreenController.hpp"
 #include "../../../../managers/fullscreen/handler/FullscreenHandler.hpp"
 #include "../../../../output/Monitor.hpp"
+#include "../../../../render/Renderer.hpp"
 #include "../../../../state/MonitorState.hpp"
 
 #include <algorithm>
@@ -25,29 +28,18 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
-#include <iterator>
 #include <limits>
 #include <string>
-#include <string_view>
 #include <unistd.h>
 #include <unordered_map>
 #include <vector>
 
 using namespace Layout;
 using namespace Layout::Floating;
+namespace fs = std::filesystem;
 
-constexpr const Vector2D DEFAULT_SIZE         = {640, 400};
-constexpr double         KEEP_ON_SCREEN_X     = 48.0;
-constexpr double         KEEP_ON_SCREEN_Y     = 32.0;
-constexpr double         CASCADE_STEP         = 32.0;
-constexpr int            REMEMBER_DEBOUNCE_MS = 1000;
-
-static Vector2D          vecMax(const Vector2D& a, const Vector2D& b) {
-    return {std::max(a.x, b.x), std::max(a.y, b.y)};
-}
-
-static Vector2D vecClamp(const Vector2D& v, const Vector2D& lo, const Vector2D& hi) {
-    return {std::clamp(v.x, lo.x, std::max(lo.x, hi.x)), std::clamp(v.y, lo.y, std::max(lo.y, hi.y))};
+static bool boxMatchesWithin(const CBox& a, const CBox& b, double tol) {
+    return std::abs(a.x - b.x) < tol && std::abs(a.y - b.y) < tol && std::abs(a.w - b.w) < tol && std::abs(a.h - b.h) < tol;
 }
 
 static bool isValidRememberedSize(const Vector2D& size) {
@@ -55,7 +47,7 @@ static bool isValidRememberedSize(const Vector2D& size) {
 }
 
 static bool isEligibleForAutoFloating(const PHLWINDOW& window) {
-    if (!window || window->metadata().initialAppID().empty())
+    if (window->metadata().initialAppID().empty())
         return false;
 
     if (window->suggestsFloat() || window->backend().parent())
@@ -74,133 +66,106 @@ static bool reachableIn(const CBox& b, const CBox& a, double kx, double ky) {
     return b.x + b.w >= a.x + kx && b.x <= a.x + a.w - kx && b.y >= a.y && b.y <= a.y + a.h - ky;
 }
 
-struct SRememberedSizeStore {
-    std::unordered_map<std::string, Vector2D> pending;
-    SP<CEventLoopTimer>                       flushTimer;
-    CEventLoopManager*                        timerManager = nullptr;
-
-    void                                      clearTimer() {
-        if (flushTimer) {
-            flushTimer->cancel();
-            if (g_pEventLoopManager && timerManager == g_pEventLoopManager.get())
-                g_pEventLoopManager->removeTimer(flushTimer);
-            flushTimer.reset();
-        }
-        timerManager = nullptr;
-    }
-
-    static std::optional<std::filesystem::path> stateDir() {
-        if (const char* xdg = std::getenv("XDG_STATE_HOME"); xdg && xdg[0] != '\0')
-            return std::filesystem::path(xdg) / "hyprlume" / "floating-sizes";
-
-        if (const char* home = std::getenv("HOME"); home && home[0] != '\0')
-            return std::filesystem::path(home) / ".local" / "state" / "hyprlume" / "floating-sizes";
-
+static std::optional<fs::path> sizeFile(const std::string& app) {
+    if (app.empty() || app.size() > 100)
         return std::nullopt;
-    }
 
-    static std::optional<std::string> hexEncodeAppId(std::string_view appId) {
-        if (appId.empty() || appId.size() > 100)
-            return std::nullopt;
+    const auto XDG_STATE_HOME = std::getenv("XDG_STATE_HOME");
+    const auto HOME           = std::getenv("HOME");
 
-        std::string hex;
-        hex.reserve(appId.size() * 2);
-        for (const unsigned char c : appId) {
-            std::format_to(std::back_inserter(hex), "{:02x}", c);
-        }
-        return hex;
-    }
+    fs::path   root;
+    if (XDG_STATE_HOME && fs::path(XDG_STATE_HOME).is_absolute())
+        root = XDG_STATE_HOME;
+    else if (HOME && fs::path(HOME).is_absolute())
+        root = fs::path(HOME) / ".local" / "state";
+    else
+        return std::nullopt;
 
-    static std::optional<std::filesystem::path> pathForAppId(std::string_view appId) {
-        const auto DIR = stateDir();
-        const auto HEX = hexEncodeAppId(appId);
-        if (!DIR || !HEX)
-            return std::nullopt;
+    std::string name;
+    name.reserve(app.size() * 2);
+    for (const unsigned char c : app)
+        name += std::format("{:02x}", c);
 
-        return *DIR / *HEX;
-    }
+    return root / "hyprlume" / "floating-sizes" / name;
+}
 
-    std::optional<Vector2D> read(std::string_view appId) const {
-        const auto PATH = pathForAppId(appId);
+constexpr const Vector2D DEFAULT_SIZE              = {640, 400};
+constexpr double         KEEP_ON_SCREEN_X          = 48.0;
+constexpr double         KEEP_ON_SCREEN_Y          = 32.0;
+constexpr double         CASCADE_STEP              = 32.0;
+constexpr int            REMEMBER_DEBOUNCE_MS      = 1000;
+constexpr double         EDGE_TILE_MATCH_TOLERANCE = 3.0;
+constexpr double         EDGE_TILE_CORNER_MULT     = 6.0;
+
+struct SRememberedSizeStore {
+    std::optional<Vector2D> read(const std::string& app) const {
+        if (const auto IT = pending.find(app); IT != pending.end())
+            return IT->second;
+
+        const auto PATH = sizeFile(app);
         if (!PATH)
             return std::nullopt;
 
-        if (const auto IT = pending.find(PATH->string()); IT != pending.end())
-            return IT->second;
-
+        double        w = 0.0;
+        double        h = 0.0;
         std::ifstream in(*PATH);
-        if (!in.is_open())
-            return std::nullopt;
-
-        double w = 0.0;
-        double h = 0.0;
         if (!(in >> w >> h) || !isValidRememberedSize({w, h}))
             return std::nullopt;
 
         return Vector2D{w, h};
     }
 
-    void record(std::string_view appId, const Vector2D& size) {
-        if (!isValidRememberedSize(size))
+    void record(const std::string& app, const Vector2D& size) {
+        if (!isValidRememberedSize(size) || !sizeFile(app))
             return;
 
-        const auto PATH = pathForAppId(appId);
-        if (!PATH)
-            return;
-
-        pending[PATH->string()] = size;
+        pending[app] = size;
 
         if (!g_pEventLoopManager) {
-            clearTimer();
             flush();
             return;
         }
 
-        if (!flushTimer || flushTimer->cancelled() || timerManager != g_pEventLoopManager.get()) {
-            clearTimer();
+        if (!flushTimer || timerManager != g_pEventLoopManager.get()) {
             timerManager = g_pEventLoopManager.get();
-            flushTimer   = makeShared<CEventLoopTimer>(std::chrono::milliseconds(REMEMBER_DEBOUNCE_MS), [this](SP<CEventLoopTimer>, void*) { flush(); }, nullptr);
+            flushTimer   = makeShared<CEventLoopTimer>(std::nullopt, [this](SP<CEventLoopTimer>, void*) { flush(); }, nullptr);
             g_pEventLoopManager->addTimer(flushTimer);
-        } else
-            flushTimer->updateTimeout(std::chrono::milliseconds(REMEMBER_DEBOUNCE_MS));
+        }
+
+        flushTimer->updateTimeout(std::chrono::milliseconds(REMEMBER_DEBOUNCE_MS));
     }
 
     void flush() {
-        clearTimer();
-
-        if (pending.empty())
-            return;
+        if (flushTimer)
+            flushTimer->updateTimeout(std::nullopt);
 
         const auto ENTRIES = std::move(pending);
         pending.clear();
 
-        for (const auto& [pathStr, size] : ENTRIES) {
-            const std::filesystem::path PATH(pathStr);
-            std::error_code             ec;
-            std::filesystem::create_directories(PATH.parent_path(), ec);
+        for (const auto& [app, size] : ENTRIES) {
+            const auto PATH = sizeFile(app);
+            if (!PATH)
+                continue;
+
+            std::error_code ec;
+            fs::create_directories(PATH->parent_path(), ec);
             if (ec)
                 continue;
 
-            const std::filesystem::path TMP(std::format("{}.{}.new", pathStr, getpid()));
-            {
-                std::ofstream out(TMP, std::ios::trunc);
-                if (!out.is_open())
-                    continue;
-
-                out << std::format("{} {}\n", std::round(size.x), std::round(size.y));
-                out.flush();
-                if (!out.good()) {
-                    out.close();
-                    std::filesystem::remove(TMP, ec);
-                    continue;
-                }
-            }
-
-            std::filesystem::rename(TMP, PATH, ec);
-            if (ec)
-                std::filesystem::remove(TMP, ec);
+            const auto    TEMP = fs::path{*PATH}.concat(std::format(".{}.new", getpid()));
+            std::ofstream out{TEMP, std::ios::trunc};
+            out << std::format("{} {}\n", std::round(size.x), std::round(size.y));
+            out.close();
+            if (out)
+                fs::rename(TEMP, *PATH, ec);
+            if (!out || ec)
+                fs::remove(TEMP, ec);
         }
     }
+
+    std::unordered_map<std::string, Vector2D> pending;
+    SP<CEventLoopTimer>                       flushTimer;
+    CEventLoopManager*                        timerManager = nullptr;
 };
 
 static SRememberedSizeStore& rememberedSizeStore() {
@@ -215,10 +180,21 @@ CDefaultFloatingAlgorithm::CDefaultFloatingAlgorithm() {
         flushSpaceTargets();
         rememberedSizeStore().flush();
     });
+
+    Animation::mgr()->createAnimation(Vector2D{}, m_previewPos, Config::animationTree()->getAnimationPropertyConfig("windowsMove"), AVARDAMAGE_NONE);
+    Animation::mgr()->createAnimation(Vector2D{}, m_previewSize, Config::animationTree()->getAnimationPropertyConfig("windowsMove"), AVARDAMAGE_NONE);
+    Animation::mgr()->createAnimation(0.F, m_previewAlpha, Config::animationTree()->getAnimationPropertyConfig("fadeIn"), AVARDAMAGE_NONE);
+
+    const auto DAMAGE_CB = [this](auto) { damagePreview(); };
+    m_previewPos->setUpdateCallback(DAMAGE_CB);
+    m_previewSize->setUpdateCallback(DAMAGE_CB);
+    m_previewAlpha->setUpdateCallback(DAMAGE_CB);
 }
 
 CDefaultFloatingAlgorithm::~CDefaultFloatingAlgorithm() {
     try {
+        if (!m_previewDamagedBox.empty() && g_pHyprRenderer && (!g_pCompositor || !g_pCompositor->m_isShuttingDown))
+            g_pHyprRenderer->damageBox(m_previewDamagedBox);
         if (g_pCompositor && g_pCompositor->m_isShuttingDown) {
             flushSpaceTargets();
             rememberedSizeStore().flush();
@@ -238,7 +214,7 @@ void CDefaultFloatingAlgorithm::flushSpaceTargets() {
 }
 
 void CDefaultFloatingAlgorithm::initAreaIfUnset() {
-    if (m_haveArea || !m_parent || !m_parent->space())
+    if (m_haveArea)
         return;
 
     const auto AREA = m_parent->space()->workArea(true);
@@ -250,26 +226,21 @@ void CDefaultFloatingAlgorithm::initAreaIfUnset() {
 }
 
 void CDefaultFloatingAlgorithm::recordTargetSize(const PHLWINDOW& window) {
-    if (!window || !m_parent || !m_parent->space() || window->m_workspace != m_parent->space()->workspace())
+    if (!window || window->m_workspace != m_parent->space()->workspace())
         return;
 
     if (!window->mapped() || (window->isHidden() && !window->isMinimized()) || !window->isFloating() || Fullscreen::controller()->isFullscreen(window))
         return;
 
-    if (!isEligibleForAutoFloating(window))
-        return;
-
     const auto TARGET = window->layoutTarget();
-    if (!TARGET || !TARGET->floating())
+    if (!isEligibleForAutoFloating(window) || m_tiledTargets.contains(TARGET))
         return;
 
-    rememberedSizeStore().record(window->metadata().initialAppID(), TARGET->position().size());
+    const auto IT = m_datas.find(TARGET);
+    rememberedSizeStore().record(window->metadata().initialAppID(), IT != m_datas.end() && IT->second.fullSize ? *IT->second.fullSize : TARGET->position().size());
 }
 
 std::optional<CBox> CDefaultFloatingAlgorithm::placeNewTarget(SP<ITarget> target, const std::optional<Vector2D>& desiredSize, bool hasClientPos, bool posOverridden) {
-    if (!m_parent || !m_parent->space())
-        return std::nullopt;
-
     const auto WINDOW = target->window();
     if (!WINDOW || !(WINDOW->m_state & Desktop::View::WINDOW_STATE_FIRST_MAP))
         return std::nullopt;
@@ -287,19 +258,19 @@ std::optional<CBox> CDefaultFloatingAlgorithm::placeNewTarget(SP<ITarget> target
     const auto         WORK_AREA = m_parent->space()->workArea(true);
     const auto         EXTENTS   = WINDOW->getWindowExtentsUnified(Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS);
 
-    const Vector2D     ROOM      = vecMax(WORK_AREA.size() - EXTENTS.topLeft - EXTENTS.bottomRight, Vector2D{1, 1});
+    const Vector2D     ROOM      = (WORK_AREA.size() - EXTENTS.topLeft - EXTENTS.bottomRight).getComponentMax({1, 1});
     const Vector2D     CAP_SCALE = {std::clamp(sc<double>(*PWIDTHCAP), 0.05, 1.0), std::clamp(sc<double>(*PHEIGHTCAP), 0.05, 1.0)};
-    const Vector2D     CAP       = vecMax(ROOM * CAP_SCALE, Vector2D{1, 1});
-    const Vector2D     MIN_HINT  = vecMax(target->minSize().value_or(Vector2D{1, 1}), Vector2D{1, 1});
-    const Vector2D     MAX_HINT  = vecMax(target->maxSize().value_or(Math::VECTOR2D_MAX), MIN_HINT);
+    const Vector2D     CAP       = (ROOM * CAP_SCALE).getComponentMax({1, 1});
+    const Vector2D     MIN_HINT  = target->minSize().value_or(Vector2D{1, 1}).getComponentMax({1, 1});
+    const Vector2D     MAX_HINT  = target->maxSize().value_or(Math::VECTOR2D_MAX).getComponentMax(MIN_HINT);
 
     const auto         REMEMBERED = rememberedSizeStore().read(WINDOW->metadata().initialAppID());
-    const Vector2D     PREFERRED  = REMEMBERED.value_or(desiredSize ? vecClamp(*desiredSize, Vector2D{1, 1}, CAP) : CAP);
-    const Vector2D     LIMIT      = vecMax(vecClamp(MAX_HINT, Vector2D{1, 1}, ROOM), MIN_HINT);
-    const Vector2D     SIZE       = vecClamp(PREFERRED, MIN_HINT, LIMIT).round();
+    const Vector2D     PREFERRED  = REMEMBERED.value_or(desiredSize ? desiredSize->clamp({1, 1}, CAP) : CAP);
+    const Vector2D     LIMIT      = MAX_HINT.clamp({1, 1}, ROOM).getComponentMax(MIN_HINT);
+    const Vector2D     SIZE       = PREFERRED.clamp(MIN_HINT, LIMIT).round();
 
     const Vector2D     ORIGIN = WORK_AREA.pos() + EXTENTS.topLeft;
-    const Vector2D     TRAVEL = vecMax(ROOM - SIZE, Vector2D{0, 0});
+    const Vector2D     TRAVEL = (ROOM - SIZE).getComponentMax({0, 0});
     const Vector2D     CENTER = (ORIGIN + TRAVEL / 2.0).round();
 
     const std::string& MODE = *PPLACEMENT;
@@ -326,14 +297,14 @@ std::optional<CBox> CDefaultFloatingAlgorithm::placeNewTarget(SP<ITarget> target
 
         for (int step = 0; step <= MAX_STEPS; ++step) {
             const double   OFFSET = step * CASCADE_STEP;
-            const Vector2D POS    = vecClamp(CENTER + Vector2D{OFFSET, OFFSET}, ORIGIN, ORIGIN + TRAVEL).round();
+            const Vector2D POS    = (CENTER + Vector2D{OFFSET, OFFSET}).clamp(ORIGIN, ORIGIN + TRAVEL).round();
             if (!POS_IS_OCCUPIED(POS))
                 return CBox{POS, SIZE};
         }
 
         for (int step = 1; step <= MAX_STEPS; ++step) {
             const double   OFFSET = step * CASCADE_STEP;
-            const Vector2D POS    = vecClamp(CENTER - Vector2D{OFFSET, OFFSET}, ORIGIN, ORIGIN + TRAVEL).round();
+            const Vector2D POS    = (CENTER - Vector2D{OFFSET, OFFSET}).clamp(ORIGIN, ORIGIN + TRAVEL).round();
             if (!POS_IS_OCCUPIED(POS))
                 return CBox{POS, SIZE};
         }
@@ -341,7 +312,6 @@ std::optional<CBox> CDefaultFloatingAlgorithm::placeNewTarget(SP<ITarget> target
         return CBox{CENTER, SIZE};
     }
 
-    // "smart" and unrecognized mode fallback
     constexpr std::array<double, 5> FRACTIONS = {0.5, 0.25, 0.75, 0.0, 1.0};
     CBox                            bestBox   = {CENTER, SIZE};
     double                          bestArea  = std::numeric_limits<double>::max();
@@ -580,6 +550,15 @@ CBox CDefaultFloatingAlgorithm::fitBoxInWorkArea(const CBox& box, SP<ITarget> t,
 void CDefaultFloatingAlgorithm::removeTarget(SP<ITarget> target) {
     target->rememberFloatingSize(target->position().size());
     m_datas.erase(target);
+    m_tiledTargets.erase(target);
+
+    if (m_dragTarget.lock() == target) {
+        m_dragTarget.reset();
+        m_preDragBox = {};
+    }
+
+    if (m_previewTarget.lock() == target)
+        setPreviewGoal(std::nullopt, nullptr);
 }
 
 void CDefaultFloatingAlgorithm::resizeTarget(const Vector2D& Δ, SP<ITarget> target, eRectCorner corner) {
@@ -645,14 +624,15 @@ void CDefaultFloatingAlgorithm::recenter(SP<ITarget> t) {
 }
 
 void CDefaultFloatingAlgorithm::recalculate(eRecalculateReason reason) {
-    if (!m_parent || !m_parent->space())
-        return;
-
-    if (m_defaultFullscreenHandler)
-        m_defaultFullscreenHandler->syncTargetSizeAndPosition();
+    IFloatingAlgorithm::recalculate(reason);
 
     const auto SPACE = m_parent->space();
-    const auto AREA  = SPACE->workArea(true);
+    if (Fullscreen::controller()->hasFullscreen(SPACE->workspace(), true))
+        return;
+
+    m_defaultFullscreenHandler->syncTargetSizeAndPosition();
+
+    const auto AREA = SPACE->workArea(true);
     if (AREA.empty())
         return;
 
@@ -667,6 +647,8 @@ void CDefaultFloatingAlgorithm::recalculate(eRecalculateReason reason) {
 
     m_area = AREA;
 
+    pruneExpiredTargets();
+
     for (const auto& weakTarget : SPACE->targets()) {
         const auto TARGET = weakTarget.lock();
         if (!TARGET || !TARGET->floating() || g_layoutManager->dragController()->target() == TARGET)
@@ -676,16 +658,280 @@ void CDefaultFloatingAlgorithm::recalculate(eRecalculateReason reason) {
         if (!WINDOW || !WINDOW->mapped() || WINDOW->isHidden() || (WINDOW->m_state & Desktop::View::WINDOW_STATE_PINNED) || Fullscreen::controller()->isFullscreen(WINDOW))
             continue;
 
-        CBox b = TARGET->position();
-        b.w    = std::min(b.w, AREA.w);
-        b.h    = std::min(b.h, AREA.h);
-        b.x    = std::clamp(b.x, AREA.x, std::max(AREA.x, AREA.x + AREA.w - b.w));
-        b.y    = std::clamp(b.y, AREA.y, std::max(AREA.y, AREA.y + AREA.h - b.h));
+        const CBox POS = TARGET->position();
+
+        if (const auto IT = m_tiledTargets.find(TARGET); IT != m_tiledTargets.end()) {
+            if (boxMatchesWithin(POS, IT->second.tiledBox, EDGE_TILE_MATCH_TOLERANCE) && IT->second.relArea.w > 0.0) {
+                const CBox& REL = IT->second.relArea;
+                const CBox  NEW = CBox{AREA.x + (REL.x * AREA.w), AREA.y + (REL.y * AREA.h), REL.w * AREA.w, REL.h * AREA.h}.round();
+                setTargetGeom(NEW, TARGET);
+                IT->second.tiledBox = TARGET->position();
+                continue;
+            }
+            m_tiledTargets.erase(IT);
+        }
+
+        const auto DATA = m_datas.find(TARGET);
+        const auto FULL = DATA != m_datas.end() ? DATA->second.fullSize.value_or(POS.size()) : POS.size();
+
+        CBox       b{POS.pos(), Vector2D{std::min(FULL.x, AREA.w), std::min(FULL.y, AREA.h)}};
+        b.x = std::clamp(b.x, AREA.x, std::max(AREA.x, AREA.x + AREA.w - b.w));
+        b.y = std::clamp(b.y, AREA.y, std::max(AREA.y, AREA.y + AREA.h - b.h));
         b.round();
 
-        if (b != TARGET->position())
-            setTargetGeom(b, TARGET);
+        if (b == POS)
+            continue;
+
+        setPositionGlobal(TARGET, b);
+
+        if (DATA != m_datas.end())
+            DATA->second.fullSize = b.size() == FULL ? std::nullopt : std::optional{FULL};
     }
+}
+
+void CDefaultFloatingAlgorithm::pruneExpiredTargets() {
+    std::erase_if(m_datas, [](const auto& kv) { return kv.first.expired(); });
+    std::erase_if(m_tiledTargets, [](const auto& kv) { return kv.first.expired(); });
+}
+
+void CDefaultFloatingAlgorithm::damagePreview() {
+    if (!m_previewDamagedBox.empty())
+        g_pHyprRenderer->damageBox(m_previewDamagedBox);
+
+    if (m_previewAlpha->value() <= 0.F) {
+        m_previewDamagedBox = {};
+        return;
+    }
+
+    const CBox CUR_BOX = {m_previewPos->value(), m_previewSize->value()};
+    if (CUR_BOX.empty()) {
+        m_previewDamagedBox = {};
+        return;
+    }
+
+    m_previewDamagedBox = CUR_BOX.copy().expand(2);
+    g_pHyprRenderer->damageBox(m_previewDamagedBox);
+}
+
+void CDefaultFloatingAlgorithm::resetPreview() {
+    m_previewGoalBox.reset();
+    m_previewTarget.reset();
+    m_previewAlpha->setValueAndWarp(0.F);
+    damagePreview();
+}
+
+void CDefaultFloatingAlgorithm::setPreviewGoal(const std::optional<CBox>& box, const SP<ITarget>& target) {
+    const bool SAME_EMPTY = !box && !m_previewGoalBox;
+    const bool SAME_BOX   = box && m_previewGoalBox && box->pos() == m_previewGoalBox->pos() && box->size() == m_previewGoalBox->size();
+    if (SAME_EMPTY || SAME_BOX)
+        return;
+
+    static auto PANIMENABLED = CConfigValue<Config::BOOL>("animations:enabled");
+
+    if (!box) {
+        m_previewGoalBox.reset();
+        m_previewTarget.reset();
+        m_previewAlpha->setConfig(Config::animationTree()->getAnimationPropertyConfig("fadeOut"));
+        *m_previewAlpha = 0.F;
+        if (!*PANIMENABLED)
+            m_previewAlpha->warp();
+        damagePreview();
+        return;
+    }
+
+    const bool WAS_HIDDEN = m_previewAlpha->value() <= 0.F;
+    m_previewGoalBox      = *box;
+    m_previewTarget       = target;
+
+    if (WAS_HIDDEN && target) {
+        const CBox START = target->position();
+        m_previewPos->setValueAndWarp(START.pos());
+        m_previewSize->setValueAndWarp(START.size());
+    }
+
+    const auto MOVE_CFG = Config::animationTree()->getAnimationPropertyConfig("windowsMove");
+    m_previewPos->setConfig(MOVE_CFG);
+    m_previewSize->setConfig(MOVE_CFG);
+    m_previewAlpha->setConfig(Config::animationTree()->getAnimationPropertyConfig("fadeIn"));
+
+    *m_previewPos   = box->pos();
+    *m_previewSize  = box->size();
+    *m_previewAlpha = 1.F;
+
+    if (!*PANIMENABLED) {
+        m_previewPos->warp();
+        m_previewSize->warp();
+        m_previewAlpha->warp();
+    }
+
+    damagePreview();
+}
+
+CDefaultFloatingAlgorithm::SEdgeZoneResult CDefaultFloatingAlgorithm::evaluateEdgeZone(const SP<ITarget>& target, const Vector2D& pointer) const {
+    static auto PENABLED            = CConfigValue<Config::BOOL>("general:floating_edge_tiling");
+    static auto PTHRESHOLD          = CConfigValue<Config::INTEGER>("general:floating_edge_threshold");
+    static auto PALLOWPINFULLSCREEN = CConfigValue<Config::BOOL>("binds:allow_pin_fullscreen");
+
+    if (!*PENABLED || !target || !target->window())
+        return {};
+
+    const auto TARGET_SPACE = target->space() ? target->space() : m_parent->space();
+    const auto WORKSPACE    = TARGET_SPACE->workspace();
+    auto       monitor      = WORKSPACE ? WORKSPACE->m_monitor.lock() : nullptr;
+    if (!monitor)
+        monitor = target->window()->m_monitor.lock();
+    if (!monitor)
+        return {};
+
+    const auto MIN_HINT = target->minSize();
+    const auto MAX_HINT = target->maxSize();
+    if (MIN_HINT && MAX_HINT && MIN_HINT->x == MAX_HINT->x && MIN_HINT->y == MAX_HINT->y)
+        return {};
+
+    const CBox MON = monitor->logicalBox();
+    if (!MON.containsPoint(pointer))
+        return {};
+
+    const CBox AREA = TARGET_SPACE->workArea(true);
+    if (AREA.empty())
+        return {};
+
+    const double    THR    = std::max(sc<int>(*PTHRESHOLD), 1);
+    const double    CORNER = THR * EDGE_TILE_CORNER_MULT;
+    const double    HW     = std::round(AREA.w / 2.0);
+    const double    HH     = std::round(AREA.h / 2.0);
+
+    const bool      LEFT_EDGE  = pointer.x <= MON.x + THR && !State::monitorState()->query().relativeTo(monitor).inDirection(Math::DIRECTION_LEFT).run();
+    const bool      RIGHT_EDGE = pointer.x >= MON.x + MON.w - THR && !State::monitorState()->query().relativeTo(monitor).inDirection(Math::DIRECTION_RIGHT).run();
+
+    SEdgeZoneResult result;
+    if (LEFT_EDGE) {
+        if (pointer.y <= MON.y + CORNER)
+            result.box = CBox{AREA.x, AREA.y, HW, HH};
+        else if (pointer.y >= MON.y + MON.h - CORNER)
+            result.box = CBox{AREA.x, AREA.y + HH, HW, AREA.h - HH};
+        else
+            result.box = CBox{AREA.x, AREA.y, HW, AREA.h};
+    } else if (RIGHT_EDGE) {
+        if (pointer.y <= MON.y + CORNER)
+            result.box = CBox{AREA.x + HW, AREA.y, AREA.w - HW, HH};
+        else if (pointer.y >= MON.y + MON.h - CORNER)
+            result.box = CBox{AREA.x + HW, AREA.y + HH, AREA.w - HW, AREA.h - HH};
+        else
+            result.box = CBox{AREA.x + HW, AREA.y, AREA.w - HW, AREA.h};
+    } else if (pointer.y <= MON.y + THR) {
+        if ((target->window()->m_state & Desktop::View::WINDOW_STATE_PINNED) && !*PALLOWPINFULLSCREEN)
+            return {};
+
+        result.box      = AREA;
+        result.maximize = true;
+    }
+
+    if (!result.box)
+        return {};
+
+    if (MIN_HINT && (result.box->w < MIN_HINT->x - 1 || result.box->h < MIN_HINT->y - 1))
+        return {};
+
+    if (MAX_HINT && (result.box->w > MAX_HINT->x + 1 || result.box->h > MAX_HINT->y + 1))
+        return {};
+
+    return result;
+}
+
+void CDefaultFloatingAlgorithm::dragBegan(SP<ITarget> target, const Vector2D& pointer) {
+    resetPreview();
+    pruneExpiredTargets();
+
+    if (!target)
+        return;
+
+    if (const auto IT = m_tiledTargets.find(target); IT != m_tiledTargets.end()) {
+        const SEdgeTileData RECORD = IT->second;
+        m_tiledTargets.erase(IT);
+
+        const CBox POS      = target->position();
+        const auto PRE_SIZE = RECORD.preTileBox.size();
+        if (boxMatchesWithin(POS, RECORD.tiledBox, EDGE_TILE_MATCH_TOLERANCE) && PRE_SIZE.x > 0 && PRE_SIZE.y > 0) {
+            const Vector2D REL = {
+                POS.w > 0 ? std::clamp((pointer.x - POS.x) / POS.w, 0.0, 1.0) : 0.5,
+                POS.h > 0 ? std::clamp((pointer.y - POS.y) / POS.h, 0.0, 1.0) : 0.5,
+            };
+            setTargetGeom(CBox{(pointer - REL * PRE_SIZE).round(), PRE_SIZE}, target);
+        }
+    }
+
+    m_dragTarget = target;
+    m_preDragBox = target->position();
+}
+
+void CDefaultFloatingAlgorithm::dragMoved(SP<ITarget> target, const Vector2D& pointer) {
+    const auto ZONE = evaluateEdgeZone(target, pointer);
+    setPreviewGoal(ZONE.box, ZONE.box ? target : nullptr);
+}
+
+void CDefaultFloatingAlgorithm::dragEnded(SP<ITarget> target, const Vector2D& pointer) {
+    const auto ZONE = evaluateEdgeZone(target, pointer);
+    setPreviewGoal(std::nullopt, nullptr);
+
+    const CBox PRE_DRAG_BOX = (m_dragTarget.lock() == target && !m_preDragBox.empty()) ? m_preDragBox : (target ? target->position() : CBox{});
+    m_dragTarget.reset();
+    m_preDragBox = {};
+
+    if (!ZONE.box || !target || !target->window())
+        return;
+
+    if (ZONE.maximize) {
+        m_tiledTargets.erase(target);
+        setTargetGeom(PRE_DRAG_BOX, target);
+        Fullscreen::controller()->setFullscreenMode(target->window(), Fullscreen::FSMODE_MAXIMIZED, std::nullopt, std::nullopt);
+        return;
+    }
+
+    initAreaIfUnset();
+    setTargetGeom(*ZONE.box, target);
+
+    const CBox TILED_BOX = target->position();
+    const CBox AREA      = m_parent->space()->workArea(true);
+    CBox       relArea;
+    if (AREA.w > 0 && AREA.h > 0) {
+        relArea = {
+            (TILED_BOX.x - AREA.x) / AREA.w,
+            (TILED_BOX.y - AREA.y) / AREA.h,
+            TILED_BOX.w / AREA.w,
+            TILED_BOX.h / AREA.h,
+        };
+    }
+
+    m_tiledTargets[target] = {
+        .preTileBox = PRE_DRAG_BOX,
+        .tiledBox   = TILED_BOX,
+        .relArea    = relArea,
+    };
+}
+
+std::optional<CBox> CDefaultFloatingAlgorithm::dragPreview() const {
+    if (!m_previewGoalBox || m_previewTarget.expired())
+        return std::nullopt;
+
+    return m_previewGoalBox;
+}
+
+std::optional<SDragPreviewState> CDefaultFloatingAlgorithm::dragPreviewState() const {
+    if (m_previewGoalBox && m_previewTarget.expired())
+        return std::nullopt;
+
+    const float ALPHA      = m_previewAlpha->value();
+    const float GOAL_ALPHA = m_previewAlpha->goal();
+    if (ALPHA <= 0.F && GOAL_ALPHA <= 0.F)
+        return std::nullopt;
+
+    return SDragPreviewState{
+        .box       = {m_previewPos->value(), m_previewSize->value()},
+        .goalBox   = {m_previewPos->goal(), m_previewSize->goal()},
+        .alpha     = ALPHA,
+        .goalAlpha = GOAL_ALPHA,
+    };
 }
 
 void CDefaultFloatingAlgorithm::setTargetGeom(const CBox& geom, SP<ITarget> target) {
@@ -704,50 +950,36 @@ CBox CDefaultFloatingAlgorithm::setPositionGlobal(SP<ITarget> t, const CBox& box
     const auto MIN_HINT = t->minSize();
     const auto MAX_HINT = t->maxSize();
     if (MIN_HINT || MAX_HINT) {
-        const Vector2D LO   = vecMax(MIN_HINT.value_or(Vector2D{1, 1}), Vector2D{1, 1});
-        const Vector2D HI   = vecMax(MAX_HINT.value_or(Math::VECTOR2D_MAX), LO);
-        const Vector2D SIZE = vecClamp(b.size(), LO, HI);
+        const Vector2D LO   = MIN_HINT.value_or(Vector2D{1, 1}).getComponentMax({1, 1});
+        const Vector2D HI   = MAX_HINT.value_or(Math::VECTOR2D_MAX).getComponentMax(LO);
+        const Vector2D SIZE = b.size().clamp(LO, HI);
         if (SIZE != b.size())
             b = CBox{b.middle() - SIZE / 2.0, SIZE};
     }
 
-    const bool PINNED = t->window() && (t->window()->m_state & Desktop::View::WINDOW_STATE_PINNED);
-    if (!PINNED && m_parent && m_parent->space()) {
+    if (!t->window() || !(t->window()->m_state & Desktop::View::WINDOW_STATE_PINNED)) {
         const double KX = std::min(KEEP_ON_SCREEN_X, b.w);
         const double KY = std::min(KEEP_ON_SCREEN_Y, b.h);
 
-        bool         reachable = false;
-        for (const auto& mon : State::monitorState()->monitors()) {
-            if (!mon)
-                continue;
-
+        const bool   REACHABLE = std::ranges::any_of(State::monitorState()->monitors(), [&](const auto& mon) {
             const CBox MON_AREA = mon->logicalBoxMinusReserved();
-            if (MON_AREA.empty())
-                continue;
+            return !MON_AREA.empty() && reachableIn(b, MON_AREA, KX, KY);
+        });
 
-            if (reachableIn(b, MON_AREA, KX, KY)) {
-                reachable = true;
-                break;
-            }
-        }
-
-        if (!reachable) {
-            const CBox AREA = m_parent->space()->workArea(true);
-            if (!AREA.empty()) {
-                const double MIN_X = AREA.x + KX - b.w;
-                const double MAX_X = std::max(MIN_X, AREA.x + AREA.w - KX);
-                const double MIN_Y = AREA.y;
-                const double MAX_Y = std::max(MIN_Y, AREA.y + AREA.h - KY);
-                b.x                = std::clamp(b.x, MIN_X, MAX_X);
-                b.y                = std::clamp(b.y, MIN_Y, MAX_Y);
-            }
+        if (const CBox AREA = m_parent->space()->workArea(true); !REACHABLE && !AREA.empty()) {
+            const double MIN_X = AREA.x + KX - b.w;
+            const double MAX_X = std::max(MIN_X, AREA.x + AREA.w - KX);
+            const double MIN_Y = AREA.y;
+            const double MAX_Y = std::max(MIN_Y, AREA.y + AREA.h - KY);
+            b.x                = std::clamp(b.x, MIN_X, MAX_X);
+            b.y                = std::clamp(b.y, MIN_Y, MAX_Y);
         }
     }
 
     CBox        adjustedBox;
 
     static auto PFORCEONSCREEN = CConfigValue<Config::INTEGER>("misc:float_force_onscreen");
-    switch (*PFORCEONSCREEN) {
+    switch (g_layoutManager->dragController()->target() == t ? 0 : *PFORCEONSCREEN) {
         // No no limits, we'll reach for the sky
         default:
         case 0: adjustedBox = b.copy(); break;
