@@ -5,7 +5,10 @@
 #include "../Framebuffer.hpp"
 #include "../WindowRenderPresentation.hpp"
 
+#include <array>
 #include <optional>
+#include <string_view>
+#include <utility>
 
 namespace Render {
     class CRenderContext;
@@ -14,6 +17,51 @@ namespace Render {
         float radius        = 0.F;
         float roundingPower = 2.F;
     };
+
+    enum class eBlurType : uint8_t {
+        BLUR_DUAL_KAWASE  = 0,
+        BLUR_FROST        = 1,
+        BLUR_RIPPLE       = 2,
+        BLUR_DROPS        = 3,
+        BLUR_WATER        = 4,
+        BLUR_FLUID_JAR    = 5,
+        BLUR_PRISM        = 6,
+        BLUR_HEAT_SHIMMER = 7,
+        BLUR_ACRYLIC      = 8,
+        BLUR_AURORA       = 9,
+        BLUR_HAZE         = 10,
+        BLUR_LIQUID       = 11,
+        BLUR_TYPE_COUNT   = 12,
+    };
+
+    enum class eBlurMode : uint8_t {
+        BLUR_MODE_NORMAL     = 0,
+        BLUR_MODE_MASK       = 1,
+        BLUR_MODE_LIQUID_KEY = 2,
+    };
+
+    inline std::optional<eBlurType> parseBlurVariant(std::string_view name) {
+        static constexpr std::array<std::pair<std::string_view, eBlurType>, 13> TABLE{{
+            {"kawase", eBlurType::BLUR_DUAL_KAWASE},
+            {"dual_kawase", eBlurType::BLUR_DUAL_KAWASE},
+            {"frost", eBlurType::BLUR_FROST},
+            {"ripple", eBlurType::BLUR_RIPPLE},
+            {"drops", eBlurType::BLUR_DROPS},
+            {"water", eBlurType::BLUR_WATER},
+            {"fluid_jar", eBlurType::BLUR_FLUID_JAR},
+            {"prism", eBlurType::BLUR_PRISM},
+            {"heat_shimmer", eBlurType::BLUR_HEAT_SHIMMER},
+            {"acrylic", eBlurType::BLUR_ACRYLIC},
+            {"aurora", eBlurType::BLUR_AURORA},
+            {"haze", eBlurType::BLUR_HAZE},
+            {"liquid", eBlurType::BLUR_LIQUID},
+        }};
+        for (const auto& [key, type] : TABLE) {
+            if (key == name)
+                return type;
+        }
+        return std::nullopt;
+    }
 
     struct SLiquidMaskCache {
         SP<IFramebuffer> finalFB;
@@ -31,27 +79,13 @@ namespace Render {
         PHLWINDOWREF                      owner;
         std::optional<SBlurShape>         shape;
         Render::SWindowRenderPresentation workspacePresentation;
+        std::optional<eBlurType>          blurVariant;
         bool                              liquid = false;
         SP<SLiquidMaskCache>              liquidMaskCache;
         SP<ITexture>                      liquidSurfaceTex;
         CBox                              liquidBox;
         float                             liquidIgnoreAlpha = 0.06F;
         uint64_t                          liquidCommitRev   = 0;
-    };
-
-    enum class eBlurType : uint8_t {
-        BLUR_DUAL_KAWASE  = 0,
-        BLUR_FROST        = 1,
-        BLUR_RIPPLE       = 2,
-        BLUR_DROPS        = 3,
-        BLUR_WATER        = 4,
-        BLUR_FLUID_JAR    = 5,
-        BLUR_PRISM        = 6,
-        BLUR_HEAT_SHIMMER = 7,
-        BLUR_ACRYLIC      = 8,
-        BLUR_AURORA       = 9,
-        BLUR_HAZE         = 10,
-        BLUR_LIQUID       = 11,
     };
 
     // "Jaki kurwa provident????"

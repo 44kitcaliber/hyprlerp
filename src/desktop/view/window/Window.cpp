@@ -34,6 +34,7 @@
 #include "../../state/WindowState.hpp"
 #include "../../history/WindowHistoryTracker.hpp"
 #include "../../../Compositor.hpp"
+#include "../../../render/blur/Provider.hpp"
 #include "../../../render/decorations/CHyprGroupBarDecoration.hpp"
 #include "../../../config/ConfigValue.hpp"
 #include "../../../config/shared/actions/ConfigActions.hpp"
@@ -920,11 +921,23 @@ bool CWindow::shouldBlur(const Render::SWindowRenderPresentation& presentation) 
     if (!*PBLUR)
         return false;
 
-    const bool DONT_BLUR = m_ruleApplicator->noBlur().valueOrDefault() || m_ruleApplicator->RGBX().valueOrDefault() || this->presentation().opaque(presentation);
-    if (DONT_BLUR)
+    if (m_ruleApplicator->noBlur().valueOrDefault() || m_ruleApplicator->RGBX().valueOrDefault())
         return false;
 
     auto surface = wlSurface();
+    if (surface && surface->m_backdrop.active) {
+        if (surface->m_backdrop.disabled)
+            return false;
+        return !this->presentation().opaque(presentation) || surface->m_backdrop.mode != Render::eBlurMode::BLUR_MODE_NORMAL;
+    }
+
+    if (this->presentation().opaque(presentation))
+        return false;
+
+    const bool RULE_EXPLICIT = m_ruleApplicator->blurMask().valueOrDefault() > 0.F || !m_ruleApplicator->blurVariant().valueOrDefault().empty();
+    if (RULE_EXPLICIT)
+        return true;
+
     if (surface && surface->m_hasBackgroundEffect)
         return !surface->m_blurRegion.empty();
 

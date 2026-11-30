@@ -22,11 +22,11 @@ void main() {
             if (s.z < 0.0)
                 continue;
 
-            vec2  diff   = s.xy - vec2(p);
+            vec2  diff   = s.xy + vec2(q - p);
             float distSq = dot(diff, diff);
             if (distSq < bestDist) {
                 bestDist = distSq;
-                best     = s.xyz;
+                best     = vec3(diff, s.z);
             }
         }
     }

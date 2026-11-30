@@ -24,18 +24,6 @@ static int layerZIndex(PHLLS layer) {
     return IT == LAYERS.end() ? 0 : std::distance(LAYERS.begin(), IT);
 }
 
-static bool shouldBlurLayer(PHLLS layer) {
-    static auto PBLUR = CConfigValue<Config::INTEGER>("decoration:blur:enabled");
-    if (!*PBLUR)
-        return false;
-
-    auto surface = layer->wlSurface();
-    if (surface && surface->m_hasBackgroundEffect)
-        return !surface->m_blurRegion.empty();
-
-    return layer->m_ruleApplicator->blur().valueOrDefault();
-}
-
 static void damageFadeoutMonitor(PHLMONITORREF monitor) {
     if (const auto MONITOR = monitor.lock(); MONITOR)
         g_pHyprRenderer->damageMonitor(MONITOR);
@@ -63,9 +51,21 @@ SP<CLayerFadeout> CLayerFadeout::create(PHLLS layer, SP<Render::IFramebuffer> sn
     if (*PDIMAROUND && layer->m_ruleApplicator->dimAround().valueOrDefault())
         fadeout->m_effects.dimAroundAlpha = *PDIMAROUND;
 
-    fadeout->m_effects.textureBlur.enabled = shouldBlurLayer(layer);
-    if (fadeout->m_effects.textureBlur.enabled)
-        fadeout->m_effects.textureBlur.ignoreAlpha = layer->m_ruleApplicator->ignoreAlpha().valueOr(0.01F);
+    fadeout->m_effects.textureBlur.enabled = layer->shouldBlur();
+    if (fadeout->m_effects.textureBlur.enabled) {
+        auto& tb       = fadeout->m_effects.textureBlur;
+        tb.ignoreAlpha = layer->m_ruleApplicator->ignoreAlpha().valueOr(0.01F);
+        tb.blurMask    = layer->m_ruleApplicator->blurMask().valueOrDefault();
+        if (const auto bv = Render::parseBlurVariant(layer->m_ruleApplicator->blurVariant().valueOrDefault()); bv.has_value())
+            tb.blurVariant = *bv;
+        if (auto surf = layer->wlSurface(); surf && surf->m_backdrop.active && !surf->m_backdrop.disabled) {
+            if (!tb.blurVariant && surf->m_backdrop.variant)
+                tb.blurVariant = surf->m_backdrop.variant;
+            tb.blurStrength = surf->m_backdrop.strength;
+            if (tb.blurMask <= 0.F && surf->m_backdrop.mode == Render::eBlurMode::BLUR_MODE_MASK)
+                tb.blurMask = std::max(surf->m_backdrop.strength, 0.001F);
+        }
+    }
 
     switch (layer->m_layer) {
         case ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND: fadeout->m_plane = FADEOUT_PLANE_LAYER_BACKGROUND; break;

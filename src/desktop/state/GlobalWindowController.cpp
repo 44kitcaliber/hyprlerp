@@ -47,11 +47,13 @@ void CGlobalWindowController::moveWindowToWorkspace(PHLWINDOW pWindow, PHLWORKSP
 
     const bool FULLSCREEN     = Fullscreen::controller()->isFullscreen(pWindow);
     const auto FULLSCREENMODE = Fullscreen::controller()->getFullscreenModes(pWindow).internal;
+    const auto CLIENT_FSMODE  = Fullscreen::controller()->getFullscreenModes(pWindow).client;
     const auto LAYOUT_AWARE   = FULLSCREEN ? Fullscreen::controller()->layoutManagedFS(pWindow) : false;
     const bool WASVISIBLE     = pWindow->m_workspace && pWindow->m_workspace->visible();
+    const auto OLD_MONITOR    = pWindow->m_monitor.lock();
 
     if (FULLSCREEN)
-        Fullscreen::controller()->setFullscreenMode(pWindow, Fullscreen::FSMODE_NONE);
+        Fullscreen::controller()->setFullscreenMode(pWindow, Fullscreen::FSMODE_NONE, std::nullopt, std::nullopt, Fullscreen::FULLSCREEN_MUTATION_TRANSFER);
 
     const PHLWINDOW pFirstWindowOnWorkspace   = pWorkspace->getFirstWindow();
     const int       visibleWindowsOnWorkspace = pWorkspace->getWindowCount(true, std::nullopt, true);
@@ -79,8 +81,11 @@ void CGlobalWindowController::moveWindowToWorkspace(PHLWINDOW pWindow, PHLWORKSP
 
     g_layoutManager->newTarget(pWindow->layoutTarget(), pWorkspace->space());
 
-    if (FULLSCREEN)
-        Fullscreen::controller()->setFullscreenMode(pWindow, FULLSCREENMODE, std::nullopt, LAYOUT_AWARE);
+    if (FULLSCREEN) {
+        Fullscreen::controller()->setFullscreenMode(pWindow, FULLSCREENMODE, CLIENT_FSMODE, LAYOUT_AWARE, Fullscreen::FULLSCREEN_MUTATION_TRANSFER);
+        if (OLD_MONITOR && OLD_MONITOR == PWORKSPACEMONITOR)
+            pWindow->finishAnimation();
+    }
 
     pWorkspace->updateWindows();
     if (pWindow->m_workspace)

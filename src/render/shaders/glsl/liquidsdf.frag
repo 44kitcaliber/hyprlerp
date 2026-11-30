@@ -8,16 +8,24 @@ uniform float     maxDistance;
 layout(location = 0) out vec4 fragColor;
 
 void main() {
-    ivec2 p    = ivec2(gl_FragCoord.xy);
-    vec4  seed = texelFetch(seedTex, p, 0);
-    float d    = maxDistance;
+    ivec2 p      = ivec2(gl_FragCoord.xy);
+    vec4  seed   = texelFetch(seedTex, p, 0);
+    float d      = maxDistance;
+    vec2  outDir = vec2(0.0);
 
-    if (seed.z >= 0.0) {
-        if (seed.xy == vec2(p))
-            d = 0.0;
-        else
-            d = clamp((length(seed.xy - vec2(p)) - 0.5 + seed.z - (1.0 - seed.w)) * texelScale, 0.0, maxDistance);
+    if (seed.w < 0.5) {
+        d = 0.0;
+        if (seed.w > 0.08 && seed.z >= 0.0) {
+            float len = length(seed.xy);
+            if (len > 1e-4)
+                outDir = -seed.xy / len;
+        }
+    } else if (seed.z >= 0.0) {
+        float len = length(seed.xy);
+        d         = clamp(len * texelScale, 0.0, maxDistance);
+        if (len > 1e-4)
+            outDir = seed.xy / len;
     }
 
-    fragColor = vec4(d, d, 0.0, 1.0);
+    fragColor = vec4(d, d, outDir.x, outDir.y);
 }

@@ -86,7 +86,8 @@ void CGLElementRenderer::draw(CRenderContext& ctx, WP<CTexPassElement> element, 
 
     static auto PPROPORTIONAL         = CConfigValue<Config::INTEGER>("decoration:blur:proportional");
     const bool  LIQUID_ACTIVE         = m_data.liquid && m_data.blur && m_data.blurredBG;
-    const bool  FORCE_BLUR_BLEND      = m_data.forceBlurBlend || LIQUID_ACTIVE;
+    const bool  BLUR_MASK_ACTIVE      = !LIQUID_ACTIVE && m_data.blurMask > 0.F && m_data.blur && m_data.blurredBG;
+    const bool  FORCE_BLUR_BLEND      = m_data.forceBlurBlend || LIQUID_ACTIVE || BLUR_MASK_ACTIVE;
     const bool  BYPASSES_BLUR_WRAPPER = m_data.blur && FORCE_BLUR_BLEND;
 
     g_pHyprOpenGL->renderTexture(ctx, //
@@ -109,6 +110,7 @@ void CGLElementRenderer::draw(CRenderContext& ctx, WP<CTexPassElement> element, 
                                      .roundingPower    = m_data.roundingPower,
                                      .blurProportional = BYPASSES_BLUR_WRAPPER && (*PPROPORTIONAL != 0),
                                      .liquidUnblend    = LIQUID_ACTIVE,
+                                     .blurMask         = BLUR_MASK_ACTIVE,
                                      .discardActive    = m_data.discardActive || (LIQUID_ACTIVE && ((m_data.discardMode & DISCARD_ALPHA) || m_data.ignoreAlpha.has_value())),
                                      .allowCustomUV    = m_data.allowCustomUV,
                                      .wrapX            = m_data.wrapX,

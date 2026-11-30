@@ -82,7 +82,18 @@ static std::expected<LayerRuleEffectValue, std::string> parseLayerRuleEffect(CLa
                 return std::unexpected(parsed.error());
             return std::clamp(*parsed, 0.F, 1.F);
         }
-        case LAYER_RULE_EFFECT_ANIMATION: return std::string{raw};
+        case LAYER_RULE_EFFECT_BLUR_MASK: {
+            if (raw.empty() || raw == "on" || raw == "true")
+                return 1.F;
+            if (raw == "off" || raw == "false")
+                return 0.F;
+            auto parsed = parseFloat(EFFECT_NAME, raw);
+            if (!parsed)
+                return std::unexpected(parsed.error());
+            return std::clamp(*parsed, 0.F, 1.F);
+        }
+        case LAYER_RULE_EFFECT_ANIMATION:
+        case LAYER_RULE_EFFECT_BLUR_VARIANT: return std::string{raw};
     }
 }
 

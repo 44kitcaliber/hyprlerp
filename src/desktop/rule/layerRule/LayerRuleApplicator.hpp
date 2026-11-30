@@ -59,8 +59,10 @@ namespace Desktop::Rule {
         DEFINE_PROP(Config::INTEGER, aboveLock, 0)
 
         DEFINE_PROP(Config::FLOAT, ignoreAlpha, 0.F)
+        DEFINE_PROP(Config::FLOAT, blurMask, 0.F)
 
         DEFINE_PROP(std::string, animationStyle, std::string(""))
+        DEFINE_PROP(std::string, blurVariant, std::string(""))
 
 #undef COMMA
 #undef DEFINE_PROP

@@ -4,6 +4,7 @@
 #include "../view/types/GeometricAnimated.hpp"
 #include "../../helpers/AnimatedVariable.hpp"
 #include "../../helpers/time/Time.hpp"
+#include "../../render/blur/Provider.hpp"
 
 #include <optional>
 
@@ -49,11 +50,14 @@ namespace Desktop {
     };
 
     struct SFadeoutTextureBlur {
-        bool                 enabled    = false;
-        float                alpha      = 1.F;
-        bool                 forceBlend = false;
-        std::optional<float> ignoreAlpha;
-        std::optional<bool>  blockBlurOptimization;
+        bool                             enabled      = false;
+        float                            alpha        = 1.F;
+        bool                             forceBlend   = false;
+        float                            blurMask     = 0.F;
+        float                            blurStrength = 1.F;
+        std::optional<Render::eBlurType> blurVariant;
+        std::optional<float>             ignoreAlpha;
+        std::optional<bool>              blockBlurOptimization;
     };
 
     struct SFadeoutRenderEffects {

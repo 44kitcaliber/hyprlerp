@@ -357,11 +357,22 @@ void CHyprGLRenderer::drawGlow(CRenderContext& ctx, const CBox& box, int round, 
     g_pHyprOpenGL->renderInnerGlow(ctx, box, round, roundingPower, range, grad1, grad2, lerp, 0, a);
 }
 
+IGLBlurProvider* CHyprGLRenderer::getVariantProvider(Render::eBlurType type) {
+    const auto idx = sc<size_t>(type);
+    if (idx >= m_variantProviders.size())
+        return m_blur.get();
+
+    if (!m_variantProviders[idx])
+        m_variantProviders[idx] = createBlurProvider(type, *g_pHyprOpenGL);
+
+    return m_variantProviders[idx].get();
+}
+
 SP<IFramebuffer> CHyprGLRenderer::blurFramebuffer(CRenderContext& ctx, SP<IFramebuffer> source, float strength, const CRegion& originalDamage, const SBlurContext& context) {
-    if (context.liquid) {
-        if (!m_liquidBlur)
-            m_liquidBlur = createBlurProvider(eBlurType::BLUR_LIQUID, *g_pHyprOpenGL);
-        return m_liquidBlur->blur(ctx, source, strength, originalDamage, context);
+    const auto variant = context.blurVariant ? context.blurVariant : (context.liquid ? std::optional<eBlurType>{eBlurType::BLUR_LIQUID} : std::nullopt);
+    if (variant.has_value()) {
+        if (auto* provider = getVariantProvider(*variant))
+            return provider->blur(ctx, source, strength, originalDamage, context);
     }
 
     RASSERT(m_blur, "Cannot blur without a blur provider");
@@ -380,19 +391,25 @@ void CHyprGLRenderer::refreshBlurProvider() {
 
 void CHyprGLRenderer::expandBlurDamage(CRegion& damage, float multiplier) const {
     RASSERT(m_blur, "Cannot expand blur damage without a blur provider");
-    if (m_liquidBlur) {
-        CRegion liquidDamage = damage.copy();
-        m_liquidBlur->expandDamage(liquidDamage, multiplier);
-        m_blur->expandDamage(damage, multiplier);
-        damage.add(liquidDamage);
-        return;
-    }
-
+    CRegion baseDamage = damage.copy();
     m_blur->expandDamage(damage, multiplier);
+    for (const auto& provider : m_variantProviders) {
+        if (!provider)
+            continue;
+        CRegion variantDamage = baseDamage.copy();
+        provider->expandDamage(variantDamage, multiplier);
+        damage.add(variantDamage);
+    }
 }
 
 bool CHyprGLRenderer::blurProviderIsAnimated(CRenderContext& ctx) const {
-    return m_blur && m_blur->isAnimated(ctx);
+    if (m_blur && m_blur->isAnimated(ctx))
+        return true;
+    for (const auto& provider : m_variantProviders) {
+        if (provider && provider->isAnimated(ctx))
+            return true;
+    }
+    return false;
 }
 
 bool CHyprGLRenderer::blurProviderRequiresLiveBlur() const {

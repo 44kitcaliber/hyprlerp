@@ -1,6 +1,7 @@
 #pragma once
 #include "PassElement.hpp"
 #include "../WindowRenderPresentation.hpp"
+#include "../blur/Provider.hpp"
 #include <optional>
 
 class CWLSurfaceResource;
@@ -72,6 +73,9 @@ class CTexPassElement : public IPassElement {
         SMotionBlurData                   motionBlur;
         bool                              blurShapeInvalid = false;
         bool                              liquid           = false;
+        float                             blurMask         = 0.F;
+        float                             blurStrength     = 1.F;
+        std::optional<Render::eBlurType>  blurVariant;
         SP<Render::SLiquidMaskCache>      liquidMaskCache;
         float                             liquidIgnoreAlpha = 0.06F;
         uint64_t                          liquidCommitRev   = 0;

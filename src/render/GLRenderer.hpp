@@ -1,7 +1,10 @@
 #pragma once
 
 #include "Renderer.hpp"
+#include "blur/Provider.hpp"
 #include "render/ElementRenderer.hpp"
+
+#include <array>
 
 namespace Render {
     struct SWindowRenderPresentation;
@@ -63,11 +66,12 @@ namespace Render::GL {
         bool                 initRenderBuffer(CRenderContext& ctx, SP<Aquamarine::IBuffer> buffer, uint32_t fmt) override;
 
         SP<ITexture>         getBlurTexture(PHLMONITORREF pMonitor) override;
+        IGLBlurProvider*     getVariantProvider(Render::eBlurType type);
 
-        UP<IElementRenderer> m_elementRenderer;
-        UP<IGLBlurProvider>  m_blur;
-        UP<IGLBlurProvider>  m_liquidBlur;
-        CHyprSignalListener  m_preRenderListener;
+        UP<IElementRenderer>                                                          m_elementRenderer;
+        UP<IGLBlurProvider>                                                           m_blur;
+        std::array<UP<IGLBlurProvider>, sc<size_t>(Render::eBlurType::BLUR_TYPE_COUNT)> m_variantProviders;
+        CHyprSignalListener                                                           m_preRenderListener;
 
         // FULL_FAKE and aborted draws share this backend's EGL command stream.
         std::vector<SSurfaceBufferUse> m_pendingBufferUses;

@@ -7,7 +7,7 @@
 
 namespace Render::GL {
     constexpr int LIQUID_SDF_PADDING    = 6;
-    constexpr int LIQUID_SDF_MAX_TEXELS = 2048;
+    constexpr int LIQUID_SDF_MAX_TEXELS = 4096;
 
     struct SLiquidSdfGeometry {
         Vector2D maskSize;

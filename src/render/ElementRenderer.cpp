@@ -353,7 +353,7 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
     // FIXME: This is wrong and will bug the blur out as shit if the first surface
     // is a subsurface that does NOT cover the entire frame. In such cases, we probably should fall back
     // to what we do for misaligned surfaces (blur the entire thing and then render shit without blur)
-    if (m_data.surfaceCounter == 0 && !m_data.popup) {
+    if ((m_data.surfaceCounter == 0 || m_data.subsurfaceBlur) && !m_data.popup) {
         if (BLUR) {
             CBox blurPatternBox = {m_data.pos.x - m_data.pMonitor->m_position.x, m_data.pos.y - m_data.pMonitor->m_position.y, m_data.w, m_data.h};
             blurPatternBox.scale(m_data.pMonitor->m_scale).round();
@@ -380,6 +380,9 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
                             .currentLS             = m_data.pLS,
                             .blurOwner             = m_data.pWindow,
                             .liquid                = m_data.liquid,
+                            .blurMask              = m_data.blurMask,
+                            .blurStrength          = m_data.blurStrength,
+                            .blurVariant           = m_data.blurVariant,
                             .liquidMaskCache       = m_data.liquidMaskCache,
                             .liquidIgnoreAlpha     = m_data.liquidIgnoreAlpha,
                             .liquidCommitRev       = m_data.liquidCommitRev,
@@ -560,12 +563,15 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
                 liquidBox = box;
                 m_renderData.renderModif.applyToBox(liquidBox);
             }
-            blurredFB                 = g_pHyprRenderer->blurMainFramebuffer(ctx, element->m_data.a, inverseOpaque,
+            const float BLUR_SCALE    = (!element->m_data.liquid && element->m_data.blurMask > 0.F) ? element->m_data.blurMask : element->m_data.blurStrength;
+            const float BLUR_STRENGTH = element->m_data.a * std::clamp(BLUR_SCALE, 0.F, 1.F);
+            blurredFB                 = g_pHyprRenderer->blurMainFramebuffer(ctx, BLUR_STRENGTH, inverseOpaque,
                                                                              {
                                                                                  .patternBox            = patternBox,
                                                                                  .owner                 = element->m_data.blurOwner,
                                                                                  .shape                 = shape,
                                                                                  .workspacePresentation = element->m_data.workspacePresentation,
+                                                                                 .blurVariant           = element->m_data.blurVariant,
                                                                                  .liquid                = element->m_data.liquid,
                                                                                  .liquidMaskCache       = element->m_data.liquidMaskCache,
                                                                                  .liquidSurfaceTex      = element->m_data.tex,

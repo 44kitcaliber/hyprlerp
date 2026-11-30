@@ -4,8 +4,16 @@
 #include "../../helpers/math/Math.hpp"
 #include "../../helpers/signal/Signal.hpp"
 
+#include <optional>
+
 class CPointerConstraint;
 class CWLSurfaceResource;
+
+namespace Render {
+    enum class eBlurType : uint8_t;
+    enum class eBlurMode : uint8_t;
+    struct SLiquidMaskCache;
+}
 
 namespace Desktop::View {
     class CSubsurface;
@@ -86,6 +94,17 @@ namespace Desktop::View {
         // used by the ext-background-effect protocol
         bool    m_hasBackgroundEffect = false;
         CRegion m_blurRegion;
+
+        // lerp-blur-v1 double-buffered state
+        struct SBackdropState {
+            bool                             active   = false;
+            bool                             disabled = false;
+            std::optional<Render::eBlurType> variant;
+            Render::eBlurMode                mode      = {};
+            float                            strength  = 1.F;
+            uint64_t                         commitRev = 0;
+            SP<Render::SLiquidMaskCache>     liquidMaskCache;
+        } m_backdrop;
 
         struct {
             CSignalT<> destroy;

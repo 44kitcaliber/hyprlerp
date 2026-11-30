@@ -437,7 +437,8 @@ ActionResult Actions::moveToWorkspace(PHLWORKSPACE ws, bool silent, std::optiona
         Desktop::globalWindowController()->moveWindowToWorkspace(window, ws);
         pMonitor = ws->m_monitor.lock();
         Desktop::focusState()->rawMonitorFocus(pMonitor);
-        Fullscreen::controller()->setFullscreenMode(window, FULLSCREENMODE);
+        if (Fullscreen::controller()->getFullscreenModes(window).internal != FULLSCREENMODE)
+            Fullscreen::controller()->setFullscreenMode(window, FULLSCREENMODE, std::nullopt, std::nullopt, Fullscreen::FULLSCREEN_MUTATION_TRANSFER);
 
         POLDWS->rememberFocusedWindow(POLDWS->getFirstWindow());
 

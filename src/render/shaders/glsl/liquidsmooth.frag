@@ -12,15 +12,18 @@ void main() {
     ivec2       p    = ivec2(gl_FragCoord.xy);
     ivec2       hi   = maskSize - ivec2(1);
 
-    ivec2       pc    = clamp(p, ivec2(0), hi);
-    float       acc   = texelFetch(distTex, pc, 0).r * W[0];
-    float       sharp = texelFetch(distTex, pc, 0).g;
+    ivec2       pc   = clamp(p, ivec2(0), hi);
+    vec4        c0   = texelFetch(distTex, pc, 0);
+    float       accD = c0.r * W[0];
+    vec2        accN = c0.ba * W[0];
 
     for (int i = 1; i < 5; ++i) {
         ivec2 off = direction * i;
-        acc += texelFetch(distTex, clamp(p + off, ivec2(0), hi), 0).r * W[i];
-        acc += texelFetch(distTex, clamp(p - off, ivec2(0), hi), 0).r * W[i];
+        vec4  cp  = texelFetch(distTex, clamp(p + off, ivec2(0), hi), 0);
+        vec4  cm  = texelFetch(distTex, clamp(p - off, ivec2(0), hi), 0);
+        accD += (cp.r + cm.r) * W[i];
+        accN += (cp.ba + cm.ba) * W[i];
     }
 
-    fragColor = vec4(acc, sharp, 0.0, 1.0);
+    fragColor = vec4(accD, c0.g, accN.x, accN.y);
 }

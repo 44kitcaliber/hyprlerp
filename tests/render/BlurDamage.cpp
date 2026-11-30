@@ -320,16 +320,16 @@ TEST(BlurDamage, LiquidSampleRadiusAndDamageReach) {
     EXPECT_FLOAT_EQ(liquidSampleRadius(0.F, 38.F, 0.5F), 0.F);
     EXPECT_FLOAT_EQ(liquidSampleRadius(-1.F, 38.F, 0.5F), 0.F);
     EXPECT_FLOAT_EQ(liquidSampleRadius(1.F, 0.F, 0.F), 2.F);
-    EXPECT_FLOAT_EQ(liquidSampleRadius(1.F, 38.F, 0.06F), 268.F);
-    EXPECT_FLOAT_EQ(liquidSampleRadius(1.F, 38.F, 5.F), 336.F);
+    EXPECT_FLOAT_EQ(liquidSampleRadius(1.F, 38.F, 0.06F), 79.F);
+    EXPECT_FLOAT_EQ(liquidSampleRadius(1.F, 38.F, 5.F), 99.F);
 
     EXPECT_FLOAT_EQ(liquidDamageRadius(4.F, 0.F, 38.F, 0.06F), dualKawaseDamageRadius(2, 1));
-    EXPECT_FLOAT_EQ(liquidDamageRadius(4.F, 1.F, 38.F, 0.06F), dualKawaseDamageRadius(2, 1) + 268.F);
+    EXPECT_FLOAT_EQ(liquidDamageRadius(4.F, 1.F, 38.F, 0.06F), dualKawaseDamageRadius(2, 1) + 79.F);
 }
 
 TEST(BlurDamage, LiquidBezelReachAndSdfGeometry) {
-    EXPECT_FLOAT_EQ(liquidMaxDistance(26.F), 26.F * 1.45F * 1.4F);
-    EXPECT_FLOAT_EQ(liquidMaxDistance(0.F), 1.F * 1.45F * 1.4F);
+    EXPECT_FLOAT_EQ(liquidMaxDistance(26.F), 26.F * 0.75F * 1.4F);
+    EXPECT_FLOAT_EQ(liquidMaxDistance(0.F), 1.F * 0.75F * 1.4F);
 
     const auto geom = computeLiquidSdfGeometry({10.0, 20.0, 400.0, 250.0});
     EXPECT_FLOAT_EQ(geom.texelPx, 1.F);
@@ -337,8 +337,11 @@ TEST(BlurDamage, LiquidBezelReachAndSdfGeometry) {
     EXPECT_EQ(geom.sdfRect, CBox(4.0, 14.0, 412.0, 262.0));
     EXPECT_EQ(liquidJfaInitialStep(48.F, geom.texelPx), 32);
 
+    const auto uhd = computeLiquidSdfGeometry({0.0, 0.0, 3840.0, 2160.0});
+    EXPECT_FLOAT_EQ(uhd.texelPx, 1.F);
+
     const auto large = computeLiquidSdfGeometry({0.0, 0.0, 5000.0, 1000.0});
-    EXPECT_FLOAT_EQ(large.texelPx, 3.F);
+    EXPECT_FLOAT_EQ(large.texelPx, 2.F);
     EXPECT_LE(large.maskSize.x, sc<double>(LIQUID_SDF_MAX_TEXELS));
 }
 

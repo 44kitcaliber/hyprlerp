@@ -18,9 +18,10 @@ using namespace Render;
 using namespace Render::GL;
 
 // both mirrored in liquidfinish.frag
-static constexpr float LIQUID_BEZEL_SCALE        = 1.45F;
-static constexpr float LIQUID_DISPLACEMENT_SCALE = 1.35F;
-static uint64_t        g_liquidMaskBuilds        = 0;
+static constexpr float  LIQUID_BEZEL_SCALE        = 0.75F;
+static constexpr float  LIQUID_DISPLACEMENT_SCALE = 0.65F;
+static constexpr double LIQUID_AMBIENT_LIGHT      = -0.70710678;
+static uint64_t         g_liquidMaskBuilds        = 0;
 
 SLiquidSdfGeometry     Render::GL::computeLiquidSdfGeometry(const CBox& box) {
     const float maxDim  = std::max(sc<float>(box.width), sc<float>(box.height));
@@ -56,10 +57,7 @@ float Render::GL::liquidSizeScale(const CBox& box) {
 }
 
 Vector2D Render::GL::liquidLightDirection(const CBox& sdfRect, const Vector2D& pointerPx, bool hasPointer) {
-    constexpr double AMB_X = -0.55;
-    constexpr double AMB_Y = -0.83;
-    const double     ambL  = std::hypot(AMB_X, AMB_Y);
-    const Vector2D   amb   = {AMB_X / ambL, AMB_Y / ambL};
+    const Vector2D amb = {LIQUID_AMBIENT_LIGHT, LIQUID_AMBIENT_LIGHT};
 
     if (!hasPointer || sdfRect.width <= 0.0 || sdfRect.height <= 0.0)
         return amb;
@@ -71,7 +69,7 @@ Vector2D Render::GL::liquidLightDirection(const CBox& sdfRect, const Vector2D& p
         return amb;
 
     const double   reach  = std::max(std::max(sdfRect.width, sdfRect.height) * 1.25, 400.0);
-    const double   weight = 0.42 * std::exp(-dist / reach);
+    const double   weight = 0.22 * std::exp(-dist / reach);
     const Vector2D dir    = {delta.x / dist, delta.y / dist};
 
     Vector2D       blended = {
@@ -105,7 +103,7 @@ float Render::GL::liquidSampleRadius(float strength, float thickness, float disp
 
     const float clampedThickness  = std::max(thickness, 0.0F);
     const float clampedDispersion = std::clamp(dispersion, 0.0F, 0.5F);
-    return std::ceil(clampedThickness * LIQUID_DISPLACEMENT_SCALE * 5.0F * (1.0F + (clampedDispersion * 0.6F))) + 2.0F;
+    return std::ceil(clampedThickness * LIQUID_DISPLACEMENT_SCALE * 3.0F * (1.0F + (clampedDispersion * 0.6F))) + 2.0F;
 }
 
 float Render::GL::liquidDamageRadius(float blurRadius, float strength, float thickness, float dispersion) {
@@ -372,25 +370,46 @@ void CLiquidBlurMaterial::bindFinish(CRenderContext& ctx, WP<CShader> shader, co
     const auto  sdfTex =
         (context.blurContext.liquid && effStrength > 0.0F && cache && cache->valid && cache->finalFB && cache->finalFB->isAllocated()) ? cache->finalFB->getTexture() : nullptr;
 
-    if (!sdfTex || !sdfTex->ok()) {
+    const bool hasSdf   = sdfTex && sdfTex->ok();
+    const bool hasShape = !hasSdf && effStrength > 0.0F && context.blurContext.shape && context.blurContext.shape->box.width > 0 && context.blurContext.shape->box.height > 0;
+
+    if (!hasSdf && !hasShape) {
         shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, 0.0F, 0.0F, 0.0F, 0.0F);
-        shader->setUniformFloat2(SHADER_LIQUID_LIGHT_DIR, -0.55F, -0.83F);
+        shader->setUniformFloat4(SHADER_LIQUID_SHAPE_EXTENT, 0.0F, 0.0F, 0.0F, 0.0F);
+        shader->setUniformFloat(SHADER_LIQUID_SHAPE_RADIUS, 0.0F);
+        shader->setUniformFloat2(SHADER_LIQUID_LIGHT_DIR, sc<float>(LIQUID_AMBIENT_LIGHT), sc<float>(LIQUID_AMBIENT_LIGHT));
         shader->setUniformFloat3(SHADER_LIQUID_POINTER, 0.0F, 0.0F, 0.0F);
         return;
     }
 
-    shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, sc<float>(cache->sdfRect.x), sc<float>(cache->sdfRect.y), sc<float>(cache->sdfRect.w), sc<float>(cache->sdfRect.h));
+    CBox shapeRect;
+    CBox sizeBox;
+    if (hasSdf) {
+        shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, sc<float>(cache->sdfRect.x), sc<float>(cache->sdfRect.y), sc<float>(cache->sdfRect.w), sc<float>(cache->sdfRect.h));
+        shader->setUniformFloat4(SHADER_LIQUID_SHAPE_EXTENT, 0.0F, 0.0F, 0.0F, 0.0F);
+        shader->setUniformFloat(SHADER_LIQUID_SHAPE_RADIUS, 0.0F);
 
-    m_impl.setActiveTexture(GL_TEXTURE1);
-    sdfTex->bind();
-    sdfTex->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    sdfTex->setTexParameter(GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    sdfTex->setTexParameter(GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    sdfTex->setTexParameter(GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    m_impl.setActiveTexture(GL_TEXTURE0);
-    shader->setUniformInt(SHADER_LIQUID_SDF, 1);
+        m_impl.setActiveTexture(GL_TEXTURE1);
+        sdfTex->bind();
+        sdfTex->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        sdfTex->setTexParameter(GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        sdfTex->setTexParameter(GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        sdfTex->setTexParameter(GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        m_impl.setActiveTexture(GL_TEXTURE0);
+        shader->setUniformInt(SHADER_LIQUID_SDF, 1);
 
-    const float sizeScale = liquidSizeScale(cache->renderBox);
+        shapeRect = cache->sdfRect;
+        sizeBox   = cache->renderBox;
+    } else {
+        const auto& sh = *context.blurContext.shape;
+        shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, 0.0F, 0.0F, 0.0F, 0.0F);
+        shader->setUniformFloat4(SHADER_LIQUID_SHAPE_EXTENT, sc<float>(sh.box.x), sc<float>(sh.box.y), sc<float>(sh.box.width), sc<float>(sh.box.height));
+        shader->setUniformFloat(SHADER_LIQUID_SHAPE_RADIUS, std::max(sh.radius, 0.0F));
+        shapeRect = sh.box;
+        sizeBox   = sh.box;
+    }
+
+    const float sizeScale = liquidSizeScale(sizeBox);
     shader->setUniformFloat(SHADER_LIQUID_BEZEL, std::max(*PLIQUIDBEZEL * sizeScale, 1.0F));
     shader->setUniformFloat(SHADER_LIQUID_THICKNESS, std::max(*PLIQUIDTHICKNESS * sizeScale, 0.0F));
     shader->setUniformFloat(SHADER_LIQUID_DISPERSION, std::clamp(*PLIQUIDDISPERSION, 0.0F, 0.5F));
@@ -408,7 +427,7 @@ void CLiquidBlurMaterial::bindFinish(CRenderContext& ctx, WP<CShader> shader, co
             hasPointer = true;
         }
     }
-    const auto lightDir = liquidLightDirection(cache->sdfRect, pointerPx, hasPointer);
+    const auto lightDir = liquidLightDirection(shapeRect, pointerPx, hasPointer);
     shader->setUniformFloat2(SHADER_LIQUID_LIGHT_DIR, sc<float>(lightDir.x), sc<float>(lightDir.y));
     shader->setUniformFloat3(SHADER_LIQUID_POINTER, sc<float>(pointerPx.x), sc<float>(pointerPx.y), hasPointer ? 1.0F : 0.0F);
 }

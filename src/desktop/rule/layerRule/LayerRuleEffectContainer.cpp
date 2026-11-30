@@ -22,12 +22,14 @@ static const std::vector<std::string> EFFECT_STRINGS = {
     "above_lock",             //
     "no_screen_share",        //
     "liquid",                 //
+    "blur_mask",              //
+    "blur_variant",           //
     "__internal_last_static", //
 };
 
 // This is here so that if we change the rules, we get reminded to update
 // the strings.
-static_assert(LAYER_RULE_EFFECT_LAST_STATIC == 12);
+static_assert(LAYER_RULE_EFFECT_LAST_STATIC == 14);
 
 CLayerRuleEffectContainer::CLayerRuleEffectContainer() : IEffectContainer<eLayerRuleEffect>(std::vector<std::string>{EFFECT_STRINGS}) {
     ;

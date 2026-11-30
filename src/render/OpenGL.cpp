@@ -1457,6 +1457,9 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
     if (data.forceBlurBlend)
         shaderFeatures |= SH_FEAT_BLUR_ALPHA_MASK;
 
+    if (data.blurMask && data.blur && data.blurredBG)
+        shaderFeatures |= SH_FEAT_BLUR_MASK;
+
     if (data.motionBlur.enabled)
         shaderFeatures |= SH_FEAT_MOTION_BLUR;
 
@@ -1955,6 +1958,7 @@ void CHyprOpenGLImpl::renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITex
                               .roundingPower    = data.roundingPower,
                               .blurProportional = *PPROPORTIONAL,
                               .liquidUnblend    = data.liquidUnblend,
+                              .blurMask         = data.blurMask,
                               .discardActive    = SHADERBLEND && NEEDS_STENCIL,
                               .allowCustomUV    = true,
                               .allowDim         = true,

@@ -201,6 +201,13 @@ void main() {
     float pixBlurBgAlpha  = (1.0 - pixColor.a) * pixBlurAlphaMask * blurredPixAlpha;
     pixColor += blurredPixColor * pixBlurBgAlpha;
 #else
+#if USE_BLUR_MASK
+    float maskAlpha = clamp(pixColor.a, 0.0, 1.0);
+    if (maskAlpha <= 0.0)
+        discard;
+    vec4 blurredPixColor = texture(blurredBG, blurUV);
+    pixColor             = vec4(blurredPixColor.rgb * maskAlpha, maskAlpha);
+#else
 #if USE_BLUR_ALPHA_MASK
     if (pixColor.a <= 0.0 && keyCoverage <= 0.0)
         discard;
@@ -219,6 +226,7 @@ void main() {
 #endif
     float pixBlurBgAlpha  = (1.0 - pixColor.a) * pixBlurAlphaMask * blurredPixAlpha;
     pixColor += blurredPixColor * pixBlurBgAlpha;
+#endif
 #endif
 #endif
 
@@ -251,6 +259,14 @@ void main() {
     float mirrorBlurBgAlpha  = (1.0 - mirrorColor.a) * mirrorBlurAlphaMask * blurredMirrorAlpha;
     mirrorColor += blurredMirrorColor * mirrorBlurBgAlpha;
 #else
+#if USE_BLUR_MASK
+    float mirrorMaskAlpha = clamp(mirrorColor.a, 0.0, 1.0);
+    if (mirrorMaskAlpha > 0.0) {
+        vec4 blurredMirrorColor = texture(blurredBG, blurUV);
+        mirrorColor             = vec4(blurredMirrorColor.rgb * mirrorMaskAlpha, mirrorMaskAlpha);
+    } else
+        mirrorColor = vec4(0.0);
+#else
 #if USE_BLUR_ALPHA_MASK
     if (mirrorColor.a > 0.0 || keyCoverage > 0.0) {
 #endif
@@ -271,6 +287,7 @@ void main() {
 #if USE_BLUR_ALPHA_MASK
     } else
         mirrorColor = vec4(0.0);
+#endif
 #endif
 #endif
 #endif

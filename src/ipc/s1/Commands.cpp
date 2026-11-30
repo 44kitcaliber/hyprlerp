@@ -2081,8 +2081,8 @@ static std::string reloadShaders(eHyprCtlOutputFormat format, std::string reques
 static std::string lerpLiquidStatsRequest(eHyprCtlOutputFormat format, std::string args) {
     const uint64_t builds = Render::GL::liquidMaskBuildCount();
     if (format == FORMAT_JSON)
-        return std::format(R"({{"mask_builds":{}}})", builds);
-    return std::format("mask_builds={}\n", builds);
+        return std::format(R"({{"mask_builds":{},"blur_mask":true,"blur_v1":true}})", builds);
+    return std::format("mask_builds={}\nblur_mask=1\nblur_v1=1\n", builds);
 }
 
 template <typename F>

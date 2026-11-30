@@ -530,11 +530,19 @@ bool CLayerSurface::shouldBlur() const {
     if (!*PBLUR)
         return false;
 
+    const bool RULE_BLUR = m_ruleApplicator->blur().valueOrDefault() || m_ruleApplicator->liquid().valueOrDefault() ||
+        m_ruleApplicator->blurMask().valueOrDefault() > 0.F || !m_ruleApplicator->blurVariant().valueOrDefault().empty();
+    if (RULE_BLUR)
+        return true;
+
     auto surface = wlSurface();
+    if (surface && surface->m_backdrop.active)
+        return !surface->m_backdrop.disabled;
+
     if (surface && surface->m_hasBackgroundEffect)
         return !surface->m_blurRegion.empty();
 
-    return m_ruleApplicator->blur().valueOrDefault() || m_ruleApplicator->liquid().valueOrDefault();
+    return false;
 }
 
 bool CLayerSurface::cantLockCursor() const {

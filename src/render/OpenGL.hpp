@@ -160,6 +160,7 @@ namespace Render::GL {
             float                  roundingPower    = 2.F;
             bool                   blurProportional = false;
             bool                   liquidUnblend    = false;
+            bool                   blurMask         = false;
             bool                   discardActive    = false;
             bool                   allowCustomUV    = false;
             bool                   allowDim         = true;

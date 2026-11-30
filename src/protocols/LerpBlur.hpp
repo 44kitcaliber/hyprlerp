@@ -1,0 +1,60 @@
+#pragma once
+
+#include <optional>
+#include <unordered_map>
+#include <vector>
+#include "WaylandProtocol.hpp"
+#include "lerp-blur-v1.hpp"
+#include "../helpers/signal/Signal.hpp"
+#include "../render/blur/Provider.hpp"
+
+class CWLSurfaceResource;
+class CLerpBlurProtocol;
+
+class CLerpBlurSurface {
+  public:
+    CLerpBlurSurface(SP<CLerpBlurSurfaceV1> resource, SP<CWLSurfaceResource> surface);
+
+    bool good() const;
+    void setResource(SP<CLerpBlurSurfaceV1> resource);
+
+  private:
+    SP<CLerpBlurSurfaceV1>           m_resource;
+    WP<CWLSurfaceResource>           m_surface;
+
+    bool                             m_pendingDisabled = false;
+    std::optional<Render::eBlurType> m_pendingVariant;
+    Render::eBlurMode                m_pendingMode     = Render::eBlurMode::BLUR_MODE_NORMAL;
+    float                            m_pendingStrength = 1.F;
+
+    void                             destroy();
+    void                             applyCommitted();
+
+    struct {
+        CHyprSignalListener surfaceCommitted;
+        CHyprSignalListener surfaceDestroyed;
+    } m_listeners;
+
+    friend class CLerpBlurProtocol;
+};
+
+class CLerpBlurProtocol : public IWaylandProtocol {
+  public:
+    CLerpBlurProtocol(const wl_interface* iface, const int& ver, const std::string& name);
+
+    virtual void bindManager(wl_client* client, void* data, uint32_t ver, uint32_t id);
+
+  private:
+    void                                                             destroyManager(CLerpBlurManagerV1* res);
+    void                                                             destroyBlur(CLerpBlurSurface* blur);
+    void                                                             getBlur(CLerpBlurManagerV1* manager, uint32_t id, SP<CWLSurfaceResource> surface);
+
+    std::vector<UP<CLerpBlurManagerV1>>                              m_managers;
+    std::unordered_map<WP<CWLSurfaceResource>, UP<CLerpBlurSurface>> m_blurs;
+
+    friend class CLerpBlurSurface;
+};
+
+namespace PROTO {
+    inline UP<CLerpBlurProtocol> lerpBlur;
+}

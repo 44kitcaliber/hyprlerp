@@ -681,6 +681,50 @@ static bool shouldRenderPopup(WP<Desktop::View::CPopup> popup, bool workspaceSce
                              });
 }
 
+static void applySurfaceBackdrop(CSurfacePassElement::SRenderData& elemData, SP<CWLSurfaceResource> surface, bool liquidEnabled, bool ruleOverrides) {
+    if (!surface)
+        return;
+
+    auto hlSurface = Desktop::View::CWLSurface::fromResource(surface);
+    if (!hlSurface || !hlSurface->m_backdrop.active)
+        return;
+
+    const auto& bd = hlSurface->m_backdrop;
+    if (bd.disabled) {
+        if (!ruleOverrides) {
+            elemData.blur     = false;
+            elemData.liquid   = false;
+            elemData.blurMask = 0.F;
+            elemData.blurVariant.reset();
+            elemData.liquidMaskCache.reset();
+        }
+        return;
+    }
+
+    elemData.blur = true;
+    if (!elemData.mainSurface)
+        elemData.subsurfaceBlur = true;
+
+    if (ruleOverrides)
+        return;
+
+    if (bd.variant.has_value() && (*bd.variant != Render::eBlurType::BLUR_LIQUID || liquidEnabled))
+        elemData.blurVariant = bd.variant;
+    elemData.blurStrength = bd.strength;
+
+    if (bd.mode == Render::eBlurMode::BLUR_MODE_MASK) {
+        elemData.blurMask = std::max(bd.strength, 0.001F);
+        elemData.liquid   = false;
+        elemData.liquidMaskCache.reset();
+    } else if (bd.mode == Render::eBlurMode::BLUR_MODE_LIQUID_KEY && liquidEnabled) {
+        elemData.liquid          = true;
+        elemData.blurVariant     = Render::eBlurType::BLUR_LIQUID;
+        elemData.blurMask        = 0.F;
+        elemData.liquidMaskCache = bd.liquidMaskCache;
+        elemData.liquidCommitRev = bd.commitRev;
+    }
+}
+
 void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONITOR pMonitor, const SWindowRenderPresentation& presentation, const Time::steady_tp& time,
                                  bool decorate, eRenderPassMode mode, bool ignorePosition, bool standalone) {
     if (!ctx.shouldRenderContent(pWindow->m_ruleApplicator->noScreenShare().valueOrDefault()))
@@ -812,9 +856,17 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
         const auto GEOM            = pWindow->backend().geometry().box;
         const bool OFFSET_FALLBACK = !pWindow->backend().isX11() && !CROP.has_value() && GEOM.pos() != Vector2D{};
 
+        static auto PBLUR          = CConfigValue<Config::INTEGER>("decoration:blur:enabled");
+        static auto PLIQUIDENABLED = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:enabled");
+        const auto  WIN_BLUR_VAR   = Render::parseBlurVariant(pWindow->m_ruleApplicator->blurVariant().valueOrDefault());
+        const float WIN_BLUR_MASK  = pWindow->m_ruleApplicator->blurMask().valueOrDefault();
+        const bool  WIN_NO_BLUR    = pWindow->m_ruleApplicator->noBlur().valueOrDefault() || pWindow->m_ruleApplicator->RGBX().valueOrDefault();
+        const bool  WIN_CAN_BLUR   = !standalone && !ctx.m_renderingSnapshot && !TRANSFORMEDWINDOW && *PBLUR && !WIN_NO_BLUR;
+
         renderdata.surfaceCounter = 0;
         pWindow->wlSurface()->resource()->breadthfirst(
-            [this, &ctx, &renderdata, &pWindow, &CROP, &GEOM, OFFSET_FALLBACK](SP<CWLSurfaceResource> s, const Vector2D& offset, void* data) {
+            [this, &ctx, &renderdata, &pWindow, &CROP, &GEOM, OFFSET_FALLBACK, WIN_BLUR_VAR, WIN_BLUR_MASK, WIN_CAN_BLUR](SP<CWLSurfaceResource> s, const Vector2D& offset,
+                                                                                                                           void* data) {
                 if (!s->m_current.texture)
                     return;
 
@@ -825,6 +877,17 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
                 elemData.texture     = s->m_current.texture;
                 elemData.surface     = s;
                 elemData.mainSurface = s == pWindow->wlSurface()->resource();
+
+                if (WIN_CAN_BLUR) {
+                    const bool ruleOverrides = elemData.mainSurface && (WIN_BLUR_VAR.has_value() || WIN_BLUR_MASK > 0.F);
+                    if (elemData.mainSurface) {
+                        if (WIN_BLUR_VAR.has_value() && (*WIN_BLUR_VAR != Render::eBlurType::BLUR_LIQUID || *PLIQUIDENABLED))
+                            elemData.blurVariant = WIN_BLUR_VAR;
+                        if (WIN_BLUR_MASK > 0.F)
+                            elemData.blurMask = WIN_BLUR_MASK;
+                    }
+                    applySurfaceBackdrop(elemData, s, *PLIQUIDENABLED, ruleOverrides);
+                }
 
                 if (CROP.has_value()) {
                     if (elemData.mainSurface)
@@ -1139,8 +1202,12 @@ void IHyprRenderer::renderLayer(CRenderContext& ctx, PHLLS pLayer, PHLMONITOR pM
     }
 
     if (!popups) {
-        static auto PLIQUIDENABLED = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:enabled");
-        const bool  LIQUID_RULE    = !ctx.m_renderingSnapshot && pLayer->m_ruleApplicator->liquid().valueOrDefault() && *PLIQUIDENABLED;
+        static auto PBLUR           = CConfigValue<Config::INTEGER>("decoration:blur:enabled");
+        static auto PLIQUIDENABLED  = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:enabled");
+        const auto  LAYER_BLUR_VAR  = Render::parseBlurVariant(pLayer->m_ruleApplicator->blurVariant().valueOrDefault());
+        const float LAYER_BLUR_MASK = pLayer->m_ruleApplicator->blurMask().valueOrDefault();
+        const bool  LIQUID_RULE     = !ctx.m_renderingSnapshot && pLayer->m_ruleApplicator->liquid().valueOrDefault() && *PLIQUIDENABLED;
+        const bool  RULE_OVERRIDES  = LIQUID_RULE || LAYER_BLUR_MASK > 0.F || LAYER_BLUR_VAR.has_value();
 
         if (!LIQUID_RULE && !ctx.m_renderingSnapshot && pLayer->m_liquidMaskCache->finalFB) {
             pLayer->m_liquidMaskCache->valid = false;
@@ -1148,35 +1215,50 @@ void IHyprRenderer::renderLayer(CRenderContext& ctx, PHLLS pLayer, PHLMONITOR pM
         }
 
         pLayer->wlSurface()->resource()->breadthfirst(
-            [this, &ctx, &renderdata, &pLayer, LIQUID_RULE](SP<CWLSurfaceResource> s, const Vector2D& offset, void* data) {
+            [this, &ctx, &renderdata, &pLayer, LIQUID_RULE, LAYER_BLUR_VAR, LAYER_BLUR_MASK, RULE_OVERRIDES](SP<CWLSurfaceResource> s, const Vector2D& offset, void* data) {
                 if (!s->m_current.texture)
                     return;
 
                 if (s->m_current.size.x < 1 || s->m_current.size.y < 1)
                     return;
 
+                auto       elemData        = renderdata;
                 const bool IS_MAIN_SURFACE = s == pLayer->wlSurface()->resource();
-                renderdata.localPos        = offset;
-                renderdata.texture         = s->m_current.texture;
-                renderdata.surface         = s;
-                renderdata.mainSurface     = IS_MAIN_SURFACE;
-                renderdata.liquid          = renderdata.blur && LIQUID_RULE && IS_MAIN_SURFACE;
-                if (renderdata.liquid) {
-                    renderdata.liquidMaskCache   = pLayer->m_liquidMaskCache;
-                    renderdata.liquidIgnoreAlpha = pLayer->m_ruleApplicator->ignoreAlpha().hasValue() ? pLayer->m_ruleApplicator->ignoreAlpha().valueOrDefault() : 0.06F;
-                    renderdata.liquidCommitRev   = pLayer->m_commitRevision;
+                elemData.localPos          = offset;
+                elemData.texture           = s->m_current.texture;
+                elemData.surface           = s;
+                elemData.mainSurface       = IS_MAIN_SURFACE;
+                elemData.liquid            = elemData.blur && LIQUID_RULE && IS_MAIN_SURFACE;
+                elemData.blurMask          = (elemData.blur && !elemData.liquid && IS_MAIN_SURFACE) ? LAYER_BLUR_MASK : 0.F;
+                if (elemData.blur && !elemData.liquid && IS_MAIN_SURFACE && LAYER_BLUR_VAR.has_value() &&
+                    (*LAYER_BLUR_VAR != Render::eBlurType::BLUR_LIQUID || *PLIQUIDENABLED))
+                    elemData.blurVariant = LAYER_BLUR_VAR;
+
+                if (elemData.liquid) {
+                    elemData.blurVariant       = Render::eBlurType::BLUR_LIQUID;
+                    elemData.liquidMaskCache   = pLayer->m_liquidMaskCache;
+                    elemData.liquidIgnoreAlpha = pLayer->m_ruleApplicator->ignoreAlpha().hasValue() ? pLayer->m_ruleApplicator->ignoreAlpha().valueOrDefault() : 0.06F;
+                    elemData.liquidCommitRev   = pLayer->m_commitRevision;
                 } else {
-                    renderdata.liquidMaskCache.reset();
-                    renderdata.liquidIgnoreAlpha = 0.06F;
-                    renderdata.liquidCommitRev   = 0;
+                    elemData.liquidMaskCache.reset();
+                    elemData.liquidIgnoreAlpha = 0.06F;
+                    elemData.liquidCommitRev   = 0;
                 }
-                addPassElement(ctx, makeUnique<CSurfacePassElement>(renderdata));
+
+                if (!ctx.m_renderingSnapshot && *PBLUR)
+                    applySurfaceBackdrop(elemData, s, *PLIQUIDENABLED, IS_MAIN_SURFACE && RULE_OVERRIDES);
+
+                addPassElement(ctx, makeUnique<CSurfacePassElement>(elemData));
                 renderdata.surfaceCounter++;
             },
             &renderdata);
     }
 
-    renderdata.liquid = false;
+    renderdata.liquid   = false;
+    renderdata.blurMask = 0.F;
+    renderdata.blurVariant.reset();
+    renderdata.blurStrength   = 1.F;
+    renderdata.subsurfaceBlur = false;
     renderdata.liquidMaskCache.reset();
     renderdata.liquidIgnoreAlpha = 0.06F;
     renderdata.liquidCommitRev   = 0;
@@ -3807,6 +3889,9 @@ void IHyprRenderer::renderFadeouts(CRenderContext& ctx, PHLMONITOR monitor, Desk
         data.blur                  = EFFECTS.textureBlur.enabled;
         data.blurA                 = EFFECTS.textureBlur.alpha;
         data.forceBlurBlend        = EFFECTS.textureBlur.forceBlend;
+        data.blurMask              = EFFECTS.textureBlur.blurMask;
+        data.blurStrength          = EFFECTS.textureBlur.blurStrength;
+        data.blurVariant           = EFFECTS.textureBlur.blurVariant;
         data.blurShapeInvalid      = true;
         data.ignoreAlpha           = EFFECTS.textureBlur.ignoreAlpha;
         data.blockBlurOptimization = EFFECTS.textureBlur.blockBlurOptimization;

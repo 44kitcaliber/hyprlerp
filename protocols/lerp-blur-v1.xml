@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="lerp_blur_v1">
+  <copyright>
+    Copyright (c) 2026 Lerp / Hyprlerp contributors
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+  </copyright>
+
+  <interface name="lerp_blur_manager_v1" version="1">
+    <description summary="compositor-managed surface blur manager">
+      Allows any Wayland client (windows, layer surfaces, popups, or
+      subsurfaces) to request a compositor-rendered blur variant on a
+      wl_surface, double-buffered and synchronized atomically with
+      wl_surface.commit.
+    </description>
+
+    <enum name="error">
+      <entry name="blur_exists" value="0"
+             summary="the wl_surface already has a blur object"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager">
+        Destroy the manager object. Existing lerp_blur_surface_v1 objects
+        remain valid until destroyed.
+      </description>
+    </request>
+
+    <request name="get_blur">
+      <description summary="create a blur controller for a wl_surface">
+        Instantiate a lerp_blur_surface_v1 object for the given wl_surface.
+        Only one blur object may exist per wl_surface at a time.
+      </description>
+      <arg name="id" type="new_id" interface="lerp_blur_surface_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
+
+  <interface name="lerp_blur_surface_v1" version="1">
+    <description summary="per-surface blur material state">
+      Double-buffered blur state attached to a wl_surface. Changes take effect
+      on the next wl_surface.commit. The compositor retains global
+      accessibility/performance override authority (e.g. decoration:blur:enabled
+      or window no_blur rules).
+    </description>
+
+    <enum name="error">
+      <entry name="surface_destroyed" value="0"
+             summary="the associated wl_surface has been destroyed"/>
+      <entry name="invalid_variant" value="1"
+             summary="unknown blur variant enum value"/>
+      <entry name="invalid_mode" value="2"
+             summary="unknown blur mode enum value"/>
+    </enum>
+
+    <enum name="variant">
+      <entry name="default" value="0" summary="compositor default blur variant"/>
+      <entry name="kawase" value="1" summary="dual Kawase blur"/>
+      <entry name="frost" value="2" summary="frosted glass blur"/>
+      <entry name="ripple" value="3" summary="ripple blur"/>
+      <entry name="drops" value="4" summary="raindrops blur"/>
+      <entry name="water" value="5" summary="water surface blur"/>
+      <entry name="fluid_jar" value="6" summary="fluid jar blur"/>
+      <entry name="prism" value="7" summary="prism chromatic blur"/>
+      <entry name="heat_shimmer" value="8" summary="heat shimmer blur"/>
+      <entry name="acrylic" value="9" summary="acrylic lens blur"/>
+      <entry name="aurora" value="10" summary="aurora blur"/>
+      <entry name="haze" value="11" summary="haze blur"/>
+      <entry name="liquid" value="12" summary="Liquid Glass refraction and rim"/>
+      <entry name="none" value="255" summary="explicitly disable blur on this surface"/>
+    </enum>
+
+    <enum name="mode">
+      <entry name="normal" value="0"
+             summary="standard surface blur (analytical rounded-rect SDF for liquid)"/>
+      <entry name="mask" value="1"
+             summary="alpha-feathered blur mask (surface alpha blends sharp to blurred)"/>
+      <entry name="liquid_key" value="2"
+             summary="multi-shape key-color JFA SDF mask for liquid glass"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the blur controller">
+        Clears the surface blur state on the next wl_surface.commit.
+      </description>
+    </request>
+
+    <request name="set_variant">
+      <description summary="set the blur material variant">
+        Sets the blur variant for this surface. Double-buffered; takes effect
+        on the next wl_surface.commit.
+      </description>
+      <arg name="variant" type="uint" enum="variant"/>
+    </request>
+
+    <request name="set_mode">
+      <description summary="set the blur compositing mode">
+        Sets how surface alpha maps to the blurred backdrop. Double-buffered;
+        takes effect on the next wl_surface.commit.
+      </description>
+      <arg name="mode" type="uint" enum="mode"/>
+    </request>
+
+    <request name="set_strength">
+      <description summary="set the blur radius multiplier">
+        Sets a blur strength multiplier clamped to [0.0, 1.0]. Double-buffered;
+        takes effect on the next wl_surface.commit.
+      </description>
+      <arg name="strength" type="fixed"/>
+    </request>
+  </interface>
+</protocol>

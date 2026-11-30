@@ -614,6 +614,7 @@ protocolnew("staging/ext-background-effect" "ext-background-effect-v1" false)
 
 protocolnew("${HYPRLAND_PROTOCOLS}/protocols" "hyprland-input-capture-v1"
             true)
+protocolnew("${CMAKE_SOURCE_DIR}/protocols" "lerp-blur-v1" true)
 protocolwayland()
 
 # tools
