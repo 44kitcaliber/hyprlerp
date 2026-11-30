@@ -81,7 +81,7 @@ namespace {
         return Tests::getAttribute(BLOCK, field);
     }
 
-    struct SLerpScope {
+    struct SFloatingScope {
         Hyprutils::Utils::CScopeGuard guard = {[] {
             Tests::killAllWindows();
             getFromSocket("/dispatch hl.dsp.focus({ workspace = '1' })");
@@ -137,7 +137,7 @@ namespace {
     }
 
     struct SDragScope {
-        SLerpScope scope;
+        SFloatingScope scope;
         ~SDragScope() {
             release();
         }
@@ -156,7 +156,7 @@ namespace {
 }
 
 TEST_CASE(floatingPlacementCenter) {
-    SLerpScope scope;
+    SFloatingScope scope;
     configure("center", "^lerp-center$");
     SPAWN_KITTY("lerp-center");
 
@@ -171,7 +171,7 @@ TEST_CASE(floatingPlacementCenter) {
 }
 
 TEST_CASE(floatingPlacementSmartAvoidsOverlap) {
-    SLerpScope scope;
+    SFloatingScope scope;
     configure("smart", "^lerp-smart$");
     SPAWN_KITTY("lerp-smart");
     const auto FIRST = windowBox("lerp-smart");
@@ -192,7 +192,7 @@ TEST_CASE(floatingPlacementSmartAvoidsOverlap) {
 }
 
 TEST_CASE(floatingPlacementCascade) {
-    SLerpScope scope;
+    SFloatingScope scope;
     configure("cascade", "^lerp-cascade$");
     SPAWN_KITTY("lerp-cascade");
     const auto FIRST = windowBox("lerp-cascade");
@@ -209,7 +209,7 @@ TEST_CASE(floatingPlacementCascade) {
 
 // XDG_STATE_HOME is pointed at a temp dir by hyprtester's launcher: the real state dir is never written.
 TEST_CASE(floatingRememberedSize) {
-    SLerpScope scope;
+    SFloatingScope scope;
     configure("center", "^lerp-remember$");
     SPAWN_KITTY("lerp-remember");
     const auto DEFAULT = windowBox("lerp-remember");
@@ -229,7 +229,7 @@ TEST_CASE(floatingRememberedSize) {
 }
 
 TEST_CASE(floatingMaximizeRestoresGeometry) {
-    SLerpScope scope;
+    SFloatingScope scope;
     configure("center", "^lerp-max-[ab]$");
     SPAWN_KITTY("lerp-max-a");
     SPAWN_KITTY("lerp-max-b");
@@ -495,7 +495,7 @@ TEST_CASE(floatingEdgeTileAnimationsDisabled) {
 
 // constraints on every floating geometry path
 TEST_CASE(floatingKeepOnScreen) {
-    SLerpScope scope;
+    SFloatingScope scope;
     configure("center", "^lerp-keep$");
     SPAWN_KITTY("lerp-keep");
     OK(getFromSocket("/dispatch hl.dsp.window.resize({ x = 500, y = 400, window = 'class:lerp-keep' })"));
@@ -525,7 +525,7 @@ TEST_CASE(floatingKeepOnScreen) {
 }
 
 TEST_CASE(floatingSizeHintsRespected) {
-    SLerpScope scope;
+    SFloatingScope scope;
     configure("center", "^lerp-hint$");
     OK(getFromSocket("/eval hl.window_rule({ match = { class = '^lerp-hint$' }, min_size = '400 300', max_size = '700 500' })"));
     SPAWN_KITTY("lerp-hint");
@@ -563,7 +563,7 @@ TEST_CASE(floatingEdgeTileRespectsMaxSize) {
 // A floating window with a maximum size smaller than the work area cannot be maximized (mutter: can_maximize),
 // the same rule drag-to-top follows. A window without such a hint maximizes.
 TEST_CASE(floatingMaximizeRespectsMaxSize) {
-    SLerpScope scope;
+    SFloatingScope scope;
     configure("center", "^lerp-mm-[ab]$");
     OK(getFromSocket("/eval hl.window_rule({ match = { class = '^lerp-mm-a$' }, min_size = '200 150', max_size = '700 500' })"));
     SPAWN_KITTY("lerp-mm-a");
@@ -589,7 +589,7 @@ TEST_CASE(floatingMaximizeRespectsMaxSize) {
 // A size hint/min-size change applied after map resizes the window around its center; under lerp the result goes
 // through the layout, so a window at the top edge that grows is not pushed above the work area.
 TEST_CASE(floatingClientResizeRespectsConstraints) {
-    SLerpScope scope;
+    SFloatingScope scope;
     configure("center", "^lerp-cr$");
     SPAWN_KITTY("lerp-cr");
     OK(getFromSocket("/dispatch hl.dsp.window.resize({ x = 400, y = 300, window = 'class:lerp-cr' })"));
@@ -608,7 +608,7 @@ TEST_CASE(floatingClientResizeRespectsConstraints) {
 
 // An explicit size/move rule is the user's word: lerp's placement must not override it.
 TEST_CASE(floatingRuleWinsOverPlacement) {
-    SLerpScope scope;
+    SFloatingScope scope;
     configure("smart", "^never-matches$");
     OK(getFromSocket("/eval hl.window_rule({ match = { class = '^lerp-rule$' }, float = true, size = {500, 350}, move = {123, 211} })"));
     SPAWN_KITTY("lerp-rule");
@@ -619,7 +619,7 @@ TEST_CASE(floatingRuleWinsOverPlacement) {
 
 // Leaving maximize re-enters the layout: a box the window's (new) max size forbids is constrained on restore.
 TEST_CASE(floatingRestoreFromFullscreenGoesThroughLayout) {
-    SLerpScope scope;
+    SFloatingScope scope;
     configure("center", "^lerp-rf$");
     SPAWN_KITTY("lerp-rf");
     OK(getFromSocket("/dispatch hl.dsp.window.resize({ x = 900, y = 600, window = 'class:lerp-rf' })"));
@@ -638,7 +638,7 @@ TEST_CASE(floatingRestoreFromFullscreenGoesThroughLayout) {
 }
 
 TEST_CASE(floatingHotplugMovesFloats) {
-    SLerpScope scope;
+    SFloatingScope scope;
     configure("center", "^lerp-hp$");
     const auto M = monitorBox();
 
