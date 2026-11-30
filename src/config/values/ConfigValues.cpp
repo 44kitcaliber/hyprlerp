@@ -335,27 +335,27 @@ std::vector<SP<IValue>> Values::getConfigValues() {
         MS<Float>("decoration:blur:fluid_jar:distortion", "fluid refraction distortion multiplier", 8.F, {.min = 0, .max = 10, .refresh = Supplementary::REFRESH_BLUR_FB}),
 
         /*
-         * lume_liquid:
+         * lerp_liquid:
          */
 
-        MS<Bool>("decoration:lume_liquid:enabled", "enable Liquid Glass material for matching layer surfaces", false, {.refresh = Supplementary::REFRESH_BLUR_FB}),
-        MS<Float>("decoration:lume_liquid:strength", "refraction and rim scale factor; 0 disables SDF mask generation and refraction (Frost mode)", 1.0F,
+        MS<Bool>("decoration:lerp_liquid:enabled", "enable Liquid Glass material for matching layer surfaces", false, {.refresh = Supplementary::REFRESH_BLUR_FB}),
+        MS<Float>("decoration:lerp_liquid:strength", "refraction and rim scale factor; 0 disables SDF mask generation and refraction (Frost mode)", 1.0F,
                   {.min = 0, .max = 1, .refresh = Supplementary::REFRESH_BLUR_FB}),
-        MS<Float>("decoration:lume_liquid:rim", "specular edge and meniscus highlight intensity", 0.45F, {.min = 0, .max = 2, .refresh = Supplementary::REFRESH_BLUR_FB}),
-        MS<Float>("decoration:lume_liquid:bezel_width", "nominal width of the curved refracting rim in render pixels", 26.0F,
+        MS<Float>("decoration:lerp_liquid:rim", "specular edge and meniscus highlight intensity", 0.45F, {.min = 0, .max = 2, .refresh = Supplementary::REFRESH_BLUR_FB}),
+        MS<Float>("decoration:lerp_liquid:bezel_width", "nominal width of the curved refracting rim in render pixels", 26.0F,
                   {.min = 1, .max = 256, .refresh = Supplementary::REFRESH_BLUR_FB}),
-        MS<Float>("decoration:lume_liquid:thickness", "maximum backdrop refraction displacement scale in render pixels", 38.0F,
+        MS<Float>("decoration:lerp_liquid:thickness", "maximum backdrop refraction displacement scale in render pixels", 38.0F,
                   {.min = 0, .max = 64, .refresh = Supplementary::REFRESH_BLUR_FB}),
-        MS<Float>("decoration:lume_liquid:dispersion", "chromatic aberration split across RGB channels on refracted edges", 0.06F,
+        MS<Float>("decoration:lerp_liquid:dispersion", "chromatic aberration split across RGB channels on refracted edges", 0.06F,
                   {.min = 0, .max = 0.5, .refresh = Supplementary::REFRESH_BLUR_FB}),
-        MS<Float>("decoration:lume_liquid:blur", "backdrop blur radius in render pixels for Liquid Glass", 4.0F, {.min = 0, .max = 100, .refresh = Supplementary::REFRESH_BLUR_FB}),
-        MS<Float>("decoration:lume_liquid:tint", "mix factor toward decoration:lume_liquid:tint_color", 0.35F, {.min = 0, .max = 1, .refresh = Supplementary::REFRESH_BLUR_FB}),
-        MS<Float>("decoration:lume_liquid:saturation", "backdrop color saturation multiplier", 1.25F, {.min = 0, .max = 2, .refresh = Supplementary::REFRESH_BLUR_FB}),
-        MS<Float>("decoration:lume_liquid:grain", "amplitude of per-pixel triangular-distribution film grain", 0.0F,
+        MS<Float>("decoration:lerp_liquid:blur", "backdrop blur radius in render pixels for Liquid Glass", 4.0F, {.min = 0, .max = 100, .refresh = Supplementary::REFRESH_BLUR_FB}),
+        MS<Float>("decoration:lerp_liquid:tint", "mix factor toward decoration:lerp_liquid:tint_color", 0.35F, {.min = 0, .max = 1, .refresh = Supplementary::REFRESH_BLUR_FB}),
+        MS<Float>("decoration:lerp_liquid:saturation", "backdrop color saturation multiplier", 1.25F, {.min = 0, .max = 2, .refresh = Supplementary::REFRESH_BLUR_FB}),
+        MS<Float>("decoration:lerp_liquid:grain", "amplitude of per-pixel triangular-distribution film grain", 0.0F,
                   {.min = 0, .max = 0.5, .refresh = Supplementary::REFRESH_BLUR_FB}),
-        MS<Color>("decoration:lume_liquid:shape_color", "key color painted by clients to mark glass areas", 0x3D808080, {.refresh = Supplementary::REFRESH_BLUR_FB}),
-        MS<Color>("decoration:lume_liquid:tint_color", "flat tint RGB color mixed into Liquid and Frost panes", 0xFF17171A, {.refresh = Supplementary::REFRESH_BLUR_FB}),
-        MS<Bool>("decoration:lume_liquid:dark", "theme polarity selector controlling milky lift and rim intensity", true, {.refresh = Supplementary::REFRESH_BLUR_FB}),
+        MS<Color>("decoration:lerp_liquid:shape_color", "key color painted by clients to mark glass areas", 0x3D808080, {.refresh = Supplementary::REFRESH_BLUR_FB}),
+        MS<Color>("decoration:lerp_liquid:tint_color", "flat tint RGB color mixed into Liquid and Frost panes", 0xFF17171A, {.refresh = Supplementary::REFRESH_BLUR_FB}),
+        MS<Bool>("decoration:lerp_liquid:dark", "theme polarity selector controlling milky lift and rim intensity", true, {.refresh = Supplementary::REFRESH_BLUR_FB}),
 
         /*
          * motion_blur:

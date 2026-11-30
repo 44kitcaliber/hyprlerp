@@ -635,7 +635,7 @@ TEST_F(DefaultFloatingPlacementUnit, RememberedSizeStoreHexDebouncePendingAndExi
 
     const std::string APP_ID  = "org.test/app:1";
     const std::string HEX_ID  = "6f72672e746573742f6170703a31";
-    const auto        FILE_AT = m_tempStateDir / "hyprlume" / "floating-sizes" / HEX_ID;
+    const auto        FILE_AT = m_tempStateDir / "hyprlerp" / "floating-sizes" / HEX_ID;
 
     auto              w1 = makeWindow(APP_ID);
     w1->layoutTarget()->setPositionGlobal(CBox{120, 80, 720, 480}, TARGET_UPDATE_NO_CLIENT_CONFIGURE);
@@ -677,7 +677,7 @@ TEST_F(DefaultFloatingPlacementUnit, RememberedSizeStoreHexDebouncePendingAndExi
     // Exit event flushes floating targets in space immediately even before the debounce timer fires.
     const std::string EXIT_APP  = "org.test/exit";
     const std::string EXIT_HEX  = "6f72672e746573742f65786974";
-    const auto        EXIT_FILE = m_tempStateDir / "hyprlume" / "floating-sizes" / EXIT_HEX;
+    const auto        EXIT_FILE = m_tempStateDir / "hyprlerp" / "floating-sizes" / EXIT_HEX;
     auto              wExit     = makeWindow(EXIT_APP);
     wExit->layoutTarget()->setPositionGlobal(CBox{100, 50, 640, 360}, TARGET_UPDATE_NO_CLIENT_CONFIGURE);
     m_space->m_targets.emplace_back(wExit->layoutTarget());

@@ -83,7 +83,7 @@ static void           rectCaseSetup() {
     getFromSocket("/eval hl.animation({ leaf = 'fadeIn', enabled = false })");
     getFromSocket("/eval hl.animation({ leaf = 'windowsMinimize', enabled = true, speed = 30, bezier = 'default' })");
     // floating, so minimizing the window does not reflow the dock window (a real dock is a static panel)
-    getFromSocket("/eval hl.window_rule({ match = { class = '^(hyprtester-wlr-rect|lume-dock)$' }, float = true })");
+    getFromSocket("/eval hl.window_rule({ match = { class = '^(hyprtester-wlr-rect|lerp-dock)$' }, float = true })");
 }
 
 static void rectCaseCleanup() {
@@ -113,7 +113,7 @@ static std::optional<std::pair<int, int>> minimizeToRect(CProcess& process) {
 
     // where the dock window is now (it stays up)
     const auto ALL = getFromSocket("/clients");
-    const auto P   = ALL.find("class: lume-dock\n");
+    const auto P   = ALL.find("class: lerp-dock\n");
     if (P == std::string::npos)
         return std::nullopt;
     const auto START = ALL.rfind("Window ", P);

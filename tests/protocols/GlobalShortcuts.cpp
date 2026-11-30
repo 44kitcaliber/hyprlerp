@@ -163,31 +163,31 @@ namespace {
 }
 
 TEST_F(CGlobalShortcutsProtocolTest, tracksRegistrationDestroyAndDisconnect) {
-    EXPECT_FALSE(PROTO::globalShortcuts->isTaken("lume.test", "query"));
+    EXPECT_FALSE(PROTO::globalShortcuts->isTaken("lerp.test", "query"));
     EXPECT_TRUE(PROTO::globalShortcuts->getAllShortcuts().empty());
 
-    const uint32_t firstID = registerShortcut("query", "lume.test", "First shortcut");
+    const uint32_t firstID = registerShortcut("query", "lerp.test", "First shortcut");
     ASSERT_NE(wl_client_get_object(m_client, firstID), nullptr);
 
-    EXPECT_TRUE(PROTO::globalShortcuts->isTaken("lume.test", "query"));
-    EXPECT_FALSE(PROTO::globalShortcuts->isTaken("query", "lume.test"));
-    EXPECT_FALSE(PROTO::globalShortcuts->isTaken("lume.test", "other"));
+    EXPECT_TRUE(PROTO::globalShortcuts->isTaken("lerp.test", "query"));
+    EXPECT_FALSE(PROTO::globalShortcuts->isTaken("query", "lerp.test"));
+    EXPECT_FALSE(PROTO::globalShortcuts->isTaken("lerp.test", "other"));
 
     auto shortcuts = PROTO::globalShortcuts->getAllShortcuts();
     ASSERT_EQ(shortcuts.size(), 1U);
-    EXPECT_EQ(shortcuts[0].appid, "lume.test");
+    EXPECT_EQ(shortcuts[0].appid, "lerp.test");
     EXPECT_EQ(shortcuts[0].id, "query");
     EXPECT_EQ(shortcuts[0].description, "First shortcut");
 
-    const uint32_t secondID = registerShortcut("second", "lume.test", "Second shortcut");
+    const uint32_t secondID = registerShortcut("second", "lerp.test", "Second shortcut");
     ASSERT_NE(wl_client_get_object(m_client, secondID), nullptr);
-    EXPECT_TRUE(PROTO::globalShortcuts->isTaken("lume.test", "second"));
+    EXPECT_TRUE(PROTO::globalShortcuts->isTaken("lerp.test", "second"));
     EXPECT_EQ(PROTO::globalShortcuts->getAllShortcuts().size(), 2U);
 
     // Destroying one shortcut resource removes only that entry.
     destroyShortcut(firstID);
-    EXPECT_FALSE(PROTO::globalShortcuts->isTaken("lume.test", "query"));
-    EXPECT_TRUE(PROTO::globalShortcuts->isTaken("lume.test", "second"));
+    EXPECT_FALSE(PROTO::globalShortcuts->isTaken("lerp.test", "query"));
+    EXPECT_TRUE(PROTO::globalShortcuts->isTaken("lerp.test", "second"));
 
     shortcuts = PROTO::globalShortcuts->getAllShortcuts();
     ASSERT_EQ(shortcuts.size(), 1U);
@@ -197,20 +197,20 @@ TEST_F(CGlobalShortcutsProtocolTest, tracksRegistrationDestroyAndDisconnect) {
     wl_client_destroy(m_client);
     m_client = nullptr;
 
-    EXPECT_FALSE(PROTO::globalShortcuts->isTaken("lume.test", "second"));
+    EXPECT_FALSE(PROTO::globalShortcuts->isTaken("lerp.test", "second"));
     EXPECT_TRUE(PROTO::globalShortcuts->getAllShortcuts().empty());
 }
 
 TEST_F(CGlobalShortcutsProtocolTest, sendsPressedAndReleasedWireEvents) {
-    const uint32_t shortcutID = registerShortcut("query", "lume.test", "Wire events");
+    const uint32_t shortcutID = registerShortcut("query", "lerp.test", "Wire events");
     ASSERT_NE(wl_client_get_object(m_client, shortcutID), nullptr);
 
     // Drain any initial protocol chatter before testing events.
     readWireMessages();
 
-    PROTO::globalShortcuts->sendGlobalShortcutEvent("lume.test", "missing", true);
-    PROTO::globalShortcuts->sendGlobalShortcutEvent("lume.test", "query", true);
-    PROTO::globalShortcuts->sendGlobalShortcutEvent("lume.test", "query", false);
+    PROTO::globalShortcuts->sendGlobalShortcutEvent("lerp.test", "missing", true);
+    PROTO::globalShortcuts->sendGlobalShortcutEvent("lerp.test", "query", true);
+    PROTO::globalShortcuts->sendGlobalShortcutEvent("lerp.test", "query", false);
 
     const auto            messages = readWireMessages();
     std::vector<uint32_t> opcodes;

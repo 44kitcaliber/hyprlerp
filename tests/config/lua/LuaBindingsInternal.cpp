@@ -861,7 +861,7 @@ TEST(ConfigLuaBindingsInternal, bindResultReadsWhatResultWritersWrite) {
 TEST_F(CConfigLuaDispatchers, GlobalShortcutRegisteredChecksProtocolAndArgs) {
     EXPECT_EQ(PROTO::globalShortcuts, nullptr);
     const auto withoutProtocol = m_manager->eval(R"(
-        assert(hl.global_shortcut_registered('lume.test', 'query') == false)
+        assert(hl.global_shortcut_registered('lerp.test', 'query') == false)
     )");
     EXPECT_FALSE(withoutProtocol.has_value()) << withoutProtocol.value_or("");
     EXPECT_EQ(lua_gettop(m_lua), 0);
@@ -910,7 +910,7 @@ TEST_F(CConfigLuaDispatchers, GlobalShortcutRegisteredChecksProtocolAndArgs) {
 
     std::vector<uint32_t> payload{SHORTCUT_ID};
     appendWireString(payload, "query");
-    appendWireString(payload, "lume.test");
+    appendWireString(payload, "lerp.test");
     appendWireString(payload, "Lua test shortcut");
     appendWireString(payload, "");
 
@@ -921,10 +921,10 @@ TEST_F(CConfigLuaDispatchers, GlobalShortcutRegisteredChecksProtocolAndArgs) {
     ASSERT_EQ(wl_event_loop_dispatch(wl_display_get_event_loop(display.get()), 0), 0);
 
     const auto activeResult = m_manager->eval(R"(
-        assert(hl.global_shortcut_registered('lume.test', 'query') == true)
-        assert(hl.global_shortcut_registered('lume.test', 'other') == false)
+        assert(hl.global_shortcut_registered('lerp.test', 'query') == true)
+        assert(hl.global_shortcut_registered('lerp.test', 'other') == false)
         assert(hl.global_shortcut_registered('other.app', 'query') == false)
-        assert(hl.global_shortcut_registered('query', 'lume.test') == false)
+        assert(hl.global_shortcut_registered('query', 'lerp.test') == false)
     )");
     EXPECT_FALSE(activeResult.has_value()) << activeResult.value_or("");
     EXPECT_EQ(lua_gettop(m_lua), 0);
@@ -937,7 +937,7 @@ TEST_F(CConfigLuaDispatchers, GlobalShortcutRegisteredChecksProtocolAndArgs) {
         EXPECT_EQ(lua_gettop(m_lua), 0);
     }
 
-    for (const auto* badCall : {"hl.global_shortcut_registered('lume.test')", "hl.global_shortcut_registered('lume.test', {})"}) {
+    for (const auto* badCall : {"hl.global_shortcut_registered('lerp.test')", "hl.global_shortcut_registered('lerp.test', {})"}) {
         SCOPED_TRACE(badCall);
         const auto errResult = m_manager->eval(std::format("assert({} == nil)", badCall));
         ASSERT_TRUE(errResult.has_value());

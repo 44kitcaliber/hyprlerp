@@ -1139,7 +1139,7 @@ void IHyprRenderer::renderLayer(CRenderContext& ctx, PHLLS pLayer, PHLMONITOR pM
     }
 
     if (!popups) {
-        static auto PLIQUIDENABLED = CConfigValue<Config::INTEGER>("decoration:lume_liquid:enabled");
+        static auto PLIQUIDENABLED = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:enabled");
         const bool  LIQUID_RULE    = !ctx.m_renderingSnapshot && pLayer->m_ruleApplicator->liquid().valueOrDefault() && *PLIQUIDENABLED;
 
         if (!LIQUID_RULE && !ctx.m_renderingSnapshot && pLayer->m_liquidMaskCache->finalFB) {

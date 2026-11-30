@@ -1511,8 +1511,8 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
 
     shader->setUniformFloat(SHADER_ALPHA, alpha);
 
-    static auto PLIQUIDENABLED    = CConfigValue<Config::INTEGER>("decoration:lume_liquid:enabled");
-    static auto PLIQUIDSHAPECOLOR = CConfigValue<Config::INTEGER>("decoration:lume_liquid:shape_color");
+    static auto PLIQUIDENABLED    = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:enabled");
+    static auto PLIQUIDSHAPECOLOR = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:shape_color");
     if (data.liquidUnblend && *PLIQUIDENABLED) {
         const auto keyCol = CHyprColor(*PLIQUIDSHAPECOLOR);
         shader->setUniformFloat4(SHADER_LIQUID_KEY, sc<float>(keyCol.r * keyCol.a), sc<float>(keyCol.g * keyCol.a), sc<float>(keyCol.b * keyCol.a), sc<float>(keyCol.a));

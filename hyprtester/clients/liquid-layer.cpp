@@ -85,7 +85,7 @@ static void fillPanes(SState& state) {
             float cov = 0.F;
             for (const auto& P : PANES)
                 cov = std::max(cov, std::clamp(0.5F - roundBox(x + 0.5F, y + 0.5F, P.x0, P.y0, P.x1, P.y1, P.r), 0.F, 1.F));
-            // decoration:lume_liquid:shape_color (default rgba(80,80,80,3d)), premultiplied.
+            // decoration:lerp_liquid:shape_color (default rgba(80,80,80,3d)), premultiplied.
             float a = cov * (61.F / 255.F), c = a * (128.F / 255.F);
             // Opaque white "text" bars inside the last pane.
             if (x >= 500 && x < 840 && ((y >= 200 && y < 214) || (y >= 240 && y < 254) || (y >= 280 && y < 294)) && cov > 0.F)

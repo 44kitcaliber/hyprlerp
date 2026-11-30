@@ -1,4 +1,4 @@
-> **hyprlume** is an independent Hyprland fork for the Lume desktop; not affiliated with Hyprland or hyprwm.
+> **hyprlerp** is an independent Hyprland fork for the Lerp desktop; not affiliated with Hyprland or hyprwm.
 
 <div align = center>
 

@@ -2078,7 +2078,7 @@ static std::string reloadShaders(eHyprCtlOutputFormat format, std::string reques
         return format == FORMAT_JSON ? "{\"ok\": false}" : "error";
 }
 
-static std::string lumeLiquidStatsRequest(eHyprCtlOutputFormat format, std::string args) {
+static std::string lerpLiquidStatsRequest(eHyprCtlOutputFormat format, std::string args) {
     const uint64_t builds = Render::GL::liquidMaskBuildCount();
     if (format == FORMAT_JSON)
         return std::format(R"({{"mask_builds":{}}})", builds);
@@ -2121,7 +2121,7 @@ void IPC::Socket1::registerBuiltinCommands(CSocket1& socket) {
     socket.registerCommand(legacyCommand("submap", COMMAND_MATCH_EXACT, submapRequest));
     socket.registerCommand(legacyCommand("status", COMMAND_MATCH_EXACT, statusRequest));
     socket.registerCommand(legacyCommand("deprecated-config", COMMAND_MATCH_EXACT, deprecatedConfigRequest));
-    socket.registerCommand(legacyCommand("lume-liquid-stats", COMMAND_MATCH_EXACT, lumeLiquidStatsRequest));
+    socket.registerCommand(legacyCommand("lerp-liquid-stats", COMMAND_MATCH_EXACT, lerpLiquidStatsRequest));
 
     socket.registerCommand(legacyCommand("reloadshaders", COMMAND_MATCH_PREFIX, reloadShaders));
     socket.registerCommand(legacyCommand("monitors", COMMAND_MATCH_PREFIX, monitorsRequest));

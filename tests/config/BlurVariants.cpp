@@ -255,15 +255,15 @@ TEST(Config, fluidJarSettingsAreBounded) {
     }
 }
 
-TEST(Config, lumeLiquidSettingsAreBounded) {
+TEST(Config, lerpLiquidSettingsAreBounded) {
     struct SLiquidBoolSetting {
         std::string_view name;
         bool             defaultValue;
     };
 
     constexpr std::array BOOL_SETTINGS = {
-        SLiquidBoolSetting{"decoration:lume_liquid:enabled", false},
-        SLiquidBoolSetting{"decoration:lume_liquid:dark", true},
+        SLiquidBoolSetting{"decoration:lerp_liquid:enabled", false},
+        SLiquidBoolSetting{"decoration:lerp_liquid:dark", true},
     };
 
     for (const auto& setting : BOOL_SETTINGS) {
@@ -282,8 +282,8 @@ TEST(Config, lumeLiquidSettingsAreBounded) {
     };
 
     constexpr std::array COLOR_SETTINGS = {
-        SLiquidColorSetting{"decoration:lume_liquid:shape_color", 0x3D808080},
-        SLiquidColorSetting{"decoration:lume_liquid:tint_color", 0xFF17171A},
+        SLiquidColorSetting{"decoration:lerp_liquid:shape_color", 0x3D808080},
+        SLiquidColorSetting{"decoration:lerp_liquid:tint_color", 0xFF17171A},
     };
 
     for (const auto& setting : COLOR_SETTINGS) {
@@ -304,11 +304,11 @@ TEST(Config, lumeLiquidSettingsAreBounded) {
     };
 
     constexpr std::array FLOAT_SETTINGS = {
-        SLiquidFloatSetting{"decoration:lume_liquid:strength", 1.0F, 0.F, 1.F},       SLiquidFloatSetting{"decoration:lume_liquid:rim", 0.45F, 0.F, 2.F},
-        SLiquidFloatSetting{"decoration:lume_liquid:bezel_width", 26.0F, 1.F, 256.F}, SLiquidFloatSetting{"decoration:lume_liquid:thickness", 38.0F, 0.F, 64.F},
-        SLiquidFloatSetting{"decoration:lume_liquid:dispersion", 0.06F, 0.F, 0.5F},   SLiquidFloatSetting{"decoration:lume_liquid:blur", 4.0F, 0.F, 100.F},
-        SLiquidFloatSetting{"decoration:lume_liquid:tint", 0.35F, 0.F, 1.F},          SLiquidFloatSetting{"decoration:lume_liquid:saturation", 1.25F, 0.F, 2.F},
-        SLiquidFloatSetting{"decoration:lume_liquid:grain", 0.0F, 0.F, 0.5F},
+        SLiquidFloatSetting{"decoration:lerp_liquid:strength", 1.0F, 0.F, 1.F},       SLiquidFloatSetting{"decoration:lerp_liquid:rim", 0.45F, 0.F, 2.F},
+        SLiquidFloatSetting{"decoration:lerp_liquid:bezel_width", 26.0F, 1.F, 256.F}, SLiquidFloatSetting{"decoration:lerp_liquid:thickness", 38.0F, 0.F, 64.F},
+        SLiquidFloatSetting{"decoration:lerp_liquid:dispersion", 0.06F, 0.F, 0.5F},   SLiquidFloatSetting{"decoration:lerp_liquid:blur", 4.0F, 0.F, 100.F},
+        SLiquidFloatSetting{"decoration:lerp_liquid:tint", 0.35F, 0.F, 1.F},          SLiquidFloatSetting{"decoration:lerp_liquid:saturation", 1.25F, 0.F, 2.F},
+        SLiquidFloatSetting{"decoration:lerp_liquid:grain", 0.0F, 0.F, 0.5F},
     };
 
     for (const auto& setting : FLOAT_SETTINGS) {

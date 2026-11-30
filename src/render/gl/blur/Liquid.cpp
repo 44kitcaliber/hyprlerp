@@ -303,25 +303,25 @@ SBlurMaterialRequirements CLiquidBlurMaterial::requirements() const noexcept {
 }
 
 int64_t CLiquidBlurMaterial::blurPasses(int64_t /*passes*/) const {
-    static auto PLIQUIDBLUR = CConfigValue<Config::FLOAT>("decoration:lume_liquid:blur");
+    static auto PLIQUIDBLUR = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:blur");
     return liquidBlurPasses(*PLIQUIDBLUR);
 }
 
 float CLiquidBlurMaterial::blurSize(int64_t /*size*/, float strength) const {
-    static auto PLIQUIDBLUR = CConfigValue<Config::FLOAT>("decoration:lume_liquid:blur");
+    static auto PLIQUIDBLUR = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:blur");
     const auto  passes      = liquidBlurPasses(*PLIQUIDBLUR);
     return liquidBlurSize(*PLIQUIDBLUR, passes, strength);
 }
 
 int64_t CLiquidBlurMaterial::blurSizeForDamage(int64_t /*size*/) const {
-    static auto PLIQUIDBLUR = CConfigValue<Config::FLOAT>("decoration:lume_liquid:blur");
+    static auto PLIQUIDBLUR = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:blur");
     return liquidBlurSizeForDamage(*PLIQUIDBLUR);
 }
 
 float CLiquidBlurMaterial::sampleRadius() const {
-    static auto PLIQUIDSTRENGTH   = CConfigValue<Config::FLOAT>("decoration:lume_liquid:strength");
-    static auto PLIQUIDTHICKNESS  = CConfigValue<Config::FLOAT>("decoration:lume_liquid:thickness");
-    static auto PLIQUIDDISPERSION = CConfigValue<Config::FLOAT>("decoration:lume_liquid:dispersion");
+    static auto PLIQUIDSTRENGTH   = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:strength");
+    static auto PLIQUIDTHICKNESS  = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:thickness");
+    static auto PLIQUIDDISPERSION = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:dispersion");
     return liquidSampleRadius(*PLIQUIDSTRENGTH, *PLIQUIDTHICKNESS, *PLIQUIDDISPERSION);
 }
 
@@ -329,12 +329,12 @@ void CLiquidBlurMaterial::prepare(CRenderContext& /*ctx*/, const SBlurMaterialCo
     if (!context.blurContext.liquid || !context.blurContext.liquidMaskCache)
         return;
 
-    static auto PLIQUIDSTRENGTH = CConfigValue<Config::FLOAT>("decoration:lume_liquid:strength");
+    static auto PLIQUIDSTRENGTH = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:strength");
     if (*PLIQUIDSTRENGTH <= 0.0F || context.strength <= 0.0F)
         return;
 
-    static auto PLIQUIDBEZEL      = CConfigValue<Config::FLOAT>("decoration:lume_liquid:bezel_width");
-    static auto PLIQUIDSHAPECOLOR = CConfigValue<Config::INTEGER>("decoration:lume_liquid:shape_color");
+    static auto PLIQUIDBEZEL      = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:bezel_width");
+    static auto PLIQUIDSHAPECOLOR = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:shape_color");
 
     const float                  alphaThreshold = std::clamp(context.blurContext.liquidIgnoreAlpha, 0.0F, 1.0F);
     const auto                   shapeColor     = CHyprColor(*PLIQUIDSHAPECOLOR);
@@ -350,16 +350,16 @@ void CLiquidBlurMaterial::prepare(CRenderContext& /*ctx*/, const SBlurMaterialCo
 }
 
 void CLiquidBlurMaterial::bindFinish(CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context) const {
-    static auto PLIQUIDTINT       = CConfigValue<Config::FLOAT>("decoration:lume_liquid:tint");
-    static auto PLIQUIDTINTCOLOR  = CConfigValue<Config::INTEGER>("decoration:lume_liquid:tint_color");
-    static auto PLIQUIDSATURATION = CConfigValue<Config::FLOAT>("decoration:lume_liquid:saturation");
-    static auto PLIQUIDSTRENGTH   = CConfigValue<Config::FLOAT>("decoration:lume_liquid:strength");
-    static auto PLIQUIDBEZEL      = CConfigValue<Config::FLOAT>("decoration:lume_liquid:bezel_width");
-    static auto PLIQUIDTHICKNESS  = CConfigValue<Config::FLOAT>("decoration:lume_liquid:thickness");
-    static auto PLIQUIDDISPERSION = CConfigValue<Config::FLOAT>("decoration:lume_liquid:dispersion");
-    static auto PLIQUIDDARK       = CConfigValue<Config::INTEGER>("decoration:lume_liquid:dark");
-    static auto PLIQUIDRIM        = CConfigValue<Config::FLOAT>("decoration:lume_liquid:rim");
-    static auto PLIQUIDGRAIN      = CConfigValue<Config::FLOAT>("decoration:lume_liquid:grain");
+    static auto PLIQUIDTINT       = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:tint");
+    static auto PLIQUIDTINTCOLOR  = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:tint_color");
+    static auto PLIQUIDSATURATION = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:saturation");
+    static auto PLIQUIDSTRENGTH   = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:strength");
+    static auto PLIQUIDBEZEL      = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:bezel_width");
+    static auto PLIQUIDTHICKNESS  = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:thickness");
+    static auto PLIQUIDDISPERSION = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:dispersion");
+    static auto PLIQUIDDARK       = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:dark");
+    static auto PLIQUIDRIM        = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:rim");
+    static auto PLIQUIDGRAIN      = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:grain");
 
     const auto  tintColor = CHyprColor(*PLIQUIDTINTCOLOR);
     shader->setUniformFloat(SHADER_LIQUID_TINT, std::clamp(*PLIQUIDTINT, 0.0F, 1.0F));

@@ -143,223 +143,223 @@ namespace {
 
 TEST_CASE(minimizeHidesAndRestores) {
     SDragScope scope;
-    configure("^lume-mz-[ab]$");
+    configure("^lerp-mz-[ab]$");
     hoverFocus();
-    SPAWN_KITTY("lume-mz-a");
-    SPAWN_KITTY("lume-mz-b");
-    placeTwoFloats("lume-mz-a", "lume-mz-b");
+    SPAWN_KITTY("lerp-mz-a");
+    SPAWN_KITTY("lerp-mz-b");
+    placeTwoFloats("lerp-mz-a", "lerp-mz-b");
     const auto M    = monitorBox();
-    const auto AT   = clientField("lume-mz-b", "at");
-    const auto SIZE = clientField("lume-mz-b", "size");
+    const auto AT   = clientField("lerp-mz-b", "at");
+    const auto SIZE = clientField("lerp-mz-b", "size");
 
-    EXPECT(topAt(M.x + 950, M.y + 550), "lume-mz-b");
+    EXPECT(topAt(M.x + 950, M.y + 550), "lerp-mz-b");
     cursorTo(M.x + 50, M.y + 50); // outside both: hover must not decide focus below
-    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lume-mz-b' })"));
-    minimize("lume-mz-b", "set");
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lerp-mz-b' })"));
+    minimize("lerp-mz-b", "set");
 
-    EXPECT(clientField("lume-mz-b", "minimized"), "1");
-    EXPECT(clientField("lume-mz-a", "minimized"), "0");
-    EXPECT(clientField("lume-mz-b", "mapped"), "1");
-    EXPECT(clientField("lume-mz-b", "at"), AT);
-    EXPECT(clientField("lume-mz-b", "size"), SIZE);
-    EXPECT(Tests::getAttribute(getFromSocket("/activewindow"), "class"), "lume-mz-a");
-    EXPECT(topAt(M.x + 950, M.y + 550), "lume-mz-a");
+    EXPECT(clientField("lerp-mz-b", "minimized"), "1");
+    EXPECT(clientField("lerp-mz-a", "minimized"), "0");
+    EXPECT(clientField("lerp-mz-b", "mapped"), "1");
+    EXPECT(clientField("lerp-mz-b", "at"), AT);
+    EXPECT(clientField("lerp-mz-b", "size"), SIZE);
+    EXPECT(Tests::getAttribute(getFromSocket("/activewindow"), "class"), "lerp-mz-a");
+    EXPECT(topAt(M.x + 950, M.y + 550), "lerp-mz-a");
 
-    minimize("lume-mz-b", "unset");
-    EXPECT(clientField("lume-mz-b", "minimized"), "0");
-    EXPECT(topAt(M.x + 950, M.y + 550), "lume-mz-b");
-    EXPECT(clientField("lume-mz-b", "at"), AT);
+    minimize("lerp-mz-b", "unset");
+    EXPECT(clientField("lerp-mz-b", "minimized"), "0");
+    EXPECT(topAt(M.x + 950, M.y + 550), "lerp-mz-b");
+    EXPECT(clientField("lerp-mz-b", "at"), AT);
 
-    minimize("lume-mz-b", "toggle");
-    EXPECT(clientField("lume-mz-b", "minimized"), "1");
-    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lume-mz-b' })"));
+    minimize("lerp-mz-b", "toggle");
+    EXPECT(clientField("lerp-mz-b", "minimized"), "1");
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lerp-mz-b' })"));
     Tests::sync();
-    EXPECT(clientField("lume-mz-b", "minimized"), "0");
-    EXPECT(Tests::getAttribute(getFromSocket("/activewindow"), "class"), "lume-mz-b");
+    EXPECT(clientField("lerp-mz-b", "minimized"), "0");
+    EXPECT(Tests::getAttribute(getFromSocket("/activewindow"), "class"), "lerp-mz-b");
 }
 
 TEST_CASE(minimizeTiledReleasesSlot) {
     SMinimizeScope scope;
     configure("^never-matches$");
-    SPAWN_KITTY("lume-mt-a");
-    SPAWN_KITTY("lume-mt-b");
+    SPAWN_KITTY("lerp-mt-a");
+    SPAWN_KITTY("lerp-mt-b");
     std::this_thread::sleep_for(std::chrono::milliseconds(700));
-    EXPECT(clientField("lume-mt-a", "floating"), "0");
+    EXPECT(clientField("lerp-mt-a", "floating"), "0");
     const auto M      = monitorBox();
-    const auto SIZE_A = clientField("lume-mt-a", "size");
+    const auto SIZE_A = clientField("lerp-mt-a", "size");
 
-    minimize("lume-mt-b", "set");
+    minimize("lerp-mt-b", "set");
     std::this_thread::sleep_for(std::chrono::milliseconds(700));
-    const auto AFTER = clientField("lume-mt-a", "size");
+    const auto AFTER = clientField("lerp-mt-a", "size");
     NLog::log("{}tiled A {} -> {} (monitor {}x{})", Colors::YELLOW, SIZE_A, AFTER, M.w, M.h);
     EXPECT(AFTER != SIZE_A, true);
-    const auto FULL = parseBox(clientField("lume-mt-a", "at"), AFTER);
+    const auto FULL = parseBox(clientField("lerp-mt-a", "at"), AFTER);
     EXPECT(FULL.w > M.w - 80 && FULL.h > M.h - 80, true);
 
-    minimize("lume-mt-b", "unset");
+    minimize("lerp-mt-b", "unset");
     std::this_thread::sleep_for(std::chrono::milliseconds(700));
-    EXPECT(clientField("lume-mt-a", "size"), SIZE_A);
-    EXPECT(clientField("lume-mt-b", "minimized"), "0");
-    EXPECT(clientField("lume-mt-b", "size") != "0,0", true);
-    EXPECT(clientField("lume-mt-b", "size"), SIZE_A);
+    EXPECT(clientField("lerp-mt-a", "size"), SIZE_A);
+    EXPECT(clientField("lerp-mt-b", "minimized"), "0");
+    EXPECT(clientField("lerp-mt-b", "size") != "0,0", true);
+    EXPECT(clientField("lerp-mt-b", "size"), SIZE_A);
 }
 
 TEST_CASE(minimizeSkippedByFocusFallback) {
     SMinimizeScope scope;
-    configure("^lume-mf-[abc]$");
-    SPAWN_KITTY("lume-mf-a");
-    SPAWN_KITTY("lume-mf-b");
-    SPAWN_KITTY("lume-mf-c", {"-o", "confirm_os_window_close=0"});
-    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lume-mf-a' })"));
-    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lume-mf-b' })"));
-    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lume-mf-c' })"));
+    configure("^lerp-mf-[abc]$");
+    SPAWN_KITTY("lerp-mf-a");
+    SPAWN_KITTY("lerp-mf-b");
+    SPAWN_KITTY("lerp-mf-c", {"-o", "confirm_os_window_close=0"});
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lerp-mf-a' })"));
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lerp-mf-b' })"));
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lerp-mf-c' })"));
     Tests::sync();
 
-    minimize("lume-mf-b", "set");
-    EXPECT(Tests::getAttribute(getFromSocket("/activewindow"), "class"), "lume-mf-c");
-    OK(getFromSocket("/dispatch hl.dsp.window.close({ window = 'class:lume-mf-c' })"));
-    for (int i = 0; i < 30 && clientField("lume-mf-c", "mapped") != "no such window"; ++i)
+    minimize("lerp-mf-b", "set");
+    EXPECT(Tests::getAttribute(getFromSocket("/activewindow"), "class"), "lerp-mf-c");
+    OK(getFromSocket("/dispatch hl.dsp.window.close({ window = 'class:lerp-mf-c' })"));
+    for (int i = 0; i < 30 && clientField("lerp-mf-c", "mapped") != "no such window"; ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     Tests::sync();
 
-    EXPECT(Tests::getAttribute(getFromSocket("/activewindow"), "class"), "lume-mf-a");
-    EXPECT(clientField("lume-mf-b", "minimized"), "1");
+    EXPECT(Tests::getAttribute(getFromSocket("/activewindow"), "class"), "lerp-mf-a");
+    EXPECT(clientField("lerp-mf-b", "minimized"), "1");
 }
 
 TEST_CASE(minimizeAnimatesToTarget) {
     SDragScope scope;
-    configure("^lume-ma-[ab]$");
+    configure("^lerp-ma-[ab]$");
     hoverFocus();
     minimizeAnimations();
-    SPAWN_KITTY("lume-ma-a");
-    SPAWN_KITTY("lume-ma-b");
-    placeTwoFloats("lume-ma-a", "lume-ma-b");
+    SPAWN_KITTY("lerp-ma-a");
+    SPAWN_KITTY("lerp-ma-b");
+    placeTwoFloats("lerp-ma-a", "lerp-ma-b");
     const auto M = monitorBox();
-    const auto B = windowBox("lume-ma-b");
-    EXPECT(topAt(M.x + 950, M.y + 550), "lume-ma-b");
+    const auto B = windowBox("lerp-ma-b");
+    EXPECT(topAt(M.x + 950, M.y + 550), "lerp-ma-b");
     cursorTo(M.x + 50, M.y + 50);
-    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lume-ma-b' })"));
-    minimize("lume-ma-b", "set");
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lerp-ma-b' })"));
+    minimize("lerp-ma-b", "set");
 
-    EXPECT(clientField("lume-ma-b", "minimized"), "1");
-    EXPECT(Tests::getAttribute(getFromSocket("/activewindow"), "class"), "lume-ma-a");
-    EXPECT(topAt(M.x + 950, M.y + 550), "lume-ma-a");
-    OK(fallbackGhost("lume-ma-b", true));
+    EXPECT(clientField("lerp-ma-b", "minimized"), "1");
+    EXPECT(Tests::getAttribute(getFromSocket("/activewindow"), "class"), "lerp-ma-a");
+    EXPECT(topAt(M.x + 950, M.y + 550), "lerp-ma-a");
+    OK(fallbackGhost("lerp-ma-b", true));
 
     std::this_thread::sleep_for(std::chrono::milliseconds(3600));
-    OK(ghost("lume-ma-b"));
-    EXPECT(clientField("lume-ma-b", "minimized"), "1");
+    OK(ghost("lerp-ma-b"));
+    EXPECT(clientField("lerp-ma-b", "minimized"), "1");
 
-    minimize("lume-ma-b", "unset");
-    EXPECT(clientField("lume-ma-b", "minimized"), "0");
-    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lume-ma-b' })"));
-    EXPECT(Tests::getAttribute(getFromSocket("/activewindow"), "class"), "lume-ma-b");
-    OK(getFromSocket(std::format("/eval hl.plugin.test.expect_window_animating_to('lume-ma-b', {}, {}, {}, {}, true)", B.x, B.y, B.w, B.h)));
-    OK(getFromSocket("/eval hl.plugin.test.expect_window_fade_below('lume-ma-b', 0.9)"));
+    minimize("lerp-ma-b", "unset");
+    EXPECT(clientField("lerp-ma-b", "minimized"), "0");
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lerp-ma-b' })"));
+    EXPECT(Tests::getAttribute(getFromSocket("/activewindow"), "class"), "lerp-ma-b");
+    OK(getFromSocket(std::format("/eval hl.plugin.test.expect_window_animating_to('lerp-ma-b', {}, {}, {}, {}, true)", B.x, B.y, B.w, B.h)));
+    OK(getFromSocket("/eval hl.plugin.test.expect_window_fade_below('lerp-ma-b', 0.9)"));
     std::this_thread::sleep_for(std::chrono::milliseconds(3600));
-    OK(getFromSocket(std::format("/eval hl.plugin.test.expect_window_animating_to('lume-ma-b', {}, {}, {}, {}, false)", B.x, B.y, B.w, B.h)));
+    OK(getFromSocket(std::format("/eval hl.plugin.test.expect_window_animating_to('lerp-ma-b', {}, {}, {}, {}, false)", B.x, B.y, B.w, B.h)));
 }
 
 TEST_CASE(minimizeReversesMidFlight) {
     SMinimizeScope scope;
-    configure("^lume-mr$");
+    configure("^lerp-mr$");
     minimizeAnimations();
-    SPAWN_KITTY("lume-mr");
-    const auto B = windowBox("lume-mr");
+    SPAWN_KITTY("lerp-mr");
+    const auto B = windowBox("lerp-mr");
 
-    minimize("lume-mr", "set");
-    OK(fallbackGhost("lume-mr", true));
+    minimize("lerp-mr", "set");
+    OK(fallbackGhost("lerp-mr", true));
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
-    minimize("lume-mr", "unset");
-    OK(ghost("lume-mr"));
-    OK(getFromSocket(std::format("/eval hl.plugin.test.expect_window_animating_to('lume-mr', {}, {}, {}, {}, true)", B.x, B.y, B.w, B.h)));
-    OK(getFromSocket("/eval hl.plugin.test.expect_window_fade_below('lume-mr', 0.99)"));
+    minimize("lerp-mr", "unset");
+    OK(ghost("lerp-mr"));
+    OK(getFromSocket(std::format("/eval hl.plugin.test.expect_window_animating_to('lerp-mr', {}, {}, {}, {}, true)", B.x, B.y, B.w, B.h)));
+    OK(getFromSocket("/eval hl.plugin.test.expect_window_fade_below('lerp-mr', 0.99)"));
 
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
-    minimize("lume-mr", "set");
-    OK(fallbackGhost("lume-mr", true));
+    minimize("lerp-mr", "set");
+    OK(fallbackGhost("lerp-mr", true));
     std::this_thread::sleep_for(std::chrono::milliseconds(3600));
-    OK(ghost("lume-mr"));
-    EXPECT(clientField("lume-mr", "minimized"), "1");
+    OK(ghost("lerp-mr"));
+    EXPECT(clientField("lerp-mr", "minimized"), "1");
 }
 
 TEST_CASE(minimizeInstantWhenNotAnimated) {
     SMinimizeScope scope;
-    configure("^lume-mi$");
-    SPAWN_KITTY("lume-mi");
-    const auto B = windowBox("lume-mi");
+    configure("^lerp-mi$");
+    SPAWN_KITTY("lerp-mi");
+    const auto B = windowBox("lerp-mi");
 
     getFromSocket("/eval hl.config({ animations = { enabled = false } })");
-    minimize("lume-mi", "set");
-    EXPECT(clientField("lume-mi", "minimized"), "1");
-    OK(ghost("lume-mi"));
-    minimize("lume-mi", "unset");
-    OK(getFromSocket(std::format("/eval hl.plugin.test.expect_window_animating_to('lume-mi', {}, {}, {}, {}, false)", B.x, B.y, B.w, B.h)));
+    minimize("lerp-mi", "set");
+    EXPECT(clientField("lerp-mi", "minimized"), "1");
+    OK(ghost("lerp-mi"));
+    minimize("lerp-mi", "unset");
+    OK(getFromSocket(std::format("/eval hl.plugin.test.expect_window_animating_to('lerp-mi', {}, {}, {}, {}, false)", B.x, B.y, B.w, B.h)));
 
     minimizeAnimations(false);
-    minimize("lume-mi", "set");
-    EXPECT(clientField("lume-mi", "minimized"), "1");
-    OK(ghost("lume-mi"));
-    minimize("lume-mi", "unset");
-    OK(getFromSocket(std::format("/eval hl.plugin.test.expect_window_animating_to('lume-mi', {}, {}, {}, {}, false)", B.x, B.y, B.w, B.h)));
-    OK(getFromSocket("/eval hl.plugin.test.expect_window_fade_below('lume-mi', 1.01)"));
+    minimize("lerp-mi", "set");
+    EXPECT(clientField("lerp-mi", "minimized"), "1");
+    OK(ghost("lerp-mi"));
+    minimize("lerp-mi", "unset");
+    OK(getFromSocket(std::format("/eval hl.plugin.test.expect_window_animating_to('lerp-mi', {}, {}, {}, {}, false)", B.x, B.y, B.w, B.h)));
+    OK(getFromSocket("/eval hl.plugin.test.expect_window_fade_below('lerp-mi', 1.01)"));
 }
 
 TEST_CASE(minimizeKeepsFloatingMaximized) {
     SMinimizeScope scope;
-    configure("^lume-mm$");
-    SPAWN_KITTY("lume-mm");
+    configure("^lerp-mm$");
+    SPAWN_KITTY("lerp-mm");
     const auto M = monitorBox();
-    OK(getFromSocket("/dispatch hl.dsp.window.resize({ x = 500, y = 400, window = 'class:lume-mm' })"));
-    OK(getFromSocket(std::format("/dispatch hl.dsp.window.move({{ x = {}, y = {}, window = 'class:lume-mm' }})", M.x + 100, M.y + 120)));
+    OK(getFromSocket("/dispatch hl.dsp.window.resize({ x = 500, y = 400, window = 'class:lerp-mm' })"));
+    OK(getFromSocket(std::format("/dispatch hl.dsp.window.move({{ x = {}, y = {}, window = 'class:lerp-mm' }})", M.x + 100, M.y + 120)));
     Tests::sync();
-    const auto RESTORED = windowBox("lume-mm");
+    const auto RESTORED = windowBox("lerp-mm");
 
-    OK(getFromSocket("/dispatch hl.dsp.window.fullscreen({ mode = 'maximized', action = 'set', window = 'class:lume-mm' })"));
+    OK(getFromSocket("/dispatch hl.dsp.window.fullscreen({ mode = 'maximized', action = 'set', window = 'class:lerp-mm' })"));
     Tests::sync();
-    const auto MAXED = windowBox("lume-mm");
+    const auto MAXED = windowBox("lerp-mm");
     EXPECT(sameBox(MAXED, RESTORED), false);
-    EXPECT(clientField("lume-mm", "fullscreen"), "1");
+    EXPECT(clientField("lerp-mm", "fullscreen"), "1");
 
     minimizeAnimations();
-    minimize("lume-mm", "set");
-    EXPECT(clientField("lume-mm", "minimized"), "1");
-    EXPECT(clientField("lume-mm", "fullscreen"), "1");
+    minimize("lerp-mm", "set");
+    EXPECT(clientField("lerp-mm", "minimized"), "1");
+    EXPECT(clientField("lerp-mm", "fullscreen"), "1");
     std::this_thread::sleep_for(std::chrono::milliseconds(3600));
-    EXPECT(clientField("lume-mm", "fullscreen"), "1");
+    EXPECT(clientField("lerp-mm", "fullscreen"), "1");
 
-    minimize("lume-mm", "unset");
-    EXPECT(clientField("lume-mm", "minimized"), "0");
-    EXPECT(clientField("lume-mm", "fullscreen"), "1");
-    OK(getFromSocket(std::format("/eval hl.plugin.test.expect_window_animating_to('lume-mm', {}, {}, {}, {}, true)", MAXED.x, MAXED.y, MAXED.w, MAXED.h)));
+    minimize("lerp-mm", "unset");
+    EXPECT(clientField("lerp-mm", "minimized"), "0");
+    EXPECT(clientField("lerp-mm", "fullscreen"), "1");
+    OK(getFromSocket(std::format("/eval hl.plugin.test.expect_window_animating_to('lerp-mm', {}, {}, {}, {}, true)", MAXED.x, MAXED.y, MAXED.w, MAXED.h)));
     std::this_thread::sleep_for(std::chrono::milliseconds(3600));
-    OK(getFromSocket(std::format("/eval hl.plugin.test.expect_window_animating_to('lume-mm', {}, {}, {}, {}, false)", MAXED.x, MAXED.y, MAXED.w, MAXED.h)));
-    EXPECT(sameBox(windowBox("lume-mm"), MAXED), true);
+    OK(getFromSocket(std::format("/eval hl.plugin.test.expect_window_animating_to('lerp-mm', {}, {}, {}, {}, false)", MAXED.x, MAXED.y, MAXED.w, MAXED.h)));
+    EXPECT(sameBox(windowBox("lerp-mm"), MAXED), true);
 
     getFromSocket("/eval hl.config({ animations = { enabled = false } })");
-    OK(getFromSocket("/dispatch hl.dsp.window.fullscreen({ mode = 'maximized', action = 'unset', window = 'class:lume-mm' })"));
+    OK(getFromSocket("/dispatch hl.dsp.window.fullscreen({ mode = 'maximized', action = 'unset', window = 'class:lerp-mm' })"));
     Tests::sync();
-    EXPECT(clientField("lume-mm", "fullscreen"), "0");
-    EXPECT(sameBox(windowBox("lume-mm"), RESTORED), true);
+    EXPECT(clientField("lerp-mm", "fullscreen"), "0");
+    EXPECT(sameBox(windowBox("lerp-mm"), RESTORED), true);
 }
 
 TEST_CASE(minimizedMaximizedIsNotWorkspaceMaximized) {
     SMinimizeScope scope;
-    configure("^lume-mw-[ab]$");
+    configure("^lerp-mw-[ab]$");
     OK(getFromSocket("/eval hl.config({ general = { border_size = 8 } })"));
     OK(getFromSocket("/eval hl.window_rule({ match = { workspace = 'f[1]' }, border_size = 0 })"));
-    SPAWN_KITTY("lume-mw-a");
-    SPAWN_KITTY("lume-mw-b");
+    SPAWN_KITTY("lerp-mw-a");
+    SPAWN_KITTY("lerp-mw-b");
 
-    OK(getFromSocket("/dispatch hl.dsp.window.fullscreen({ mode = 'maximized', action = 'set', window = 'class:lume-mw-b' })"));
-    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lume-mw-a' })"));
+    OK(getFromSocket("/dispatch hl.dsp.window.fullscreen({ mode = 'maximized', action = 'set', window = 'class:lerp-mw-b' })"));
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lerp-mw-a' })"));
     Tests::sync();
     EXPECT_CONTAINS(getFromSocket("/getprop active border_size"), "0");
 
-    minimize("lume-mw-b", "set");
-    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lume-mw-a' })"));
+    minimize("lerp-mw-b", "set");
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lerp-mw-a' })"));
     Tests::sync();
-    EXPECT(clientField("lume-mw-b", "fullscreen"), "1");
+    EXPECT(clientField("lerp-mw-b", "fullscreen"), "1");
     EXPECT_CONTAINS(getFromSocket("/getprop active border_size"), "8");
 }
 
@@ -368,64 +368,64 @@ TEST_CASE(minimizeUpdatesWorkspaceRules) {
     configure("^never-matches$");
     OK(getFromSocket("/eval hl.config({ general = { border_size = 8 } })"));
     OK(getFromSocket("/eval hl.window_rule({ match = { workspace = 'w[tv1]' }, border_size = 0 })"));
-    SPAWN_KITTY("lume-mu-a");
-    SPAWN_KITTY("lume-mu-b");
-    EXPECT(clientField("lume-mu-a", "floating"), "0");
-    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lume-mu-a' })"));
+    SPAWN_KITTY("lerp-mu-a");
+    SPAWN_KITTY("lerp-mu-b");
+    EXPECT(clientField("lerp-mu-a", "floating"), "0");
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lerp-mu-a' })"));
     Tests::sync();
     EXPECT_CONTAINS(getFromSocket("/getprop active border_size"), "8");
 
-    minimize("lume-mu-b", "set");
+    minimize("lerp-mu-b", "set");
     EXPECT_CONTAINS(getFromSocket("/getprop active border_size"), "0");
 
-    minimize("lume-mu-b", "unset");
-    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lume-mu-a' })"));
+    minimize("lerp-mu-b", "unset");
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:lerp-mu-a' })"));
     Tests::sync();
     EXPECT_CONTAINS(getFromSocket("/getprop active border_size"), "8");
 }
 
 TEST_CASE(minimizePluginTakesOver) {
     SMinimizeScope scope;
-    configure("^lume-mp$");
+    configure("^lerp-mp$");
     minimizeAnimations();
-    SPAWN_KITTY("lume-mp");
-    const auto B = windowBox("lume-mp");
+    SPAWN_KITTY("lerp-mp");
+    const auto B = windowBox("lerp-mp");
 
     OK(getFromSocket("/eval hl.plugin.test.set_minimize_takeover(true)"));
-    minimize("lume-mp", "set");
-    EXPECT(clientField("lume-mp", "minimized"), "1");
+    minimize("lerp-mp", "set");
+    EXPECT(clientField("lerp-mp", "minimized"), "1");
     OK(getFromSocket("/eval hl.plugin.test.expect_minimize_snapshot_seen(true)"));
-    OK(ghost("lume-mp"));
-    minimize("lume-mp", "unset");
-    OK(getFromSocket(std::format("/eval hl.plugin.test.expect_window_animating_to('lume-mp', {}, {}, {}, {}, false)", B.x, B.y, B.w, B.h)));
+    OK(ghost("lerp-mp"));
+    minimize("lerp-mp", "unset");
+    OK(getFromSocket(std::format("/eval hl.plugin.test.expect_window_animating_to('lerp-mp', {}, {}, {}, {}, false)", B.x, B.y, B.w, B.h)));
     OK(getFromSocket("/eval hl.plugin.test.set_minimize_takeover(false)"));
 
-    minimize("lume-mp", "set");
+    minimize("lerp-mp", "set");
     OK(getFromSocket("/eval hl.plugin.test.expect_minimize_snapshot_seen(true)"));
-    OK(fallbackGhost("lume-mp", true));
+    OK(fallbackGhost("lerp-mp", true));
 }
 
 TEST_CASE(minimizeCloseAndWorkspaceSwitchMidFlight) {
     SMinimizeScope scope;
-    configure("^lume-mc-[ab]$");
+    configure("^lerp-mc-[ab]$");
     minimizeAnimations();
-    SPAWN_KITTY("lume-mc-a", {"-o", "confirm_os_window_close=0"});
-    SPAWN_KITTY("lume-mc-b", {"-o", "confirm_os_window_close=0"});
+    SPAWN_KITTY("lerp-mc-a", {"-o", "confirm_os_window_close=0"});
+    SPAWN_KITTY("lerp-mc-b", {"-o", "confirm_os_window_close=0"});
 
-    minimize("lume-mc-a", "set");
+    minimize("lerp-mc-a", "set");
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    OK(getFromSocket("/dispatch hl.dsp.window.close({ window = 'class:lume-mc-a' })"));
-    for (int i = 0; i < 30 && clientField("lume-mc-a", "mapped") != "no such window"; ++i)
+    OK(getFromSocket("/dispatch hl.dsp.window.close({ window = 'class:lerp-mc-a' })"));
+    for (int i = 0; i < 30 && clientField("lerp-mc-a", "mapped") != "no such window"; ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    EXPECT(clientField("lume-mc-a", "mapped"), "no such window");
+    EXPECT(clientField("lerp-mc-a", "mapped"), "no such window");
 
-    minimize("lume-mc-b", "set");
+    minimize("lerp-mc-b", "set");
     OK(getFromSocket("/dispatch hl.dsp.focus({ workspace = '2' })"));
     std::this_thread::sleep_for(std::chrono::milliseconds(3800));
     OK(getFromSocket("/dispatch hl.dsp.focus({ workspace = '1' })"));
     Tests::sync();
-    EXPECT(clientField("lume-mc-b", "minimized"), "1");
-    OK(ghost("lume-mc-b"));
-    minimize("lume-mc-b", "unset");
-    EXPECT(clientField("lume-mc-b", "minimized"), "0");
+    EXPECT(clientField("lerp-mc-b", "minimized"), "1");
+    OK(ghost("lerp-mc-b"));
+    minimize("lerp-mc-b", "unset");
+    EXPECT(clientField("lerp-mc-b", "minimized"), "0");
 }

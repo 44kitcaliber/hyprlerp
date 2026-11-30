@@ -32,7 +32,7 @@ struct SState {
     CSharedPointer<CCZwlrForeignToplevelHandleV1>  target;
     std::string                                    targetAppID;
 
-    // minimize-to: a toplevel of its own (app id "lume-dock") whose surface the rectangle is given relative to
+    // minimize-to: a toplevel of its own (app id "lerp-dock") whose surface the rectangle is given relative to
     CSharedPointer<CCWlCompositor> compositor;
     CSharedPointer<CCWlShm>        shm;
     CSharedPointer<CCXdgWmBase>    xdgWm;
@@ -102,7 +102,7 @@ static bool findTarget(SState& state) {
     return !!state.target;
 }
 
-// Map a small toplevel with the app id "lume-dock"; set_rectangle is given relative to its surface.
+// Map a small toplevel with the app id "lerp-dock"; set_rectangle is given relative to its surface.
 static bool mapDock(SState& state) {
     if (!state.compositor || !state.shm || !state.xdgWm)
         return false;
@@ -128,7 +128,7 @@ static bool mapDock(SState& state) {
         state.dockSurface->sendCommit();
         state.dockMapped = true;
     });
-    state.dockToplevel->sendSetAppId("lume-dock");
+    state.dockToplevel->sendSetAppId("lerp-dock");
     state.dockSurface->sendAttach(nullptr, 0, 0);
     state.dockSurface->sendCommit();
 

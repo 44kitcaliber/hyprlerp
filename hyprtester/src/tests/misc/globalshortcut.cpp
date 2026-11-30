@@ -24,7 +24,7 @@ using namespace Hyprutils::OS;
 
 namespace {
     std::string registered() {
-        std::string out = getFromSocket("/repl hl.global_shortcut_registered('lume.test', 'query')");
+        std::string out = getFromSocket("/repl hl.global_shortcut_registered('lerp.test', 'query')");
         while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' ' || out.back() == '\t'))
             out.pop_back();
         return out;
@@ -137,10 +137,10 @@ TEST_CASE(globalShortcutHyprctlOutput) {
     EXPECT(waitFor("true"), true);
 
     const auto PLAIN = getFromSocket("/globalshortcuts");
-    EXPECT_CONTAINS(PLAIN, "lume.test:query -> hyprtester query");
+    EXPECT_CONTAINS(PLAIN, "lerp.test:query -> hyprtester query");
 
     const auto JSON = getFromSocket("j/globalshortcuts");
-    EXPECT_CONTAINS(JSON, R"("name": "lume.test:query")");
+    EXPECT_CONTAINS(JSON, R"("name": "lerp.test:query")");
     EXPECT_CONTAINS(JSON, R"("description": "hyprtester query")");
 
     kill(client->pid(), SIGKILL);
@@ -173,7 +173,7 @@ TEST_CASE(globalShortcutPressReleaseDispatch) {
     constexpr uint32_t KEYCODE_Y = KEY_Y + 8;
 
     EXPECT(registered(), "false");
-    OK(getFromSocket("/eval hl.bind('SUPER + Y', hl.dsp.global('lume.test:query'))"));
+    OK(getFromSocket("/eval hl.bind('SUPER + Y', hl.dsp.global('lerp.test:query'))"));
 
     // Pressing and releasing while unregistered must be a safe no-op.
     OK(getFromSocket(std::format("/eval hl.plugin.test.keybind(1, 7, {})", KEYCODE_Y)));

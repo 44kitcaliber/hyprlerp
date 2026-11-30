@@ -86,7 +86,7 @@ static std::optional<fs::path> sizeFile(const std::string& app) {
     for (const unsigned char c : app)
         name += std::format("{:02x}", c);
 
-    return root / "hyprlume" / "floating-sizes" / name;
+    return root / "hyprlerp" / "floating-sizes" / name;
 }
 
 constexpr const Vector2D DEFAULT_SIZE              = {640, 400};

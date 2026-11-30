@@ -110,7 +110,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    state.shortcut = makeShared<CCHyprlandGlobalShortcutV1>(state.manager->sendRegisterShortcut("query", "lume.test", "hyprtester query", ""));
+    state.shortcut = makeShared<CCHyprlandGlobalShortcutV1>(state.manager->sendRegisterShortcut("query", "lerp.test", "hyprtester query", ""));
     if (!state.shortcut || !state.shortcut->resource()) {
         std::fprintf(stderr, "register_shortcut failed\n");
         wl_display_disconnect(state.display);
