@@ -342,6 +342,8 @@ std::vector<SP<IValue>> Values::getConfigValues() {
         MS<Float>("decoration:lerp_liquid:strength", "refraction and rim scale factor; 0 disables SDF mask generation and refraction (Frost mode)", 1.0F,
                   {.min = 0, .max = 1, .refresh = Supplementary::REFRESH_BLUR_FB}),
         MS<Float>("decoration:lerp_liquid:rim", "specular edge and meniscus highlight intensity", 0.45F, {.min = 0, .max = 2, .refresh = Supplementary::REFRESH_BLUR_FB}),
+        MS<Float>("decoration:lerp_liquid:splay", "angular spread and inward bevel softness of specular rim highlights", 0.40F,
+                  {.min = 0, .max = 1, .refresh = Supplementary::REFRESH_BLUR_FB}),
         MS<Float>("decoration:lerp_liquid:bezel_width", "nominal width of the curved refracting rim in render pixels", 26.0F,
                   {.min = 1, .max = 256, .refresh = Supplementary::REFRESH_BLUR_FB}),
         MS<Float>("decoration:lerp_liquid:thickness", "maximum backdrop refraction displacement scale in render pixels", 38.0F,

@@ -17,11 +17,8 @@
 using namespace Render;
 using namespace Render::GL;
 
-// both mirrored in liquidfinish.frag
-static constexpr float  LIQUID_BEZEL_SCALE        = 0.75F;
-static constexpr float  LIQUID_DISPLACEMENT_SCALE = 0.65F;
-static constexpr double LIQUID_AMBIENT_LIGHT      = -0.70710678;
-static uint64_t         g_liquidMaskBuilds        = 0;
+static constexpr double LIQUID_AMBIENT_LIGHT = -0.70710678;
+static uint64_t         g_liquidMaskBuilds   = 0;
 
 SLiquidSdfGeometry     Render::GL::computeLiquidSdfGeometry(const CBox& box) {
     const float maxDim  = std::max(sc<float>(box.width), sc<float>(box.height));
@@ -46,7 +43,7 @@ int Render::GL::liquidJfaInitialStep(float maxDistance, float texelPx) {
 }
 
 float Render::GL::liquidMaxDistance(float bezelWidth) {
-    return std::max(bezelWidth, 1.0F) * LIQUID_BEZEL_SCALE * 1.4F;
+    return std::max(bezelWidth, 1.0F) * 1.25F;
 }
 
 float Render::GL::liquidSizeScale(const CBox& box) {
@@ -82,17 +79,23 @@ Vector2D Render::GL::liquidLightDirection(const CBox& sdfRect, const Vector2D& p
 
 int64_t Render::GL::liquidBlurPasses(float blurRadius) {
     const float r = std::max(blurRadius, 0.0F);
+    if (r <= 0.0F)
+        return 0;
     return std::clamp<int64_t>(sc<int64_t>(std::ceil(std::log2(std::max(r, 1.0F) / 8.0F))) + 1, 1, 6);
 }
 
 float Render::GL::liquidBlurSize(float blurRadius, int64_t passes, float strength) {
-    const float    r       = std::max(blurRadius, 0.0F);
+    const float r = std::max(blurRadius, 0.0F);
+    if (r <= 0.0F || passes <= 0)
+        return 0.0F;
     const uint64_t clamped = sc<uint64_t>(std::clamp<int64_t>(passes, 0, 16));
     return (r / sc<float>(uint64_t{1} << clamped)) * std::clamp(strength, 0.0F, 1.0F);
 }
 
 int64_t Render::GL::liquidBlurSizeForDamage(float blurRadius) {
-    const float    r      = std::max(blurRadius, 0.0F);
+    const float r = std::max(blurRadius, 0.0F);
+    if (r <= 0.0F)
+        return 0;
     const uint64_t passes = sc<uint64_t>(liquidBlurPasses(r));
     return std::lround(std::ceil(r / sc<float>(uint64_t{1} << passes)));
 }
@@ -103,21 +106,31 @@ float Render::GL::liquidSampleRadius(float strength, float thickness, float disp
 
     const float clampedThickness  = std::max(thickness, 0.0F);
     const float clampedDispersion = std::clamp(dispersion, 0.0F, 0.5F);
-    return std::ceil(clampedThickness * LIQUID_DISPLACEMENT_SCALE * 3.0F * (1.0F + (clampedDispersion * 0.6F))) + 2.0F;
+    return std::ceil(clampedThickness * (1.0F + clampedDispersion)) + 2.0F;
 }
 
 float Render::GL::liquidDamageRadius(float blurRadius, float strength, float thickness, float dispersion) {
-    return dualKawaseDamageRadius(liquidBlurSizeForDamage(blurRadius), liquidBlurPasses(blurRadius)) + liquidSampleRadius(strength, thickness, dispersion);
+    const auto  passes       = liquidBlurPasses(blurRadius);
+    const float kawaseRadius = passes > 0 ? dualKawaseDamageRadius(liquidBlurSizeForDamage(blurRadius), passes) : 0.F;
+    return kawaseRadius + liquidSampleRadius(strength, thickness, dispersion);
 }
 
 uint64_t Render::GL::liquidMaskBuildCount() {
     return g_liquidMaskBuilds;
 }
 
-static bool matches(const SLiquidMaskCache& cache, const CBox& box, float maxDistance, float alphaThreshold, float coverageAlpha, uint64_t commitRev) {
-    return cache.valid && cache.finalFB && cache.finalFB->isAllocated() && cache.commitRevision == commitRev && std::abs(cache.renderBox.width - box.width) < 0.01 &&
-        std::abs(cache.renderBox.height - box.height) < 0.01 && std::abs(cache.maxDistance - maxDistance) < 1e-4F && std::abs(cache.alphaThreshold - alphaThreshold) < 1e-5F &&
-        std::abs(cache.coverageAlpha - coverageAlpha) < 1e-5F;
+static bool matches(const SLiquidMaskCache& cache, const CBox& box, float maxDistance, float alphaThreshold, float coverageAlpha, uint64_t commitRev,
+                    const std::array<float, 4>& liquidKey) {
+    if (!cache.valid || !cache.finalFB || !cache.finalFB->isAllocated() || cache.commitRevision != commitRev)
+        return false;
+    if (std::abs(cache.renderBox.width - box.width) >= 0.01 || std::abs(cache.renderBox.height - box.height) >= 0.01 || std::abs(cache.maxDistance - maxDistance) >= 1e-4F ||
+        std::abs(cache.alphaThreshold - alphaThreshold) >= 1e-5F || std::abs(cache.coverageAlpha - coverageAlpha) >= 1e-5F)
+        return false;
+    for (size_t i = 0; i < liquidKey.size(); ++i) {
+        if (std::abs(cache.liquidKey[i] - liquidKey[i]) >= 1e-5F)
+            return false;
+    }
+    return true;
 }
 
 bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cache, SP<ITexture> surfaceTex, const CBox& box, float maxDistance, float alphaThreshold,
@@ -135,7 +148,7 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
         return false;
     }
 
-    if (matches(cache, box, maxDistance, alphaThreshold, coverageAlpha, commitRev)) {
+    if (matches(cache, box, maxDistance, alphaThreshold, coverageAlpha, commitRev, liquidKey)) {
         cache.renderBox = box;
         cache.sdfRect   = geom.sdfRect;
         return true;
@@ -274,6 +287,7 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
 
     cache.renderBox      = box;
     cache.sdfRect        = geom.sdfRect;
+    cache.liquidKey      = liquidKey;
     cache.maxDistance    = maxDistance;
     cache.alphaThreshold = alphaThreshold;
     cache.coverageAlpha  = coverageAlpha;
@@ -297,6 +311,7 @@ SBlurMaterialRequirements CLiquidBlurMaterial::requirements() const noexcept {
         .finishFragment = SH_FRAG_LIQUIDFINISH,
         .preparedInput  = false,
         .liveBlur       = true,
+        .rawBackdrop    = true,
     };
 }
 
@@ -357,6 +372,7 @@ void CLiquidBlurMaterial::bindFinish(CRenderContext& ctx, WP<CShader> shader, co
     static auto PLIQUIDDISPERSION = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:dispersion");
     static auto PLIQUIDDARK       = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:dark");
     static auto PLIQUIDRIM        = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:rim");
+    static auto PLIQUIDSPLAY      = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:splay");
     static auto PLIQUIDGRAIN      = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:grain");
 
     const auto  tintColor = CHyprColor(*PLIQUIDTINTCOLOR);
@@ -414,6 +430,7 @@ void CLiquidBlurMaterial::bindFinish(CRenderContext& ctx, WP<CShader> shader, co
     shader->setUniformFloat(SHADER_LIQUID_THICKNESS, std::max(*PLIQUIDTHICKNESS * sizeScale, 0.0F));
     shader->setUniformFloat(SHADER_LIQUID_DISPERSION, std::clamp(*PLIQUIDDISPERSION, 0.0F, 0.5F));
     shader->setUniformFloat(SHADER_LIQUID_RIM, std::clamp(*PLIQUIDRIM, 0.0F, 2.0F));
+    shader->setUniformFloat(SHADER_LIQUID_SPLAY, std::clamp(*PLIQUIDSPLAY, 0.0F, 1.0F));
     shader->setUniformFloat(SHADER_LIQUID_GRAIN, std::clamp(*PLIQUIDGRAIN, 0.0F, 0.5F));
     shader->setUniformFloat(SHADER_LIQUID_STRENGTH, effStrength);
 

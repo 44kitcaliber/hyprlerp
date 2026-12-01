@@ -296,7 +296,9 @@ TEST(FluidJar, WallVelocityRejectsInvalidIntervalsAndClampsSpikes) {
 }
 
 TEST(BlurDamage, LiquidPassCountAndKawaseSizes) {
-    EXPECT_EQ(liquidBlurPasses(0.F), 1);
+    EXPECT_EQ(liquidBlurPasses(0.F), 0);
+    EXPECT_EQ(liquidBlurPasses(-4.F), 0);
+    EXPECT_EQ(liquidBlurPasses(0.5F), 1);
     EXPECT_EQ(liquidBlurPasses(4.F), 1);
     EXPECT_EQ(liquidBlurPasses(8.F), 1);
     EXPECT_EQ(liquidBlurPasses(16.F), 2);
@@ -310,6 +312,7 @@ TEST(BlurDamage, LiquidPassCountAndKawaseSizes) {
     EXPECT_EQ(liquidBlurSizeForDamage(12.F), 3);
     EXPECT_EQ(liquidBlurSizeForDamage(16.F), 4);
 
+    EXPECT_FLOAT_EQ(liquidBlurSize(0.F, 0, 1.F), 0.F);
     EXPECT_FLOAT_EQ(liquidBlurSize(4.F, 1, 1.F), 2.F);
     EXPECT_FLOAT_EQ(liquidBlurSize(4.F, 1, 0.5F), 1.F);
     EXPECT_FLOAT_EQ(liquidBlurSize(4.F, 1, 0.F), 0.F);
@@ -320,16 +323,18 @@ TEST(BlurDamage, LiquidSampleRadiusAndDamageReach) {
     EXPECT_FLOAT_EQ(liquidSampleRadius(0.F, 38.F, 0.5F), 0.F);
     EXPECT_FLOAT_EQ(liquidSampleRadius(-1.F, 38.F, 0.5F), 0.F);
     EXPECT_FLOAT_EQ(liquidSampleRadius(1.F, 0.F, 0.F), 2.F);
-    EXPECT_FLOAT_EQ(liquidSampleRadius(1.F, 38.F, 0.06F), 79.F);
-    EXPECT_FLOAT_EQ(liquidSampleRadius(1.F, 38.F, 5.F), 99.F);
+    EXPECT_FLOAT_EQ(liquidSampleRadius(1.F, 38.F, 0.06F), 43.F);
+    EXPECT_FLOAT_EQ(liquidSampleRadius(1.F, 38.F, 5.F), 59.F);
 
+    EXPECT_FLOAT_EQ(liquidDamageRadius(0.F, 0.F, 38.F, 0.06F), 0.F);
+    EXPECT_FLOAT_EQ(liquidDamageRadius(0.F, 1.F, 38.F, 0.06F), 43.F);
     EXPECT_FLOAT_EQ(liquidDamageRadius(4.F, 0.F, 38.F, 0.06F), dualKawaseDamageRadius(2, 1));
-    EXPECT_FLOAT_EQ(liquidDamageRadius(4.F, 1.F, 38.F, 0.06F), dualKawaseDamageRadius(2, 1) + 79.F);
+    EXPECT_FLOAT_EQ(liquidDamageRadius(4.F, 1.F, 38.F, 0.06F), dualKawaseDamageRadius(2, 1) + 43.F);
 }
 
 TEST(BlurDamage, LiquidBezelReachAndSdfGeometry) {
-    EXPECT_FLOAT_EQ(liquidMaxDistance(26.F), 26.F * 0.75F * 1.4F);
-    EXPECT_FLOAT_EQ(liquidMaxDistance(0.F), 1.F * 0.75F * 1.4F);
+    EXPECT_FLOAT_EQ(liquidMaxDistance(26.F), 26.F * 1.25F);
+    EXPECT_FLOAT_EQ(liquidMaxDistance(0.F), 1.F * 1.25F);
 
     const auto geom = computeLiquidSdfGeometry({10.0, 20.0, 400.0, 250.0});
     EXPECT_FLOAT_EQ(geom.texelPx, 1.F);

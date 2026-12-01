@@ -56,7 +56,9 @@ float CDualKawaseBlurProvider::damageRadius() const {
     static auto PBLURSIZE   = CConfigValue<Config::INTEGER>("decoration:blur:size");
     static auto PBLURPASSES = CConfigValue<Config::INTEGER>("decoration:blur:passes");
 
-    return dualKawaseDamageRadius(m_material->blurSizeForDamage(*PBLURSIZE), m_material->blurPasses(*PBLURPASSES)) + m_material->sampleRadius();
+    const auto  passes       = m_material->blurPasses(*PBLURPASSES);
+    const float kawaseRadius = passes > 0 ? dualKawaseDamageRadius(m_material->blurSizeForDamage(*PBLURSIZE), passes) : 0.F;
+    return kawaseRadius + m_material->sampleRadius();
 }
 
 SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFramebuffer> source, float strength, const CRegion& originalDamage, const SBlurContext& context) {
@@ -93,6 +95,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
 
     const auto MATERIAL_REQUIREMENTS   = m_material->requirements();
     const bool REQUIRES_PREPARED_INPUT = MATERIAL_REQUIREMENTS.preparedInput;
+    const bool RAW_BACKDROP            = MATERIAL_REQUIREMENTS.rawBackdrop;
 
     const auto PMIRRORFB     = dynamicPointerCast<CGLFramebuffer>(g_pHyprRenderer->getWorkBuffer(ctx));
     const auto PMIRRORSWAPFB = dynamicPointerCast<CGLFramebuffer>(g_pHyprRenderer->getWorkBuffer(ctx));
@@ -103,11 +106,15 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     if (!PPREPAREDFB)
         return nullptr;
 
-    auto currentRenderToFB = PMIRRORFB;
+    auto       currentRenderToFB = PMIRRORFB;
+    const bool skipCM            = !m_impl.m_cmSupported || !g_pHyprRenderer->workBufferImageDescription(ctx)->needsCM(getDefaultImageDescription());
 
-    // Begin with base color adjustments - global brightness and contrast
-    // TODO: make this a part of the first pass maybe to save on a drawcall?
-    {
+    // Begin with base color adjustments - global brightness and contrast.
+    // Raw-backdrop materials (e.g. Liquid Glass) own their tone/contrast and can skip
+    // blurprepare completely when no blur passes or color-management conversions are needed.
+    if (RAW_BACKDROP && skipCM && BLUR_PASSES <= 0 && !REQUIRES_PREPARED_INPUT) {
+        currentRenderToFB = source;
+    } else {
         static auto PBLURCONTRAST   = CConfigValue<Config::FLOAT>("decoration:blur:contrast");
         static auto PBLURBRIGHTNESS = CConfigValue<Config::FLOAT>("decoration:blur:brightness");
 
@@ -123,7 +130,6 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
 
         WP<CShader> shader;
 
-        const bool  skipCM = !m_impl.m_cmSupported || !g_pHyprRenderer->workBufferImageDescription(ctx)->needsCM(getDefaultImageDescription());
         if (!skipCM) {
             const auto settings = blurIntermediateCMSettings(ctx, /* toIntermediate */ true);
             shader              = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLURPREPARE, SH_FEAT_CM, settings.sourceTF, settings.targetTF));
@@ -143,8 +149,8 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
             shader = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLURPREPARE));
 
         shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
-        shader->setUniformFloat(SHADER_CONTRAST, *PBLURCONTRAST);
-        shader->setUniformFloat(SHADER_BRIGHTNESS, *PBLURBRIGHTNESS);
+        shader->setUniformFloat(SHADER_CONTRAST, RAW_BACKDROP ? 1.0F : *PBLURCONTRAST);
+        shader->setUniformFloat(SHADER_BRIGHTNESS, RAW_BACKDROP ? 1.0F : *PBLURBRIGHTNESS);
         shader->setUniformInt(SHADER_TEX, 0);
 
         glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
@@ -178,8 +184,8 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
         if (frag == SH_FRAG_BLUR1) {
             shader->setUniformFloat2(SHADER_HALFPIXEL, 0.5f / (m_renderData.pMonitor->m_transformedSize.x / 2.f), 0.5f / (m_renderData.pMonitor->m_transformedSize.y / 2.f));
             shader->setUniformInt(SHADER_PASSES, BLUR_PASSES);
-            shader->setUniformFloat(SHADER_VIBRANCY, *PBLURVIBRANCY);
-            shader->setUniformFloat(SHADER_VIBRANCY_DARKNESS, *PBLURVIBRANCYDARKNESS);
+            shader->setUniformFloat(SHADER_VIBRANCY, RAW_BACKDROP ? 0.0F : *PBLURVIBRANCY);
+            shader->setUniformFloat(SHADER_VIBRANCY_DARKNESS, RAW_BACKDROP ? 0.0F : *PBLURVIBRANCYDARKNESS);
         } else
             shader->setUniformFloat2(SHADER_HALFPIXEL, 0.5f / (m_renderData.pMonitor->m_transformedSize.x * 2.f), 0.5f / (m_renderData.pMonitor->m_transformedSize.y * 2.f));
         shader->setUniformInt(SHADER_TEX, 0);
@@ -201,32 +207,39 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
             currentRenderToFB = PMIRRORSWAPFB;
     };
 
-    PMIRRORFB->bind();
-    PMIRRORFB->clearAfterInvalidation();
-    PMIRRORSWAPFB->getTexture()->bind();
+    if (BLUR_PASSES > 0) {
+        PMIRRORFB->bind();
+        PMIRRORFB->clearAfterInvalidation();
+        PMIRRORSWAPFB->getTexture()->bind();
 
-    CRegion tempDamage{workingDamage};
+        CRegion tempDamage{workingDamage};
 
-    auto    shader = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR1));
-    for (auto i = 1; i <= BLUR_PASSES; ++i) {
-        tempDamage = workingDamage.copy().scale(1.f / (1 << i));
-        drawPass(shader, SH_FRAG_BLUR1, &tempDamage);
-    }
+        auto    shader = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR1));
+        for (auto i = 1; i <= BLUR_PASSES; ++i) {
+            tempDamage = workingDamage.copy().scale(1.f / (1 << i));
+            drawPass(shader, SH_FRAG_BLUR1, &tempDamage);
+        }
 
-    shader = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR2));
-    for (auto i = BLUR_PASSES - 1; i >= 0; --i) {
-        tempDamage = workingDamage.copy().scale(1.f / (1 << i));
-        drawPass(shader, SH_FRAG_BLUR2, &tempDamage);
+        shader = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR2));
+        for (auto i = BLUR_PASSES - 1; i >= 0; --i) {
+            tempDamage = workingDamage.copy().scale(1.f / (1 << i));
+            drawPass(shader, SH_FRAG_BLUR2, &tempDamage);
+        }
     }
 
     {
         static auto PBLURNOISE      = CConfigValue<Config::FLOAT>("decoration:blur:noise");
         static auto PBLURBRIGHTNESS = CConfigValue<Config::FLOAT>("decoration:blur:brightness");
 
-        if (currentRenderToFB == PMIRRORFB)
+        if (currentRenderToFB == PMIRRORFB) {
             PMIRRORSWAPFB->bind();
-        else
+            if (BLUR_PASSES <= 0)
+                PMIRRORSWAPFB->clearAfterInvalidation();
+        } else {
             PMIRRORFB->bind();
+            if (BLUR_PASSES <= 0)
+                PMIRRORFB->clearAfterInvalidation();
+        }
 
         m_impl.setActiveTexture(GL_TEXTURE0);
 
@@ -243,7 +256,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
             m_impl.setActiveTexture(GL_TEXTURE0);
         }
 
-        const bool skipCM = !m_impl.m_cmSupported || !g_pHyprRenderer->workBufferImageDescription(ctx)->needsCM(getDefaultImageDescription());
+        WP<CShader> shader;
         if (!skipCM) {
             const auto settings = blurIntermediateCMSettings(ctx, /* toIntermediate */ false);
             shader              = m_impl.useShader(m_impl.getShaderVariant(MATERIAL_REQUIREMENTS.finishFragment, SH_FEAT_CM, settings.sourceTF, settings.targetTF));
@@ -263,8 +276,8 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
             shader = m_impl.useShader(m_impl.getShaderVariant(MATERIAL_REQUIREMENTS.finishFragment));
 
         shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
-        shader->setUniformFloat(SHADER_NOISE, *PBLURNOISE);
-        shader->setUniformFloat(SHADER_BRIGHTNESS, *PBLURBRIGHTNESS);
+        shader->setUniformFloat(SHADER_NOISE, RAW_BACKDROP ? 0.0F : *PBLURNOISE);
+        shader->setUniformFloat(SHADER_BRIGHTNESS, RAW_BACKDROP ? 1.0F : *PBLURBRIGHTNESS);
         shader->setUniformInt(SHADER_TEX, 0);
         if (REQUIRES_PREPARED_INPUT)
             shader->setUniformInt(SHADER_SHARP_TEX, 1);

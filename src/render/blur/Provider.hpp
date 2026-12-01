@@ -64,14 +64,15 @@ namespace Render {
     }
 
     struct SLiquidMaskCache {
-        SP<IFramebuffer> finalFB;
-        CBox             renderBox;
-        CBox             sdfRect;
-        float            maxDistance    = 0.F;
-        float            alphaThreshold = 0.06F;
-        float            coverageAlpha  = 1.F;
-        uint64_t         commitRevision = 0;
-        bool             valid          = false;
+        SP<IFramebuffer>     finalFB;
+        CBox                 renderBox;
+        CBox                 sdfRect;
+        std::array<float, 4> liquidKey      = {0.F, 0.F, 0.F, 0.F};
+        float                maxDistance    = 0.F;
+        float                alphaThreshold = 0.06F;
+        float                coverageAlpha  = 1.F;
+        uint64_t             commitRevision = 0;
+        bool                 valid          = false;
     };
 
     struct SBlurContext {

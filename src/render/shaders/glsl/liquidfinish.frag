@@ -19,6 +19,7 @@ uniform vec3      liquidTintColor;
 uniform float     liquidSaturation;
 uniform float     liquidDark;
 uniform float     liquidRim;
+uniform float     liquidSplay;
 uniform float     liquidGrain;
 uniform float     liquidStrength;
 uniform vec2      liquidLightDir;
@@ -37,11 +38,11 @@ const int targetTF = TARGET_TF;
 
 layout(location = 0) out vec4 fragColor;
 
-const vec3  rimCol            = vec3(0.98, 0.99, 1.0);
-const vec2  defaultLight      = vec2(-0.70710678, -0.70710678);
-// LIQUID_BEZEL_SCALE and LIQUID_DISPLACEMENT_SCALE in Liquid.cpp
-const float bezelScale        = 0.75;
-const float displacementScale = 0.65;
+const vec3  rimCol       = vec3(0.98, 0.99, 1.0);
+const vec2  defaultLight = vec2(-0.70710678, -0.70710678);
+const float glassEta     = 1.0 / 1.52;
+// Paired with liquidSampleRadius() in Liquid.cpp: max |rd.xy / -rd.z| (~0.735 at slope=4, IOR=1.52) * 1.35 ~= 1.0.
+const float opticalScale = 1.35;
 
 float liquidHash(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -111,75 +112,72 @@ vec4 liquidEffect() {
     }
 
     float strength = clamp(liquidStrength, 0.0, 1.0);
-    float bz       = max(liquidBezel, 1.0) * bezelScale;
+    float bz       = max(liquidBezel, 1.0);
     float u        = clamp(tS / bz, 0.0, 1.0);
     float om       = 1.0 - u;
-    float om4      = om * om * om * om;
-    float slope    = min((om * om * om) / pow(max(1.0 - om4, 1e-3), 0.75), 3.0);
-    vec3  n        = normalize(vec3(g.x * slope, g.y * slope, 1.0));
-    vec3  rd       = refract(vec3(0.0, 0.0, -1.0), n, 1.0 / 1.5);
-    vec2  disp     = (rd.xy / max(-rd.z, 0.35)) * liquidThickness * displacementScale * strength;
+    // C2-continuous circular lens dome slope: strong edge lensing that glides smoothly into the flat center.
+    float slope    = min((om * sqrt(om)) / sqrt(max(u * (2.0 - u), 1e-4)), 4.0);
+    vec3  n        = normalize(vec3(g * slope, 1.0));
+    vec3  rd       = refract(vec3(0.0, 0.0, -1.0), n, glassEta);
+    vec2  disp     = (rd.xy / max(-rd.z, 0.30)) * liquidThickness * opticalScale * strength;
 
-    float edgeMix  = 1.0 - smoothstep(0.55 * bz, 1.35 * bz, tS);
-    float disperse = liquidDispersion * strength * 0.6;
+    float disperse = clamp(liquidDispersion, 0.0, 0.5) * strength;
     vec4  c;
-    if (edgeMix < 0.02)
+    if (disperse <= 1e-3 || dot(disp, disp) < 0.25)
         c = texture(tex, refractedUV(disp, dx, dy));
     else {
-        float cr = texture(tex, refractedUV(disp * (1.0 + disperse), dx, dy)).r;
-        float cg = texture(tex, refractedUV(disp, dx, dy)).g;
-        float cb = texture(tex, refractedUV(disp * (1.0 - disperse), dx, dy)).b;
-        float ca = texture(tex, refractedUV(vec2(0.0), dx, dy)).a;
-        c        = vec4(cr, cg, cb, ca);
+        // 5-tap energy-conserving spectral dispersion (blue refracts more than red).
+        vec3 s0       = texture(tex, refractedUV(disp * (1.0 - disperse), dx, dy)).rgb;
+        vec3 s1       = texture(tex, refractedUV(disp * (1.0 - 0.5 * disperse), dx, dy)).rgb;
+        vec4 s2       = texture(tex, refractedUV(disp, dx, dy));
+        vec3 s3       = texture(tex, refractedUV(disp * (1.0 + 0.5 * disperse), dx, dy)).rgb;
+        vec3 s4       = texture(tex, refractedUV(disp * (1.0 + disperse), dx, dy)).rgb;
+        vec3 spectral = vec3(
+            0.50 * (s0.r + s1.r),
+            0.25 * s1.g + 0.50 * s2.g + 0.25 * s3.g,
+            0.50 * (s3.b + s4.b)
+        );
+        c             = vec4(spectral, s2.a);
     }
 
-    vec3 bgCenter = texture(tex, v_texcoord).rgb;
-    vec3 bgWide   = 0.25 * (
-        texture(tex, clamp(v_texcoord + 14.0 * dx, 0.001, 0.999)).rgb +
-        texture(tex, clamp(v_texcoord - 14.0 * dx, 0.001, 0.999)).rgb +
-        texture(tex, clamp(v_texcoord + 14.0 * dy, 0.001, 0.999)).rgb +
-        texture(tex, clamp(v_texcoord - 14.0 * dy, 0.001, 0.999)).rgb
-    );
-    float bgLuma   = dot(mix(bgCenter, bgWide, 0.6), vec3(0.2126, 0.7152, 0.0722));
-    float bgBusy   = clamp(length(bgCenter - bgWide) * 2.5, 0.0, 1.0);
-    float contrast = mix(1.0 - bgLuma, bgLuma, liquidDark);
-    float effTint  = clamp(liquidTint + 0.08 * contrast + 0.03 * bgBusy, 0.0, 0.88);
+    vec3  refracted = c.rgb / max(c.a, 1e-3);
+    float luma      = dot(refracted, vec3(0.2126, 0.7152, 0.0722));
+    vec3  vivid     = mix(vec3(luma), refracted, liquidSaturation);
+    float contrast  = mix(1.0 - luma, luma, liquidDark);
+    float tintGate  = smoothstep(0.0, 0.05, liquidTint);
+    float effTint   = clamp(liquidTint + 0.06 * contrast * tintGate, 0.0, 0.90);
+    vec3  col       = mix(vivid, liquidTintColor, effTint);
+    col            += mix(0.025, 0.0, liquidDark) * tintGate;
 
-    vec3 col = tintColor(c.rgb / max(c.a, 1e-3), effTint);
-    col += mix(0.045, 0.015, liquidDark);
+    // Symmetric dual-lobe specular (top-left primary + bottom-right internal reflection) + 360-degree Fresnel rim.
+    float rim     = clamp(liquidRim, 0.0, 2.0) * strength;
+    float sp      = clamp(liquidSplay, 0.0, 1.0);
+    vec2  light   = length(liquidLightDir) > 1e-4 ? normalize(liquidLightDir) : defaultLight;
+    float lDot    = dot(g, light);
+    float primary = pow(max(lDot, 0.0), mix(4.2, 1.3, sp));
+    float opposed = pow(max(-lDot, 0.0), mix(4.8, 1.6, sp)) * mix(0.55, 0.78, sp);
+    float dirSpec = primary + opposed;
 
-    // Specular edge highlight: peaks on top/bottom faces (|n_y|^3), with crisp 1px outer dark glass silhouette.
-    float rim      = clamp(liquidRim, 0.0, 2.0) * strength;
-    vec2  light    = length(liquidLightDir) > 1e-4 ? normalize(liquidLightDir) : defaultLight;
-    vec2  tilt     = clamp(light - defaultLight, vec2(-0.22), vec2(0.22));
-    vec2  specAxis = normalize(vec2(tilt.x * 0.45, -1.0));
-    float axisDot  = dot(g, specAxis);
-    float ny       = abs(axisDot);
-    float topBias  = mix(0.94, 1.0, step(0.0, axisDot));
-    float spec     = ny * ny * ny * topBias;
+    // Subtle 1px outer silhouette darkening keeps glass edges crisp on bright backdrops without choking speculars.
+    float outerEdge = 1.0 - smoothstep(0.0, 1.1, t);
+    float sideDark  = outerEdge * (1.0 - clamp(dirSpec, 0.0, 1.0) * 0.75) * mix(0.22, 0.38, liquidDark);
+    col            *= 1.0 - sideDark;
 
-    // Outer 1px grazing dark absorption carves a crisp glass boundary on bright backdrops and circle sides.
-    float outerEdge = 1.0 - smoothstep(0.0, 1.15, t);
-    float sideDark  = outerEdge * (1.0 - spec * 0.72) * mix(0.28, 0.52, liquidDark);
-    col *= 1.0 - sideDark;
+    float fresnel    = pow(1.0 - clamp(n.z, 0.0, 1.0), mix(2.6, 1.7, sp));
+    float hairline   = smoothstep(0.0, 0.55, t) * (1.0 - smoothstep(0.85, 2.15, t));
+    float splayDecay = mix(2.2, max(bz * 0.42, 6.0), sp);
+    float bevelSplay = exp(-max(t - 0.5, 0.0) / splayDecay) * fresnel;
+    float rimMask    = hairline * (mix(0.10, 0.22, sp) + dirSpec * 0.68) + bevelSplay * (0.06 + dirSpec * mix(0.08, 0.55, sp));
 
-    float hairline   = smoothstep(0.0, 0.55, t) * (1.0 - smoothstep(0.95, 2.25, t));
-    float bevelGlow  = exp(-max(t - 0.55, 0.0) / 3.4);
-    float rimBgBoost = 0.08 * smoothstep(0.35, 0.95, bgLuma);
-    float sideHint   = 0.08 * smoothstep(0.15, 0.75, bgLuma);
-    float edgeMask   = hairline * (sideHint + spec * (0.48 + rimBgBoost)) + spec * bevelGlow * 0.14;
-
-    float rimHeadroom = mix(1.0, 0.62, smoothstep(0.68, 0.98, bgLuma));
-    vec3  spillRim    = mix(rimCol, clamp(bgWide * 1.40 + 0.22, 0.0, 1.0), 0.28);
-
-    float ptrGlow = 0.0;
     if (liquidPointer.z > 0.5) {
         float pd = length(gl_FragCoord.xy - liquidPointer.xy);
-        ptrGlow  = exp(-(pd * pd) / (115.0 * 115.0)) * (hairline * 0.24 + (1.0 - smoothstep(0.8, 4.0, t)) * 0.05);
+        rimMask += exp(-(pd * pd) / (120.0 * 120.0)) * (hairline * 0.26 + bevelSplay * 0.10);
     }
 
-    float rimAmt = clamp((edgeMask + ptrGlow) * rim * rimHeadroom * mix(0.88, 1.0, liquidDark), 0.0, 0.85);
-    col          = mix(col, spillRim, rimAmt * 0.45) + spillRim * (rimAmt * 0.55) * (1.0 - col * 0.35);
+    float rimHeadroom = mix(1.0, 0.65, smoothstep(0.72, 0.98, luma));
+    vec3  spillRim    = mix(rimCol, clamp(vivid * 1.45 + 0.22, 0.0, 1.0), 0.34);
+    float rimAmt      = clamp(rimMask * rim * rimHeadroom, 0.0, 0.90);
+    col               = mix(col, spillRim, rimAmt * 0.40) + spillRim * (rimAmt * 0.60) * (1.0 - col * 0.40);
 
     col += (liquidHash(gl_FragCoord.xy) + liquidHash(gl_FragCoord.xy * 1.7 + 17.0) - 1.0) * liquidGrain;
     return vec4(clamp(col, 0.0, 1.0) * c.a, c.a);

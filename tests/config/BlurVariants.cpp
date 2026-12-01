@@ -305,10 +305,10 @@ TEST(Config, lerpLiquidSettingsAreBounded) {
 
     constexpr std::array FLOAT_SETTINGS = {
         SLiquidFloatSetting{"decoration:lerp_liquid:strength", 1.0F, 0.F, 1.F},       SLiquidFloatSetting{"decoration:lerp_liquid:rim", 0.45F, 0.F, 2.F},
-        SLiquidFloatSetting{"decoration:lerp_liquid:bezel_width", 26.0F, 1.F, 256.F}, SLiquidFloatSetting{"decoration:lerp_liquid:thickness", 38.0F, 0.F, 64.F},
-        SLiquidFloatSetting{"decoration:lerp_liquid:dispersion", 0.06F, 0.F, 0.5F},   SLiquidFloatSetting{"decoration:lerp_liquid:blur", 4.0F, 0.F, 100.F},
-        SLiquidFloatSetting{"decoration:lerp_liquid:tint", 0.35F, 0.F, 1.F},          SLiquidFloatSetting{"decoration:lerp_liquid:saturation", 1.25F, 0.F, 2.F},
-        SLiquidFloatSetting{"decoration:lerp_liquid:grain", 0.0F, 0.F, 0.5F},
+        SLiquidFloatSetting{"decoration:lerp_liquid:splay", 0.40F, 0.F, 1.F},         SLiquidFloatSetting{"decoration:lerp_liquid:bezel_width", 26.0F, 1.F, 256.F},
+        SLiquidFloatSetting{"decoration:lerp_liquid:thickness", 38.0F, 0.F, 64.F},    SLiquidFloatSetting{"decoration:lerp_liquid:dispersion", 0.06F, 0.F, 0.5F},
+        SLiquidFloatSetting{"decoration:lerp_liquid:blur", 4.0F, 0.F, 100.F},         SLiquidFloatSetting{"decoration:lerp_liquid:tint", 0.35F, 0.F, 1.F},
+        SLiquidFloatSetting{"decoration:lerp_liquid:saturation", 1.25F, 0.F, 2.F},    SLiquidFloatSetting{"decoration:lerp_liquid:grain", 0.0F, 0.F, 0.5F},
     };
 
     for (const auto& setting : FLOAT_SETTINGS) {

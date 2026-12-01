@@ -12,6 +12,7 @@ namespace Render::GL {
         ePreparedFragmentShader finishFragment = SH_FRAG_BLURFINISH;
         bool                    preparedInput  = false;
         bool                    liveBlur       = false;
+        bool                    rawBackdrop    = false;
     };
 
     struct SBlurMaterialContext {
