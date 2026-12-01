@@ -46,20 +46,9 @@ static SGeometryHints geometryHintsFrom(const SP<CXDGSurfaceResource>& resource,
         return {};
 
     const auto& TOPLEVEL_STATE = state == eBackendState::BACKEND_STATE_PENDING ? TOPLEVEL->m_pending : TOPLEVEL->m_current;
-    const auto& XDG_STATE      = state == eBackendState::BACKEND_STATE_PENDING ? resource->m_pending : resource->m_current;
 
-    Vector2D    minSize;
-    if (TOPLEVEL_STATE.minSize.x > 1)
-        minSize.x = TOPLEVEL_STATE.minSize.x + XDG_STATE.geometry.pos().x;
-    if (TOPLEVEL_STATE.minSize.y > 1)
-        minSize.y = TOPLEVEL_STATE.minSize.y + XDG_STATE.geometry.pos().y;
-    minSize = minSize.clamp({1, 1});
-
-    Vector2D maxSize;
-    if (TOPLEVEL_STATE.maxSize.x > 1)
-        maxSize.x = TOPLEVEL_STATE.maxSize.x + XDG_STATE.geometry.pos().x;
-    if (TOPLEVEL_STATE.maxSize.y > 1)
-        maxSize.y = TOPLEVEL_STATE.maxSize.y + XDG_STATE.geometry.pos().y;
+    Vector2D    minSize = TOPLEVEL_STATE.minSize.clamp({1, 1});
+    Vector2D    maxSize = TOPLEVEL_STATE.maxSize;
     if (maxSize.x < 5)
         maxSize.x = std::numeric_limits<double>::max();
     if (maxSize.y < 5)
