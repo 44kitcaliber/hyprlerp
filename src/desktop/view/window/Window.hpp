@@ -216,6 +216,8 @@ namespace Desktop::View {
 
         void                        setMinimized(bool minimized);
         bool                        isMinimized() const;
+        std::vector<PHLWINDOW>      attachedModalChildren() const;
+        PHLWINDOW                   activeModalChild() const;
         void                        setMinimizeRectangle(SP<CWLSurfaceResource> surface, const CBox& localBox);
         CBox                        minimizeTargetBox() const;
         SP<Render::IFramebuffer>    minimizeSnapshot() const;

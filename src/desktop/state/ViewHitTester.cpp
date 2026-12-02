@@ -90,7 +90,6 @@ PHLWINDOW CViewHitTester::windowAtInternal(const Vector2D& pos, uint16_t propert
     static auto PBORDERSIZE           = CConfigValue<Config::INTEGER>("general:border_size");
     static auto PBORDERGRABEXTEND     = CConfigValue<Config::INTEGER>("general:extend_border_grab_area");
     static auto PSPECIALFALLTHRU      = CConfigValue<Config::INTEGER>("input:special_fallthrough");
-    static auto PMODALPARENTBLOCKING  = CConfigValue<Config::INTEGER>("general:modal_parent_blocking");
     static auto PFOLLOWMOUSESHRINK    = CConfigValue<Config::INTEGER>("input:follow_mouse_shrink");
     const auto  BORDER_GRAB_AREA      = *PRESIZEONBORDER ? *PBORDERSIZE + *PBORDERGRABEXTEND : 0;
     const bool  ONLY_PRIORITY         = properties & FOCUS_PRIORITY;
@@ -99,8 +98,6 @@ PHLWINDOW CViewHitTester::windowAtInternal(const Vector2D& pos, uint16_t propert
     const auto  LASTFOCUSED           = focusState()->window();
     const auto& WINDOWS               = m_tracker.windows();
 
-    const auto  isShadowedByModal = [](PHLWINDOW w) -> bool { return *PMODALPARENTBLOCKING && !w->backend().isX11() && w->backend().traits().hasModalChild; };
-
     // pinned windows on top of floating regardless
     if (properties & ALLOW_FLOATING) {
         for (auto const& w : WINDOWS | std::views::reverse) {
@@ -108,7 +105,7 @@ PHLWINDOW CViewHitTester::windowAtInternal(const Vector2D& pos, uint16_t propert
                 continue;
 
             if (w->isFloating() && w->mapped() && w->acceptsInput() && !w->shouldntFocus() && (w->m_state & WINDOW_STATE_PINNED) &&
-                !w->m_ruleApplicator->noFocus().valueOrDefault() && w != ignoreWindow && !isShadowedByModal(w)) {
+                !w->m_ruleApplicator->noFocus().valueOrDefault() && w != ignoreWindow) {
                 const auto BB  = w->getWindowBoxUnified(properties);
                 CBox       box = BB.copy().expand(!w->backend().traits().overrideRedirect ? BORDER_GRAB_AREA : 0);
                 if (HITBOX_SHRINK > 0 && w != LASTFOCUSED)
@@ -148,7 +145,7 @@ PHLWINDOW CViewHitTester::windowAtInternal(const Vector2D& pos, uint16_t propert
 
                 const bool ON_WORKSPACE = workspace ? w->m_workspace == workspace : w->m_workspace->visible();
                 if (w->isFloating() && w->mapped() && ON_WORKSPACE && w->acceptsInput() && !(w->m_state & WINDOW_STATE_PINNED) &&
-                    !w->m_ruleApplicator->noFocus().valueOrDefault() && w != ignoreWindow && (!aboveFullscreen || w->isAllowedOverFullscreen()) && !isShadowedByModal(w)) {
+                    !w->m_ruleApplicator->noFocus().valueOrDefault() && w != ignoreWindow && (!aboveFullscreen || w->isAllowedOverFullscreen())) {
                     // OR windows should add focus to parent
                     if (w->shouldntFocus() && !w->backend().traits().overrideRedirect)
                         continue;
@@ -196,8 +193,7 @@ PHLWINDOW CViewHitTester::windowAtInternal(const Vector2D& pos, uint16_t propert
             if (ONLY_PRIORITY && !w->priorityFocus())
                 return false;
 
-            return w->acceptsInput() && (!w->shouldntFocus() || w->backend().traits().overrideRedirect) && !w->m_ruleApplicator->noFocus().valueOrDefault() && w != ignoreWindow &&
-                !isShadowedByModal(w);
+            return w->acceptsInput() && (!w->shouldntFocus() || w->backend().traits().overrideRedirect) && !w->m_ruleApplicator->noFocus().valueOrDefault() && w != ignoreWindow;
         };
 
         // tiled above floating: test in stacking order, the stock passes below handle the rest
@@ -300,7 +296,7 @@ PHLWINDOW CViewHitTester::windowAtInternal(const Vector2D& pos, uint16_t propert
                 continue;
 
             if (!w->backend().isX11() && !w->isFloating() && w->mapped() && w->m_workspace == PWORKSPACE && w->acceptsInput() && !w->shouldntFocus() &&
-                !w->m_ruleApplicator->noFocus().valueOrDefault() && w != ignoreWindow && !isShadowedByModal(w)) {
+                !w->m_ruleApplicator->noFocus().valueOrDefault() && w != ignoreWindow) {
                 if (w->hasPopupAt(pos))
                     return w;
             }
@@ -317,7 +313,7 @@ PHLWINDOW CViewHitTester::windowAtInternal(const Vector2D& pos, uint16_t propert
                 continue;
 
             if (!w->isFloating() && w->mapped() && w->m_workspace == PWORKSPACE && w->acceptsInput() && !w->shouldntFocus() && !w->m_ruleApplicator->noFocus().valueOrDefault() &&
-                w != ignoreWindow && !isShadowedByModal(w)) {
+                w != ignoreWindow) {
                 CBox box = tiledBoxFor(w);
                 if (HITBOX_SHRINK > 0 && w != LASTFOCUSED)
                     box = box.copy().expand(-HITBOX_SHRINK);
@@ -353,7 +349,7 @@ SP<CWLSurfaceResource> CViewHitTester::windowSurfaceAt(const Vector2D& pos, PHLW
     RASSERT(!window->backend().isX11(), "Cannot call windowSurfaceAt on an X11 window!");
 
     // try popups first
-    const auto PPOPUP = window->popupHead()->at(pos);
+    const auto PPOPUP = window->popupHead()->at(pos, true);
 
     if (PPOPUP) {
         const auto OFF = PPOPUP->coordsRelativeToParent();
@@ -380,8 +376,8 @@ Vector2D CViewHitTester::surfaceLocalAt(const Vector2D& pos, PHLWINDOW window, S
     if (window->backend().isX11())
         return pos - window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL);
 
-    const auto PPOPUP = window->popupHead()->at(pos);
-    if (PPOPUP)
+    const auto PPOPUP = window->popupHead()->at(pos, true);
+    if (PPOPUP && PPOPUP->wlSurface()->resource() == surface)
         return pos - PPOPUP->coordsGlobal();
 
     std::tuple<SP<CWLSurfaceResource>, Vector2D> iterData = {surface, {-1337, -1337}};

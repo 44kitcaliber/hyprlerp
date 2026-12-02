@@ -89,8 +89,14 @@ void CFocusState::fullWindowFocus(PHLWINDOW pWindow, eFocusReason reason, SP<CWL
     static auto PMODALPARENTBLOCKING = CConfigValue<Config::INTEGER>("general:modal_parent_blocking");
 
     if (*PMODALPARENTBLOCKING && pWindow && !pWindow->backend().isX11() && pWindow->backend().traits().hasModalChild) {
-        LOG(Log::DEBUG, "Refusing focus to window shadowed by modal dialog");
-        return;
+        if (const auto MODAL = pWindow->activeModalChild(); MODAL && MODAL != pWindow) {
+            LOG(Log::DEBUG, "Redirecting focus from window shadowed by modal dialog to modal child");
+            pWindow = MODAL;
+            surface = nullptr;
+        } else {
+            LOG(Log::DEBUG, "Refusing focus to window shadowed by modal dialog");
+            return;
+        }
     }
 
     rawWindowFocus(pWindow, reason, surface);

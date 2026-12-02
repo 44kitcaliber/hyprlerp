@@ -105,7 +105,7 @@ namespace {
             return nullptr;
         }
         PHLWINDOW parent() const override {
-            return nullptr;
+            return m_parent.lock();
         }
         SBackendClientID clientID() const override {
             return {};
@@ -129,8 +129,11 @@ namespace {
             return {};
         }
         SBackendTraits traits() const override {
-            return {};
+            return m_traits;
         }
+
+        PHLWINDOWREF   m_parent;
+        SBackendTraits m_traits;
         double surfaceScale() const override {
             return 1.0;
         }
@@ -676,4 +679,48 @@ TEST_F(WindowStackingUnit, ViewHitTesterMatchesReverseStackWhenTiledAboveFloat) 
     // noFocus skips tiledB in the reverse-stack pass and hits floatA beneath it.
     tiledB->m_ruleApplicator->noFocus().set(true, Desktop::Types::PRIORITY_WINDOW_RULE);
     EXPECT_EQ(hitTester.windowAt({250, 250}, ALLOW_FLOATING), floatA);
+}
+
+TEST_F(WindowStackingUnit, ModalShadowedParentBlocksFallthroughAndRedirectsFocus) {
+    *CConfigValue<Config::INTEGER>("general:resize_on_border").ptr()      = 0;
+    *CConfigValue<Config::INTEGER>("input:follow_mouse_shrink").ptr()     = 0;
+    *CConfigValue<Config::INTEGER>("general:modal_parent_blocking").ptr() = 1;
+
+    auto  behind = makeWindow(true, {0, 0, 800, 600});
+    auto  parent = makeWindow(true, {100, 100, 500, 400});
+    auto  modal  = makeWindow(true, {250, 200, 200, 150});
+
+    auto* parentBackend = sc<CStackingStubBackend*>(parent->m_backend.get());
+    auto* modalBackend  = sc<CStackingStubBackend*>(modal->m_backend.get());
+
+    parentBackend->m_traits.hasModalChild = true;
+    modalBackend->m_traits.modal          = true;
+    modalBackend->m_parent                = parent;
+
+    CMockViewStateTracker tracker;
+    CViewHitTester        hitTester{tracker};
+    tracker.m_windows = {behind, parent, modal};
+
+    // Clicking on the dimmed parent outside the modal must not fall through to the window behind it.
+    EXPECT_EQ(hitTester.windowAt({120, 120}, ALLOW_FLOATING), parent);
+    // Clicking on the modal itself hits the modal directly.
+    EXPECT_EQ(hitTester.windowAt({300, 250}, ALLOW_FLOATING), modal);
+
+    EXPECT_EQ(parent->activeModalChild(), modal);
+    EXPECT_EQ(parent->attachedModalChildren(), std::vector<PHLWINDOW>{modal});
+
+    // Attempting to focus the shadowed parent redirects focus to its active modal child.
+    Desktop::focusState()->fullWindowFocus(parent, FOCUS_REASON_CLICK);
+    EXPECT_EQ(Desktop::focusState()->window(), modal);
+
+    // Nested modal: focus on root parent resolves all the way to the innermost modal.
+    auto  nested                         = makeWindow(true, {280, 220, 140, 100});
+    auto* nestedBackend                  = sc<CStackingStubBackend*>(nested->m_backend.get());
+    modalBackend->m_traits.hasModalChild = true;
+    nestedBackend->m_traits.modal        = true;
+    nestedBackend->m_parent              = modal;
+
+    EXPECT_EQ(parent->activeModalChild(), nested);
+    Desktop::focusState()->fullWindowFocus(parent, FOCUS_REASON_CLICK);
+    EXPECT_EQ(Desktop::focusState()->window(), nested);
 }

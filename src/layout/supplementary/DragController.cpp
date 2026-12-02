@@ -511,8 +511,9 @@ void CDragStateController::mouseMoveInternal(const Vector2D& mousePos, bool bypa
 
     if (m_dragMode == MBIND_MOVE) {
 
-        Vector2D newPos  = mousePos - m_dragHotspot;
-        Vector2D newSize = DRAGGINGTARGET->position().size();
+        const Vector2D OLD_POS = DRAGGINGTARGET->position().pos();
+        Vector2D       newPos  = mousePos - m_dragHotspot;
+        Vector2D       newSize = DRAGGINGTARGET->position().size();
 
         if (*SNAPENABLED && !m_draggingTiled)
             g_layoutManager->performSnap(newPos, newSize, DRAGGINGTARGET, MBIND_MOVE, -1, m_beginDragSizeXY);
@@ -528,6 +529,29 @@ void CDragStateController::mouseMoveInternal(const Vector2D& mousePos, bool bypa
             ALGO->dragMoved(DRAGGINGTARGET, mousePos);
 
         DRAGGINGTARGET->warpPositionSize();
+
+        const Vector2D MOVE_DELTA = DRAGGINGTARGET->position().pos() - OLD_POS;
+        if (MOTIONWINDOW && MOVE_DELTA != Vector2D{}) {
+            std::vector<PHLWINDOW> visited = {MOTIONWINDOW};
+            std::vector<PHLWINDOW> stack   = MOTIONWINDOW->attachedModalChildren();
+            while (!stack.empty()) {
+                auto child = stack.back();
+                stack.pop_back();
+                if (!child || std::ranges::contains(visited, child))
+                    continue;
+                visited.emplace_back(child);
+
+                if (const auto CHILD_TARGET = child->layoutTarget(); CHILD_TARGET && CHILD_TARGET->floating()) {
+                    CBox childBox = CHILD_TARGET->position();
+                    childBox.translate(MOVE_DELTA);
+                    g_layoutManager->setTargetGeom(childBox, CHILD_TARGET);
+                    CHILD_TARGET->warpPositionSize();
+                }
+
+                for (const auto& grandChild : child->attachedModalChildren())
+                    stack.emplace_back(grandChild);
+            }
+        }
     } else if (isResizeMode(m_dragMode)) {
         if (DRAGGINGTARGET->floating()) {
 

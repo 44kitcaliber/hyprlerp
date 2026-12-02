@@ -898,6 +898,52 @@ void CWindow::cancelSizeChangeTimer() {
     m_sizeChangeTimer.reset();
 }
 
+std::vector<PHLWINDOW> CWindow::attachedModalChildren() const {
+    std::vector<PHLWINDOW> result;
+    const auto             SELF = m_self.lock();
+    if (!SELF || !Desktop::viewState())
+        return result;
+
+    for (const auto& w : Desktop::viewState()->windows()) {
+        if (!w || w == SELF || !w->mapped())
+            continue;
+        if (w->backend().traits().modal && w->backend().parent() == SELF)
+            result.emplace_back(w);
+    }
+
+    return result;
+}
+
+PHLWINDOW CWindow::activeModalChild() const {
+    if (!Desktop::viewState())
+        return nullptr;
+
+    PHLWINDOW              current = m_self.lock();
+    PHLWINDOW              found;
+    std::vector<PHLWINDOW> visited;
+
+    for (int depth = 0; depth < 16 && current; ++depth) {
+        visited.emplace_back(current);
+        PHLWINDOW next;
+        for (const auto& w : Desktop::viewState()->windows() | std::views::reverse) {
+            if (!w || w == current || !w->mapped() || w->isHidden() || w->isMinimized() || !w->acceptsInput())
+                continue;
+            if (!w->backend().traits().modal || w->backend().parent() != current)
+                continue;
+            if (std::ranges::contains(visited, w))
+                continue;
+            next = w;
+            break;
+        }
+        if (!next)
+            break;
+        found   = next;
+        current = next;
+    }
+
+    return found;
+}
+
 void CWindow::setMinimized(bool minimized) {
     if (minimized == m_minimized || !m_isMapped || !m_workspace)
         return;
@@ -906,10 +952,28 @@ void CWindow::setMinimized(bool minimized) {
     if (!SELF)
         return;
 
-    if (minimized)
+    const auto MODAL_CHILDREN = attachedModalChildren();
+    const auto MODAL_PARENT   = m_backend->traits().modal ? m_backend->parent() : nullptr;
+
+    if (minimized) {
         minimizeWindow(SELF);
-    else
+        for (const auto& child : MODAL_CHILDREN) {
+            if (child && !child->isMinimized())
+                child->setMinimized(true);
+        }
+        if (MODAL_PARENT && MODAL_PARENT != SELF && !MODAL_PARENT->isMinimized())
+            MODAL_PARENT->setMinimized(true);
+    } else {
         restoreMinimizedWindow(SELF);
+        if (MODAL_PARENT && MODAL_PARENT != SELF && MODAL_PARENT->isMinimized())
+            MODAL_PARENT->setMinimized(false);
+        for (const auto& child : MODAL_CHILDREN) {
+            if (child && child->isMinimized())
+                child->setMinimized(false);
+        }
+        if (const auto MODAL = activeModalChild(); MODAL && MODAL != SELF)
+            Desktop::focusState()->fullWindowFocus(MODAL, FOCUS_REASON_DESKTOP_STATE_CHANGE);
+    }
 }
 
 bool CWindow::shouldBlur() const {
@@ -2026,7 +2090,7 @@ void CWindow::unmapWindow() {
             if (*FOCUSONCLOSE == 1)
                 candidate = (Desktop::viewState()->hitTest().windowAt(g_pInputManager->getMouseCoordsInternal(),
                                                                       Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS | Desktop::View::ALLOW_FLOATING));
-            else {
+            else if (m_workspace) {
                 const auto CAND = g_layoutManager->getNextCandidate(m_workspace->space(), layoutTarget());
                 if (CAND)
                     candidate = CAND->window();

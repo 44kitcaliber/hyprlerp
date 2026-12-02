@@ -96,4 +96,14 @@ void CGlobalWindowController::moveWindowToWorkspace(PHLWINDOW pWindow, PHLWORKSP
         pWindow->presentation().alpha(View::WINDOW_ALPHA_MOVE_FROM_WORKSPACE)->setValueAndWarp(0.F);
         *pWindow->presentation().alpha(View::WINDOW_ALPHA_MOVE_FROM_WORKSPACE) = 1.F;
     }
+
+    if (pWindow->backend().traits().modal) {
+        if (const auto PARENT = pWindow->backend().parent(); PARENT && PARENT != pWindow && PARENT->m_workspace != pWorkspace)
+            moveWindowToWorkspace(PARENT, pWorkspace);
+    }
+
+    for (const auto& child : pWindow->attachedModalChildren()) {
+        if (child && child->m_workspace != pWorkspace)
+            moveWindowToWorkspace(child, pWorkspace);
+    }
 }
