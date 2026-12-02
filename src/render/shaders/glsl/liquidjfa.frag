@@ -11,6 +11,7 @@ void main() {
     ivec2 p        = ivec2(gl_FragCoord.xy);
     vec3  best     = vec3(0.0, 0.0, -1.0);
     float bestDist = 1e20;
+    float selfW    = 0.0;
 
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
@@ -19,6 +20,8 @@ void main() {
                 continue;
 
             vec4 s = texelFetch(seedTex, q, 0);
+            if (x == 0 && y == 0)
+                selfW = s.w;
             if (s.z < 0.0)
                 continue;
 
@@ -31,5 +34,5 @@ void main() {
         }
     }
 
-    fragColor = vec4(best, texelFetch(seedTex, p, 0).w);
+    fragColor = vec4(best, selfW);
 }

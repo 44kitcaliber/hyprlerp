@@ -355,6 +355,8 @@ std::vector<SP<IValue>> Values::getConfigValues() {
         MS<Float>("decoration:lerp_liquid:saturation", "backdrop color saturation multiplier", 1.25F, {.min = 0, .max = 2, .refresh = Supplementary::REFRESH_BLUR_FB}),
         MS<Float>("decoration:lerp_liquid:grain", "amplitude of per-pixel triangular-distribution film grain", 0.0F,
                   {.min = 0, .max = 0.5, .refresh = Supplementary::REFRESH_BLUR_FB}),
+        MS<Int>("decoration:lerp_liquid:sdf_step", "Liquid Glass SDF texel step in render pixels (0 = auto by area, 1..4 = fixed)", 0,
+                {.min = 0, .max = 4, .refresh = Supplementary::REFRESH_BLUR_FB}),
         MS<Color>("decoration:lerp_liquid:shape_color", "key color painted by clients to mark glass areas", 0x3D808080, {.refresh = Supplementary::REFRESH_BLUR_FB}),
         MS<Color>("decoration:lerp_liquid:tint_color", "flat tint RGB color mixed into Liquid and Frost panes", 0xFF17171A, {.refresh = Supplementary::REFRESH_BLUR_FB}),
         MS<Bool>("decoration:lerp_liquid:dark", "theme polarity selector controlling milky lift and rim intensity", true, {.refresh = Supplementary::REFRESH_BLUR_FB}),

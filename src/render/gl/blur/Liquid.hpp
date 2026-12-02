@@ -6,8 +6,9 @@
 #include <cstdint>
 
 namespace Render::GL {
-    constexpr int LIQUID_SDF_PADDING    = 6;
-    constexpr int LIQUID_SDF_MAX_TEXELS = 4096;
+    constexpr int   LIQUID_SDF_PADDING         = 6;
+    constexpr int   LIQUID_SDF_MAX_TEXELS      = 4096;
+    constexpr float LIQUID_SDF_AUTO_TARGET_DIM = 640.F;
 
     struct SLiquidSdfGeometry {
         Vector2D maskSize;
@@ -15,7 +16,7 @@ namespace Render::GL {
         float    texelPx = 1.F;
     };
 
-    SLiquidSdfGeometry computeLiquidSdfGeometry(const CBox& box);
+    SLiquidSdfGeometry computeLiquidSdfGeometry(const CBox& box, float minStep = 0.F);
     int                liquidJfaInitialStep(float maxDistance, float texelPx);
     float              liquidMaxDistance(float bezelWidth);
     float              liquidSizeScale(const CBox& box);
@@ -28,7 +29,7 @@ namespace Render::GL {
     uint64_t           liquidMaskBuildCount();
 
     bool buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cache, SP<ITexture> surfaceTex, const CBox& box, float maxDistance, float alphaThreshold, float coverageAlpha,
-                            uint64_t commitRev, const std::array<float, 4>& liquidKey = {0.F, 0.F, 0.F, 0.F}, const CBox& surfaceBox = {});
+                            uint64_t commitRev, const std::array<float, 4>& liquidKey = {0.F, 0.F, 0.F, 0.F}, float minStep = 0.F, const CBox& surfaceBox = {});
 
     class CLiquidBlurMaterial final : public IGLBlurMaterial {
       public:

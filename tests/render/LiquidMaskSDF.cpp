@@ -180,6 +180,7 @@ namespace {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, gl.alphaTex);
         glUniform1i(loc(p, "tex"), 0);
+        glUniform2f(loc(p, "uvOrigin"), 0.F, 0.F);
         glUniform2f(loc(p, "uvPerTexel"), geom.texelPx / LAYER_W, geom.texelPx / LAYER_H);
         glUniform1f(loc(p, "maskPadding"), sc<float>(Render::GL::LIQUID_SDF_PADDING));
         glUniform1f(loc(p, "alphaThreshold"), THRESH);

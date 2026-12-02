@@ -20,12 +20,15 @@ using namespace Render::GL;
 static constexpr double LIQUID_AMBIENT_LIGHT = -0.70710678;
 static uint64_t         g_liquidMaskBuilds   = 0;
 
-SLiquidSdfGeometry     Render::GL::computeLiquidSdfGeometry(const CBox& box) {
-    const float maxDim  = std::max(sc<float>(box.width), sc<float>(box.height));
-    const float rawStep = std::ceil((maxDim + (2.0F * sc<float>(LIQUID_SDF_PADDING))) / sc<float>(LIQUID_SDF_MAX_TEXELS - (2 * LIQUID_SDF_PADDING)));
-    const float texelPx = std::max(1.0F, rawStep);
-    const float maskW   = std::ceil(sc<float>(box.width) / texelPx) + (2.0F * sc<float>(LIQUID_SDF_PADDING));
-    const float maskH   = std::ceil(sc<float>(box.height) / texelPx) + (2.0F * sc<float>(LIQUID_SDF_PADDING));
+SLiquidSdfGeometry Render::GL::computeLiquidSdfGeometry(const CBox& box, float minStep) {
+    const float maxDim   = std::max(sc<float>(box.width), sc<float>(box.height));
+    const float rawStep  = std::ceil((maxDim + (2.0F * sc<float>(LIQUID_SDF_PADDING))) / sc<float>(LIQUID_SDF_MAX_TEXELS - (2 * LIQUID_SDF_PADDING)));
+    const float areaDim  = std::sqrt(std::max(sc<float>(box.width), 0.0F) * std::max(sc<float>(box.height), 0.0F));
+    const float autoStep = std::clamp(std::ceil(areaDim / LIQUID_SDF_AUTO_TARGET_DIM), 1.0F, 4.0F);
+    const float baseStep = minStep >= 1.0F ? std::clamp(std::floor(minStep), 1.0F, 4.0F) : autoStep;
+    const float texelPx  = std::max(baseStep, rawStep);
+    const float maskW    = std::ceil(sc<float>(box.width) / texelPx) + (2.0F * sc<float>(LIQUID_SDF_PADDING));
+    const float maskH    = std::ceil(sc<float>(box.height) / texelPx) + (2.0F * sc<float>(LIQUID_SDF_PADDING));
 
     return {
         .maskSize = {maskW, maskH},
@@ -138,7 +141,7 @@ static bool matches(const SLiquidMaskCache& cache, const CBox& box, const Vector
 }
 
 bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cache, SP<ITexture> surfaceTex, const CBox& box, float maxDistance, float alphaThreshold,
-                                    float coverageAlpha, uint64_t commitRev, const std::array<float, 4>& liquidKey, const CBox& surfaceBox) {
+                                    float coverageAlpha, uint64_t commitRev, const std::array<float, 4>& liquidKey, float minStep, const CBox& surfaceBox) {
     if (!impl.m_exts.EXT_color_buffer_half_float || !surfaceTex || !surfaceTex->ok() || surfaceTex->m_type == TEXTURE_EXTERNAL || box.width < 1.0 || box.height < 1.0) {
         cache.valid = false;
         return false;
@@ -148,7 +151,7 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
     const bool  isSubRect = std::abs(texBox.x - box.x) >= 0.01 || std::abs(texBox.y - box.y) >= 0.01 || std::abs(texBox.width - box.width) >= 0.01 ||
         std::abs(texBox.height - box.height) >= 0.01;
 
-    const auto geom  = computeLiquidSdfGeometry(box);
+    const auto geom  = computeLiquidSdfGeometry(box, minStep);
     const int  maskW = sc<int>(geom.maskSize.x);
     const int  maskH = sc<int>(geom.maskSize.y);
     if (maskW <= 0 || maskH <= 0) {
@@ -358,6 +361,7 @@ void CLiquidBlurMaterial::prepare(CRenderContext& /*ctx*/, const SBlurMaterialCo
 
     static auto PLIQUIDBEZEL      = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:bezel_width");
     static auto PLIQUIDSHAPECOLOR = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:shape_color");
+    static auto PLIQUIDSDFSTEP    = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:sdf_step");
 
     const float                  alphaThreshold = std::clamp(context.blurContext.liquidIgnoreAlpha, 0.0F, 1.0F);
     const auto                   shapeColor     = CHyprColor(*PLIQUIDSHAPECOLOR);
@@ -367,9 +371,10 @@ void CLiquidBlurMaterial::prepare(CRenderContext& /*ctx*/, const SBlurMaterialCo
     const float                  sizeScale      = liquidSizeScale(context.blurContext.liquidBox);
     const float                  effBezel       = std::max(*PLIQUIDBEZEL * sizeScale, 1.0F);
     const float                  maxDistance    = liquidMaxDistance(effBezel);
+    const float                  minStep        = sc<float>(std::clamp<int64_t>(*PLIQUIDSDFSTEP, 0, 4));
 
     buildLiquidSdfMask(m_impl, *context.blurContext.liquidMaskCache, context.blurContext.liquidSurfaceTex, context.blurContext.liquidBox, maxDistance, alphaThreshold,
-                       coverageAlpha, context.blurContext.liquidCommitRev, liquidKey, context.blurContext.liquidSurfaceBox);
+                       coverageAlpha, context.blurContext.liquidCommitRev, liquidKey, minStep, context.blurContext.liquidSurfaceBox);
 }
 
 void CLiquidBlurMaterial::bindFinish(CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context) const {

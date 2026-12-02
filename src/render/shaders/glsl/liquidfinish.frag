@@ -20,6 +20,7 @@ uniform float     liquidSaturation;
 uniform float     liquidDark;
 uniform float     liquidRim;
 uniform float     liquidSplay;
+uniform float     liquidUvScale;
 uniform float     liquidGrain;
 uniform float     liquidStrength;
 uniform vec2      liquidLightDir;
@@ -60,13 +61,19 @@ vec4 tinted(vec4 c) {
     return vec4(clamp(col, 0.0, 1.0) * c.a, c.a);
 }
 
-vec2 refractedUV(vec2 dp, vec2 dx, vec2 dy) {
-    return clamp(v_texcoord + dp.x * dx + dp.y * dy, 0.001, 0.999);
+vec2 refractedUV(vec2 baseUV, vec2 dp, vec2 dx, vec2 dy, vec2 uvMin, vec2 uvMax) {
+    return clamp(baseUV + dp.x * dx + dp.y * dy, uvMin, uvMax);
 }
 
 vec4 liquidEffect() {
-    vec2 dx = dFdx(v_texcoord);
-    vec2 dy = dFdy(v_texcoord);
+    float uvScale = liquidUvScale > 0.0 ? liquidUvScale : 1.0;
+    vec2  baseUV  = v_texcoord * uvScale;
+    vec2  dx      = dFdx(baseUV);
+    vec2  dy      = dFdy(baseUV);
+    vec2  uvPad   = max(1.5 * (abs(dx) + abs(dy)), vec2(0.001));
+    vec2  uvMin   = uvPad;
+    vec2  uvMax   = vec2(uvScale) - uvPad;
+    vec2  safeUV  = clamp(baseUV, uvMin, uvMax);
 
     float tS = 0.0;
     float t  = 0.0;
@@ -75,13 +82,13 @@ vec4 liquidEffect() {
     if (liquidSdfRect.z > 0.0 && liquidSdfRect.w > 0.0) {
         vec2 sdfUV = (gl_FragCoord.xy - liquidSdfRect.xy) / liquidSdfRect.zw;
         if (sdfUV.x < 0.0 || sdfUV.y < 0.0 || sdfUV.x > 1.0 || sdfUV.y > 1.0)
-            return tinted(texture(tex, v_texcoord));
+            return tinted(texture(tex, safeUV));
 
         vec4 dist = textureLod(liquidSdf, sdfUV, 0.0);
         tS        = dist.r;
         t         = dist.g;
         if (t <= 0.0 && tS <= 0.02)
-            return tinted(texture(tex, v_texcoord));
+            return tinted(texture(tex, safeUV));
 
         g = length(dist.ba) > 1e-4 ? normalize(dist.ba) : vec2(0.0);
     } else if (liquidShapeExtent.z > 0.0 && liquidShapeExtent.w > 0.0) {
@@ -94,7 +101,7 @@ vec4 liquidEffect() {
         float sd     = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
         t            = -sd;
         if (t <= 0.0)
-            return tinted(texture(tex, v_texcoord));
+            return tinted(texture(tex, safeUV));
 
         vec2 sgn = vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
         if (q.x > 0.0 && q.y > 0.0) {
@@ -108,7 +115,7 @@ vec4 liquidEffect() {
             g        = normalize(vec2(h * sgn.x, (1.0 - h) * sgn.y));
         }
     } else {
-        return tinted(texture(tex, v_texcoord));
+        return tinted(texture(tex, safeUV));
     }
 
     float strength = clamp(liquidStrength, 0.0, 1.0);
@@ -124,14 +131,14 @@ vec4 liquidEffect() {
     float disperse = clamp(liquidDispersion, 0.0, 0.5) * strength;
     vec4  c;
     if (disperse <= 1e-3 || dot(disp, disp) < 0.25)
-        c = texture(tex, refractedUV(disp, dx, dy));
+        c = texture(tex, refractedUV(baseUV, disp, dx, dy, uvMin, uvMax));
     else {
         // 5-tap energy-conserving spectral dispersion (blue refracts more than red).
-        vec3 s0       = texture(tex, refractedUV(disp * (1.0 - disperse), dx, dy)).rgb;
-        vec3 s1       = texture(tex, refractedUV(disp * (1.0 - 0.5 * disperse), dx, dy)).rgb;
-        vec4 s2       = texture(tex, refractedUV(disp, dx, dy));
-        vec3 s3       = texture(tex, refractedUV(disp * (1.0 + 0.5 * disperse), dx, dy)).rgb;
-        vec3 s4       = texture(tex, refractedUV(disp * (1.0 + disperse), dx, dy)).rgb;
+        vec3 s0       = texture(tex, refractedUV(baseUV, disp * (1.0 - disperse), dx, dy, uvMin, uvMax)).rgb;
+        vec3 s1       = texture(tex, refractedUV(baseUV, disp * (1.0 - 0.5 * disperse), dx, dy, uvMin, uvMax)).rgb;
+        vec4 s2       = texture(tex, refractedUV(baseUV, disp, dx, dy, uvMin, uvMax));
+        vec3 s3       = texture(tex, refractedUV(baseUV, disp * (1.0 + 0.5 * disperse), dx, dy, uvMin, uvMax)).rgb;
+        vec3 s4       = texture(tex, refractedUV(baseUV, disp * (1.0 + disperse), dx, dy, uvMin, uvMax)).rgb;
         vec3 spectral = vec3(
             0.50 * (s0.r + s1.r),
             0.25 * s1.g + 0.50 * s2.g + 0.25 * s3.g,
