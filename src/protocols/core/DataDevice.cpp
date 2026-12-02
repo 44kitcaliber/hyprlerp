@@ -1,5 +1,7 @@
 #include "DataDevice.hpp"
 #include <algorithm>
+#include <array>
+#include <bit>
 #include "../../managers/SeatManager.hpp"
 #include "../../pointer/PointerManager.hpp"
 #include "../../managers/eventLoop/EventLoopManager.hpp"
@@ -31,9 +33,16 @@ static std::optional<Vector2D> dndSurfaceOrigin(const SP<CWLSurfaceResource>& re
     return WINDOW ? WINDOW->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_CURRENT) : BOX->pos();
 }
 
+static constexpr uint32_t DND_ACTIONS = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY | WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE | WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK;
+
 CWLDataOfferResource::CWLDataOfferResource(SP<CWlDataOffer> resource_, SP<IDataSource> source_) : m_source(source_), m_resource(resource_) {
     if UNLIKELY (!good())
         return;
+
+    m_legacy = m_resource->version() < 3;
+
+    if (m_source)
+        m_sourceDestroy = m_source->m_events.destroy.listen([this] { m_dead = true; });
 
     m_resource->setDestroy([this](CWlDataOffer* r) { PROTO::data->destroyResource(this); });
     m_resource->setOnDestroy([this](CWlDataOffer* r) { PROTO::data->destroyResource(this); });
@@ -51,8 +60,8 @@ CWLDataOfferResource::CWLDataOfferResource(SP<CWlDataOffer> resource_, SP<IDataS
 
         LOG(Log::DEBUG, "Offer {:x} accepts data from source {:x} with mime {}", (uintptr_t)this, (uintptr_t)m_source.get(), mime ? mime : "null");
 
-        m_source->accepted(mime ? mime : "");
-        m_accepted = mime;
+        m_accepted = mime && std::ranges::contains(m_source->mimes(), mime);
+        m_source->accepted(m_accepted ? mime : "");
     });
 
     m_resource->setReceive([this](CWlDataOffer* r, const char* mime, int fd) {
@@ -75,27 +84,76 @@ CWLDataOfferResource::CWLDataOfferResource(SP<CWlDataOffer> resource_, SP<IDataS
         }
 
         m_source->send(mime ? mime : "", std::move(sendFd));
+    });
 
-        m_recvd = true;
+    m_resource->setSetActions([this](CWlDataOffer* r, uint32_t actions, uint32_t preferred) {
+        if (m_dead || !m_source)
+            return;
+        if (!m_source->hasDnd()) {
+            r->error(WL_DATA_OFFER_ERROR_INVALID_OFFER, "set_actions is only valid for drag-and-drop offers");
+            return;
+        }
+        if (actions & ~DND_ACTIONS) {
+            r->error(WL_DATA_OFFER_ERROR_INVALID_ACTION_MASK, "Invalid drag-and-drop action mask");
+            return;
+        }
+        if (preferred && (!std::has_single_bit(preferred) || !(preferred & actions))) {
+            r->error(WL_DATA_OFFER_ERROR_INVALID_ACTION, "Preferred action must be a single supported action");
+            return;
+        }
+        if (m_dropped && !m_inAsk)
+            return;
+        if (m_inAsk && preferred && !(preferred & m_source->actions())) {
+            r->error(WL_DATA_OFFER_ERROR_INVALID_ACTION, "Final action is not supported by the source");
+            return;
+        }
 
-        // if (source->hasDnd())
-        //     PROTO::data->completeDrag();
+        m_destinationActions = actions;
+        m_preferredAction    = preferred;
+        updateAction();
     });
 
     m_resource->setFinish([this](CWlDataOffer* r) {
+        if (m_dead || !m_source)
+            return;
+        if (!m_source->hasDnd() || !m_dropped || !m_accepted || m_action == WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE || m_action == WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK) {
+            r->error(WL_DATA_OFFER_ERROR_INVALID_FINISH, "Offer cannot be finished before an accepted drop and a final action");
+            return;
+        }
+
+        if (m_inAsk)
+            m_source->sendDndAction(m_action);
         m_dead = true;
-        if (!m_source || !m_recvd || !m_accepted)
-            PROTO::data->abortDrag();
-        else
-            PROTO::data->completeDrag();
+        m_source->sendDndFinished();
     });
 }
 
-CWLDataOfferResource::~CWLDataOfferResource() {
-    if (!m_source || !m_source->hasDnd() || m_dead)
+void CWLDataOfferResource::updateAction() {
+    if (!m_source || m_dead || !m_source->hasDnd())
         return;
 
-    m_source->sendDndFinished();
+    const auto       DESTINATION_ACTIONS = m_resource->version() >= 3 ? m_destinationActions : sc<uint32_t>(WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+    const auto       AVAILABLE           = m_source->actions() & DESTINATION_ACTIONS;
+    const std::array PRIORITY            = {
+        sc<wl_data_device_manager_dnd_action>(m_preferredAction),
+        WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY,
+        WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE,
+        WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK,
+    };
+    const auto SELECTED = std::ranges::find_if(PRIORITY, [AVAILABLE](auto candidate) { return AVAILABLE & candidate; });
+    const auto ACTION   = SELECTED == PRIORITY.end() ? WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE : *SELECTED;
+
+    if (ACTION == m_action)
+        return;
+
+    m_action = ACTION;
+    // ASK sends the final source action in finish
+    if (m_inAsk)
+        return;
+
+    m_source->sendDndAction(m_action);
+    if (m_resource->version() >= 3)
+        m_resource->sendAction(m_action);
 }
 
 bool CWLDataOfferResource::good() {
@@ -106,18 +164,10 @@ void CWLDataOfferResource::sendData() {
     if (!m_source)
         return;
 
-    const auto SOURCEACTIONS = m_source->actions();
-
-    if (m_resource->version() >= 3 && SOURCEACTIONS > 0) {
-        m_resource->sendSourceActions(SOURCEACTIONS);
-        if (SOURCEACTIONS & WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE)
-            m_resource->sendAction(WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE);
-        else if (SOURCEACTIONS & WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY)
-            m_resource->sendAction(WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
-        else {
-            LOG(Log::ERR, "Client bug? dnd source has no action move or copy. Sending move, f this.");
-            m_resource->sendAction(WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE);
-        }
+    if (m_source->hasDnd()) {
+        if (m_resource->version() >= 3)
+            m_resource->sendSourceActions(m_source->actions());
+        updateAction();
     }
 
     for (auto const& m : m_source->mimes()) {
@@ -162,7 +212,12 @@ CWLDataSourceResource::CWLDataSourceResource(SP<CWlDataSource> resource_, SP<CWL
     m_resource->setOffer([this](CWlDataSource* r, const char* mime) { m_mimeTypes.emplace_back(mime); });
     m_resource->setSetActions([this](CWlDataSource* r, uint32_t a) {
         LOG(Log::DEBUG, "DataSource {:x} actions {}", (uintptr_t)this, a);
+        if (a & ~DND_ACTIONS || m_actionsSet || used()) {
+            r->error(WL_DATA_SOURCE_ERROR_INVALID_ACTION_MASK, "Actions must be valid and set once before start_drag");
+            return;
+        }
         m_supportedActions = a;
+        m_actionsSet       = true;
     });
 }
 
@@ -243,7 +298,7 @@ void CWLDataSourceResource::sendDndAction(wl_data_device_manager_dnd_action a) {
 }
 
 uint32_t CWLDataSourceResource::actions() {
-    return m_supportedActions;
+    return m_resource->version() < 3 ? sc<uint32_t>(WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY) : m_supportedActions;
 }
 
 eDataSourceType CWLDataSourceResource::type() {
@@ -260,7 +315,24 @@ CWLDataDeviceResource::CWLDataDeviceResource(SP<CWlDataDevice> resource_) : m_re
     m_client = m_resource->client();
 
     m_resource->setSetSelection([](CWlDataDevice* r, wl_resource* sourceR, uint32_t serial) {
-        auto source = sourceR ? CWLDataSourceResource::fromResource(sourceR) : CSharedPointer<CWLDataSourceResource>{};
+        auto       source  = sourceR ? CWLDataSourceResource::fromResource(sourceR) : CSharedPointer<CWLDataSourceResource>{};
+        const auto SEATRES = g_pSeatManager->seatResourceForClient(r->client());
+
+        if (!SEATRES || !g_pSeatManager->serialValid(SEATRES, serial, false)) {
+            LOG(Log::DEBUG, "Rejecting wl_data_device.set_selection with invalid serial {}", serial);
+            if (source)
+                source->cancelled();
+            return;
+        }
+
+        if (!g_pSeatManager->m_selection.currentSelection.expired() && g_pSeatManager->m_selection.selectionSerial.has_value() &&
+            sc<uint32_t>(serial - *g_pSeatManager->m_selection.selectionSerial) > UINT32_MAX / 2) {
+            LOG(Log::DEBUG, "Rejecting wl_data_device.set_selection with superseded serial {} < {}", serial, *g_pSeatManager->m_selection.selectionSerial);
+            if (source)
+                source->cancelled();
+            return;
+        }
+
         if (!source) {
             LOG(Log::DEBUG, "Reset selection received");
             g_pSeatManager->setCurrentSelection(nullptr);
@@ -273,12 +345,24 @@ CWLDataDeviceResource::CWLDataDeviceResource(SP<CWlDataDevice> resource_) : m_re
         source->markUsed();
 
         g_pSeatManager->setCurrentSelection(source);
+        g_pSeatManager->m_selection.selectionSerial = serial;
     });
 
     m_resource->setStartDrag([](CWlDataDevice* r, wl_resource* sourceR, wl_resource* origin, wl_resource* icon, uint32_t serial) {
         auto source = sourceR ? CWLDataSourceResource::fromResource(sourceR) : CSharedPointer<CWLDataSourceResource>{};
         if (!source) {
             LOG(Log::ERR, "No source in drag");
+            return;
+        }
+
+        const auto SEATRES = g_pSeatManager->seatResourceForClient(r->client());
+        const auto ORIGIN  = origin ? CWLSurfaceResource::fromResource(origin) : nullptr;
+        const bool FOCUSED = (g_pSeatManager->m_state.pointerFocusResource && g_pSeatManager->m_state.pointerFocusResource->client() == r->client()) ||
+            (g_pSeatManager->m_state.touchFocusResource && g_pSeatManager->m_state.touchFocusResource->client() == r->client());
+
+        if (!SEATRES || !g_pSeatManager->serialValid(SEATRES, serial, false) || !ORIGIN || ORIGIN->client() != r->client() || !FOCUSED) {
+            LOG(Log::DEBUG, "Rejecting wl_data_device.start_drag with invalid serial {}, origin, or focus", serial);
+            source->cancelled();
             return;
         }
 
@@ -289,7 +373,7 @@ CWLDataDeviceResource::CWLDataDeviceResource(SP<CWlDataDevice> resource_) : m_re
 
         source->m_dnd = true;
 
-        PROTO::data->initiateDrag(source, icon ? CWLSurfaceResource::fromResource(icon) : nullptr, CWLSurfaceResource::fromResource(origin));
+        PROTO::data->initiateDrag(source, icon ? CWLSurfaceResource::fromResource(icon) : nullptr, ORIGIN);
     });
 }
 
@@ -437,6 +521,20 @@ void CWLDataDeviceProtocol::destroyResource(CWLDataSourceResource* resource) {
 }
 
 void CWLDataDeviceProtocol::destroyResource(CWLDataOfferResource* resource) {
+    // refocusing below can destroy the offer
+    const auto OFFER = resource->m_self.lock();
+    if (OFFER && !OFFER->m_dead) {
+        if (OFFER->m_dropped) {
+            OFFER->m_dead = true;
+            if (OFFER->m_source) {
+                if (OFFER->m_legacy)
+                    OFFER->m_source->sendDndFinished();
+                else
+                    OFFER->m_source->cancelled();
+            }
+        } else if (m_dnd.currentOffer == OFFER)
+            abortDrag();
+    }
     std::erase_if(m_offers, [&](const auto& other) { return other.get() == resource; });
 }
 
@@ -559,12 +657,6 @@ void CWLDataDeviceProtocol::onKeyboardFocus() {
 }
 
 void CWLDataDeviceProtocol::onDndPointerFocus() {
-    for (auto const& o : m_offers) {
-        if (o->m_source && !o->m_source->hasDnd())
-            continue;
-        o->m_dead = true;
-    }
-
     updateDrag();
 }
 
@@ -673,6 +765,14 @@ void CWLDataDeviceProtocol::updateDrag() {
     if (m_dnd.focusedDevice)
         m_dnd.focusedDevice->sendLeave();
 
+    m_dnd.focusedDevice.reset();
+    if (m_dnd.currentOffer) {
+        if (m_dnd.currentOffer->m_action != WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE)
+            m_dnd.currentSource->sendDndAction(WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE);
+        m_dnd.currentOffer->m_dead = true;
+        m_dnd.currentOffer.reset();
+    }
+
     auto surface = g_pSeatManager->m_state.dndPointerFocus.lock();
     if (!surface)
         return;
@@ -692,9 +792,9 @@ void CWLDataDeviceProtocol::updateDrag() {
             m_offers.pop_back();
             return;
         }
-        OFFER->m_source = m_dnd.currentSource;
-        OFFER->m_self   = OFFER;
-        offer           = OFFER;
+        OFFER->m_self      = OFFER;
+        m_dnd.currentOffer = OFFER;
+        offer              = OFFER;
     }
 #ifndef NO_XWAYLAND
     else if (const auto X11 = m_dnd.focusedDevice->getX11(); X11)
@@ -715,70 +815,46 @@ void CWLDataDeviceProtocol::updateDrag() {
     m_dnd.focusedDevice->sendEnter(wl_display_next_serial(g_pCompositor->m_wlDisplay), surface, surface->m_current.size / 2.F, offer);
 }
 
-void CWLDataDeviceProtocol::cleanupDndState(bool resetDevice, bool resetSource, bool simulateInput) {
-    m_dnd.dndSurface.reset();
-    m_dnd.dndSurfaceCommit.reset();
-    m_dnd.dndSurfaceDestroy.reset();
-    m_dnd.mouseButton.reset();
-    m_dnd.mouseMove.reset();
-    m_dnd.touchUp.reset();
-    m_dnd.touchMove.reset();
-    m_dnd.touchPos.reset();
-    m_dnd.tabletTip.reset();
+void CWLDataDeviceProtocol::cleanupDndState() {
+    if (m_dnd.overriddenCursor)
+        Pointer::Cursor::overrideController->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_DND);
 
-    if (resetDevice)
-        m_dnd.focusedDevice.reset();
-    if (resetSource)
-        m_dnd.currentSource.reset();
+    m_dnd = {};
 
-    if (simulateInput) {
-        g_pInputManager->simulateMouseMovement();
-        g_pSeatManager->resendEnterEvents();
-    }
+    g_pInputManager->simulateMouseMovement();
+    g_pSeatManager->resendEnterEvents();
 }
 
 void CWLDataDeviceProtocol::dropDrag() {
-    if (!m_dnd.focusedDevice || !m_dnd.currentSource) {
+    if (!canDrop()) {
         if (m_dnd.currentSource)
             abortDrag();
         return;
     }
 
-    if (!wasDragSuccessful()) {
-        abortDrag();
-        return;
+    if (m_dnd.currentOffer) {
+        m_dnd.currentOffer->m_dropped = true;
+        m_dnd.currentOffer->m_inAsk   = m_dnd.currentOffer->m_action == WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK;
     }
-
+    // The protocol doesn't specify the order, but Weston, KWin and wlroots all send drop first.
+    // Chromium relies on this: dnd_drop_performed clears its drop target, losing same-client drops if sent first.
     m_dnd.focusedDevice->sendDrop();
-
-#ifndef NO_XWAYLAND
-    if (m_dnd.focusedDevice->getX11()) {
-        m_dnd.focusedDevice->sendLeave();
-        if (m_dnd.overriddenCursor)
-            Pointer::Cursor::overrideController->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_DND);
-        m_dnd.overriddenCursor = false;
-        cleanupDndState(true, true, true);
-        return;
-    }
-#endif
+    m_dnd.currentSource->sendDndDropPerformed();
 
     m_dnd.focusedDevice->sendLeave();
-    if (m_dnd.overriddenCursor)
-        Pointer::Cursor::overrideController->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_DND);
-    m_dnd.overriddenCursor = false;
-    cleanupDndState(false, false, false);
+    // end the input drag, the offer can still be used after drop
+    cleanupDndState();
 }
 
-bool CWLDataDeviceProtocol::wasDragSuccessful() {
-    if (!m_dnd.currentSource)
+bool CWLDataDeviceProtocol::canDrop() {
+    if (!m_dnd.currentSource || !m_dnd.focusedDevice)
         return false;
 
-    for (auto const& o : m_offers) {
-        if (o->m_dead || o->m_source != m_dnd.currentSource)
-            continue;
-
-        if (o->m_recvd || o->m_accepted)
-            return true;
+    if (m_dnd.currentOffer) {
+        if (m_dnd.currentOffer->m_dead)
+            return false;
+        // v1/v2 don't require MIME acceptance before drop
+        return m_dnd.currentOffer->m_action != WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE && (m_dnd.currentOffer->m_resource->version() < 3 || m_dnd.currentOffer->m_accepted);
     }
 
 #ifndef NO_XWAYLAND
@@ -789,25 +865,7 @@ bool CWLDataDeviceProtocol::wasDragSuccessful() {
     return false;
 }
 
-void CWLDataDeviceProtocol::completeDrag() {
-    if (!m_dnd.focusedDevice && !m_dnd.currentSource)
-        return;
-
-    if (m_dnd.currentSource) {
-        m_dnd.currentSource->sendDndDropPerformed();
-        m_dnd.currentSource->sendDndFinished();
-    }
-
-    cleanupDndState(true, true, true);
-}
-
 void CWLDataDeviceProtocol::abortDrag() {
-    cleanupDndState(false, false, false);
-
-    if (m_dnd.overriddenCursor)
-        Pointer::Cursor::overrideController->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_DND);
-    m_dnd.overriddenCursor = false;
-
     if (!m_dnd.focusedDevice && !m_dnd.currentSource)
         return;
 
@@ -819,14 +877,12 @@ void CWLDataDeviceProtocol::abortDrag() {
         m_dnd.focusedDevice->sendLeave();
     }
 
+    if (m_dnd.currentOffer)
+        m_dnd.currentOffer->m_dead = true;
     if (m_dnd.currentSource)
         m_dnd.currentSource->cancelled();
 
-    m_dnd.focusedDevice.reset();
-    m_dnd.currentSource.reset();
-
-    g_pInputManager->simulateMouseMovement();
-    g_pSeatManager->resendEnterEvents();
+    cleanupDndState();
 }
 
 void CWLDataDeviceProtocol::renderDND(Render::CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& when) {

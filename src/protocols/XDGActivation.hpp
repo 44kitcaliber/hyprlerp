@@ -1,27 +1,34 @@
 #pragma once
 
 #include <vector>
+#include <chrono>
 #include <cstdint>
 #include <string>
 #include "WaylandProtocol.hpp"
 #include "xdg-activation-v1.hpp"
 #include "../macros/Class.hpp"
 
+class CWLSurfaceResource;
+
 class CHyprlandActivationToken {
   public:
-    CHyprlandActivationToken(wl_client* client, bool canActivate);
+    CHyprlandActivationToken(wl_client* client, bool canActivate, uint64_t mintedInputGen);
     ~CHyprlandActivationToken();
 
     NON_MOVABLE(CHyprlandActivationToken);
 
-    bool               canActivate() const;
-    const std::string& token() const;
-    wl_client*         client() const;
+    bool                                  canActivate() const;
+    const std::string&                    token() const;
+    wl_client*                            client() const;
+    std::chrono::steady_clock::time_point expiresAt() const;
+    uint64_t                              mintedInputGen() const;
 
   private:
-    std::string m_token;
-    bool        m_canActivate = false;
-    wl_client*  m_client      = nullptr; // READ-ONLY: can be dead
+    std::string                           m_token;
+    bool                                  m_canActivate = false;
+    wl_client*                            m_client      = nullptr; // READ-ONLY: can be dead
+    std::chrono::steady_clock::time_point m_expiresAt;
+    uint64_t                              m_mintedInputGen = 0;
 };
 
 class CXDGActivationToken {
@@ -33,9 +40,11 @@ class CXDGActivationToken {
   private:
     SP<CXdgActivationTokenV1> m_resource;
 
-    uint32_t                  m_serial    = 0;
-    std::string               m_appID     = "";
-    bool                      m_committed = false;
+    uint32_t                  m_serial = 0;
+    std::string               m_appID  = "";
+    WP<CWLSurfaceResource>    m_surface;
+    bool                      m_hasSurface = false;
+    bool                      m_committed  = false;
 
     friend class CXDGActivationProtocol;
 };

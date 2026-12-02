@@ -126,6 +126,9 @@ class CSeatManager {
         WP<CWLSeatResource>    touchFocusResource;
 
         WP<CWLSurfaceResource> dndPointerFocus;
+
+        uint64_t               lastUserInputGen    = 0;
+        wl_client*             lastUserInputClient = nullptr;
     } m_state;
 
     struct SSetCursorEvent {
@@ -144,10 +147,12 @@ class CSeatManager {
     } m_events;
 
     struct {
-        WP<IDataSource>     currentSelection;
-        CHyprSignalListener destroySelection;
-        WP<IDataSource>     currentPrimarySelection;
-        CHyprSignalListener destroyPrimarySelection;
+        WP<IDataSource>         currentSelection;
+        std::optional<uint32_t> selectionSerial;
+        CHyprSignalListener     destroySelection;
+        WP<IDataSource>         currentPrimarySelection;
+        std::optional<uint32_t> primarySelectionSerial;
+        CHyprSignalListener     destroyPrimarySelection;
     } m_selection;
 
     void setCurrentSelection(SP<IDataSource> source);

@@ -113,6 +113,23 @@ CPrimarySelectionDevice::CPrimarySelectionDevice(SP<CZwpPrimarySelectionDeviceV1
 
     m_resource->setSetSelection([](CZwpPrimarySelectionDeviceV1* r, wl_resource* sourceR, uint32_t serial) {
         static auto PPRIMARYSEL = CConfigValue<Config::INTEGER>("misc:middle_click_paste");
+        auto        source      = sourceR ? CPrimarySelectionSource::fromResource(sourceR) : CSharedPointer<CPrimarySelectionSource>{};
+        const auto  SEATRES     = g_pSeatManager->seatResourceForClient(r->client());
+
+        if (!SEATRES || !g_pSeatManager->serialValid(SEATRES, serial, false)) {
+            LOG(Log::DEBUG, "Rejecting primary_selection.set_selection with invalid serial {}", serial);
+            if (source)
+                source->cancelled();
+            return;
+        }
+
+        if (!g_pSeatManager->m_selection.currentPrimarySelection.expired() && g_pSeatManager->m_selection.primarySelectionSerial.has_value() &&
+            sc<uint32_t>(serial - *g_pSeatManager->m_selection.primarySelectionSerial) > UINT32_MAX / 2) {
+            LOG(Log::DEBUG, "Rejecting primary_selection.set_selection with superseded serial {} < {}", serial, *g_pSeatManager->m_selection.primarySelectionSerial);
+            if (source)
+                source->cancelled();
+            return;
+        }
 
         if (!*PPRIMARYSEL) {
             LOG(Log::DEBUG, "Ignoring primary selection: disabled in config");
@@ -120,7 +137,6 @@ CPrimarySelectionDevice::CPrimarySelectionDevice(SP<CZwpPrimarySelectionDeviceV1
             return;
         }
 
-        auto source = sourceR ? CPrimarySelectionSource::fromResource(sourceR) : CSharedPointer<CPrimarySelectionSource>{};
         if (!source) {
             LOG(Log::DEBUG, "wlr reset selection received");
             g_pSeatManager->setCurrentPrimarySelection(nullptr);
@@ -134,6 +150,7 @@ CPrimarySelectionDevice::CPrimarySelectionDevice(SP<CZwpPrimarySelectionDeviceV1
 
         LOG(Log::DEBUG, "wlr manager requests selection to {:x}", (uintptr_t)source.get());
         g_pSeatManager->setCurrentPrimarySelection(source);
+        g_pSeatManager->m_selection.primarySelectionSerial = serial;
     });
 }
 

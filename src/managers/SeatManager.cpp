@@ -315,6 +315,11 @@ void CSeatManager::sendKeyboardKey(uint32_t timeMs, uint32_t key, wl_keyboard_ke
     if (!m_state.keyboardFocusResource)
         return;
 
+    if (state_ == WL_KEYBOARD_KEY_STATE_PRESSED) {
+        m_state.lastUserInputGen++;
+        m_state.lastUserInputClient = m_state.keyboardFocusResource->client();
+    }
+
     for (auto const& s : m_seatResources) {
         if (s->resource->client() != m_state.keyboardFocusResource->client())
             continue;
@@ -441,6 +446,11 @@ void CSeatManager::sendPointerButton(uint32_t timeMs, uint32_t key, wl_pointer_b
     if (!m_state.pointerFocusResource || (PROTO::data && PROTO::data->dndActive()))
         return;
 
+    if (state_ == WL_POINTER_BUTTON_STATE_PRESSED) {
+        m_state.lastUserInputGen++;
+        m_state.lastUserInputClient = m_state.pointerFocusResource->client();
+    }
+
     for (auto const& s : m_seatResources) {
         if (s->resource->client() != m_state.pointerFocusResource->client())
             continue;
@@ -513,6 +523,9 @@ void CSeatManager::sendTouchDown(SP<CWLSurfaceResource> surf, uint32_t timeMs, i
     m_state.touchFocus = surf;
 
     auto client = surf->client();
+    m_state.lastUserInputGen++;
+    m_state.lastUserInputClient = client;
+
     for (auto const& r : m_seatResources | std::views::reverse) {
         if (r->resource->client() != client)
             continue;
@@ -717,6 +730,7 @@ void CSeatManager::setCurrentSelection(SP<IDataSource> source) {
     }
 
     m_selection.currentSelection = source;
+    m_selection.selectionSerial.reset();
 
     if (source) {
         m_selection.destroySelection = source->m_events.destroy.listen([this] { setCurrentSelection(nullptr); });
@@ -746,6 +760,7 @@ void CSeatManager::setCurrentPrimarySelection(SP<IDataSource> source) {
     }
 
     m_selection.currentPrimarySelection = source;
+    m_selection.primarySelectionSerial.reset();
 
     if (source) {
         m_selection.destroyPrimarySelection = source->m_events.destroy.listen([this] { setCurrentPrimarySelection(nullptr); });
