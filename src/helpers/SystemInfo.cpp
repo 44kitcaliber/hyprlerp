@@ -170,9 +170,6 @@ std::string SystemInfo::getSystemInfo() {
     result += std::format("Node name: {}\n", unameInfo.nodename);
     result += std::format("Release: {}\n", unameInfo.release);
     result += std::format("Version: {}\n", unameInfo.version);
-    result += "\n";
-    result += getBuiltSystemLibraryNames();
-    result += "\n";
 
     result += "\n\n";
 

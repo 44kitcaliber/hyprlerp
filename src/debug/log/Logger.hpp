@@ -9,7 +9,8 @@
 
 #define LOG(level, fmt, ...)                                                                                                                                                       \
     do {                                                                                                                                                                           \
-        Log::logger->log(level, Log::logFnName(), fmt __VA_OPT__(, ) __VA_ARGS__);                                                                                                 \
+        if (Log::logger->isEnabled(level))                                                                                                                                         \
+            Log::logger->log(level, Log::logFnName(), fmt __VA_OPT__(, ) __VA_ARGS__);                                                                                             \
     } while (0)
 
 namespace Log {
@@ -36,6 +37,12 @@ namespace Log {
 
         void initIS(const std::string_view& IS);
         void initCallbacks();
+
+        bool isEnabled(Hyprutils::CLI::eLogLevel level) const {
+            if (!m_logsEnabled)
+                return false;
+            return level != Hyprutils::CLI::LOG_TRACE || m_isTrace;
+        }
 
         void log(Hyprutils::CLI::eLogLevel level, const std::string_view& str);
         void log(Hyprutils::CLI::eLogLevel level, const std::string_view loc, const std::string_view str);

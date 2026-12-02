@@ -10,6 +10,7 @@
 #include "../config/ConfigValue.hpp"
 #include "../i18n/Engine.hpp"
 #include "../event/EventBus.hpp"
+#include "../ipc/s2/S2.hpp"
 #include "../workspace/query/Query.hpp"
 
 using namespace Hyprutils::OS;
@@ -17,11 +18,6 @@ using namespace Hyprutils::OS;
 static constexpr auto TIMER_TIMEOUT = std::chrono::milliseconds(1500);
 
 CANRManager::CANRManager() {
-    if (!NFsUtils::executableExistsInPath("hyprland-dialog")) {
-        LOG(Log::ERR, "hyprland-dialog missing from PATH, cannot start ANRManager");
-        return;
-    }
-
     m_timer = makeShared<CEventLoopTimer>(TIMER_TIMEOUT, [this](SP<CEventLoopTimer> self, void* data) { onTick(); }, this);
     g_pEventLoopManager->addTimer(m_timer);
 
@@ -61,6 +57,12 @@ CANRManager::CANRManager() {
         // Kill the dialog and act as if we got a pong. If this client has more
         // windows, the dialog can reappear after they miss enough pings again.
         DATA->killDialog();
+        if (DATA->emittedUnresponsive) {
+            DATA->emittedUnresponsive = false;
+            if (IPC::Socket2::sock())
+                IPC::Socket2::sock()->postEvent({"windowresponsive", std::format("{},{}", DATA->lastUnresponsiveAddr, DATA->pid)});
+            DATA->lastUnresponsiveAddr.clear();
+        }
         DATA->missedResponses = 0;
         DATA->dialogSaidWait  = false;
         std::erase_if(DATA->windows, [&window](const auto& data) { return !data.window || data.window == window; });
@@ -75,11 +77,6 @@ CANRManager::CANRManager() {
 void CANRManager::onTick() {
     static auto PENABLEANR    = CConfigValue<Config::INTEGER>("misc:enable_anr_dialog");
     static auto PANRTHRESHOLD = CConfigValue<Config::INTEGER>("misc:anr_missed_pings");
-
-    if (!*PENABLEANR) {
-        m_timer->updateTimeout(TIMER_TIMEOUT * 10);
-        return;
-    }
 
     for (auto& data : m_data) {
         PHLWINDOW firstWindow;
@@ -100,19 +97,25 @@ void CANRManager::onTick() {
             continue;
 
         if (data->missedResponses >= *PANRTHRESHOLD) {
-            if (!data->isRunning() && !data->dialogSaidWait) {
-                data->runDialog(firstWindow->metadata().title(), firstWindow->metadata().appID(), data->pid);
+            if (!data->emittedUnresponsive) {
+                data->emittedUnresponsive  = true;
+                data->lastUnresponsiveAddr = std::format("{:x}", rc<uintptr_t>(firstWindow.get()));
+
+                if (IPC::Socket2::sock())
+                    IPC::Socket2::sock()->postEvent(
+                        {"windowunresponsive",
+                         std::format("{},{},{},{}", data->lastUnresponsiveAddr, data->pid, firstWindow->metadata().appID(), firstWindow->metadata().title())});
 
                 for (const auto& w : Desktop::windowState()->windows()) {
-                    if (!w->mapped())
-                        continue;
-
-                    if (!data->fitsWindow(w))
+                    if (!w->mapped() || !data->fitsWindow(w))
                         continue;
 
                     w->presentation().setNotResponding(true);
                 }
             }
+
+            if (*PENABLEANR && !data->isRunning() && !data->dialogSaidWait && NFsUtils::executableExistsInPath("hyprland-dialog"))
+                data->runDialog(firstWindow->metadata().title(), firstWindow->metadata().appID(), data->pid);
         } else if (data->isRunning())
             data->killDialog();
 
@@ -140,6 +143,20 @@ void CANRManager::onResponse(SP<CANRManager::SANRData> data) {
     data->missedResponses = 0;
     if (data->isRunning())
         data->killDialog();
+
+    if (data->emittedUnresponsive) {
+        data->emittedUnresponsive = false;
+        if (IPC::Socket2::sock())
+            IPC::Socket2::sock()->postEvent({"windowresponsive", std::format("{},{}", data->lastUnresponsiveAddr, data->pid)});
+        data->lastUnresponsiveAddr.clear();
+
+        for (const auto& w : Desktop::windowState()->windows()) {
+            if (!w->mapped() || !data->fitsWindow(w))
+                continue;
+
+            w->presentation().setNotResponding(false);
+        }
+    }
 }
 
 bool CANRManager::isNotResponding(PHLWINDOW pWindow) {

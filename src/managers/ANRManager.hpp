@@ -39,7 +39,9 @@ class CANRManager {
         std::vector<SWindowData>        windows;
         int                             missedResponses = 0;
 
-        bool                            dialogSaidWait = false;
+        bool                            dialogSaidWait      = false;
+        bool                            emittedUnresponsive = false;
+        std::string                     lastUnresponsiveAddr;
         SP<CAsyncDialogBox>             dialogBox;
 
         void                            runDialog(const std::string& appName, const std::string appClass, pid_t dialogWmPID);
