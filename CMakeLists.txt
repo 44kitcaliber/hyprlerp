@@ -406,6 +406,11 @@ else()
   target_link_libraries(hyprland_lib PUBLIC PkgConfig::xdeps)
 endif()
 
+set(PKGCONFIG_LUA_DEPENDENCY "")
+if(LUA_MODULE_NAME)
+  set(PKGCONFIG_LUA_DEPENDENCY ", ${LUA_MODULE_NAME}")
+endif()
+
 configure_file(hyprland.pc.in hyprland.pc @ONLY)
 
 if(NO_SYSTEMD)
