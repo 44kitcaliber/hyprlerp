@@ -119,9 +119,13 @@ uint64_t Render::GL::liquidMaskBuildCount() {
     return g_liquidMaskBuilds;
 }
 
-static bool matches(const SLiquidMaskCache& cache, const CBox& box, float maxDistance, float alphaThreshold, float coverageAlpha, uint64_t commitRev,
-                    const std::array<float, 4>& liquidKey) {
+static bool matches(const SLiquidMaskCache& cache, const CBox& box, const Vector2D& maskSize, float maxDistance, float alphaThreshold, float coverageAlpha, uint64_t commitRev,
+                    const std::array<float, 4>& liquidKey, bool matchOrigin) {
     if (!cache.valid || !cache.finalFB || !cache.finalFB->isAllocated() || cache.commitRevision != commitRev)
+        return false;
+    if (std::abs(cache.finalFB->m_size.x - maskSize.x) >= 0.5 || std::abs(cache.finalFB->m_size.y - maskSize.y) >= 0.5)
+        return false;
+    if (matchOrigin && (std::abs(cache.renderBox.x - box.x) >= 0.01 || std::abs(cache.renderBox.y - box.y) >= 0.01))
         return false;
     if (std::abs(cache.renderBox.width - box.width) >= 0.01 || std::abs(cache.renderBox.height - box.height) >= 0.01 || std::abs(cache.maxDistance - maxDistance) >= 1e-4F ||
         std::abs(cache.alphaThreshold - alphaThreshold) >= 1e-5F || std::abs(cache.coverageAlpha - coverageAlpha) >= 1e-5F)
@@ -134,11 +138,15 @@ static bool matches(const SLiquidMaskCache& cache, const CBox& box, float maxDis
 }
 
 bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cache, SP<ITexture> surfaceTex, const CBox& box, float maxDistance, float alphaThreshold,
-                                    float coverageAlpha, uint64_t commitRev, const std::array<float, 4>& liquidKey) {
+                                    float coverageAlpha, uint64_t commitRev, const std::array<float, 4>& liquidKey, const CBox& surfaceBox) {
     if (!impl.m_exts.EXT_color_buffer_half_float || !surfaceTex || !surfaceTex->ok() || surfaceTex->m_type == TEXTURE_EXTERNAL || box.width < 1.0 || box.height < 1.0) {
         cache.valid = false;
         return false;
     }
+
+    const CBox& texBox    = (surfaceBox.width >= 1.0 && surfaceBox.height >= 1.0) ? surfaceBox : box;
+    const bool  isSubRect = std::abs(texBox.x - box.x) >= 0.01 || std::abs(texBox.y - box.y) >= 0.01 || std::abs(texBox.width - box.width) >= 0.01 ||
+        std::abs(texBox.height - box.height) >= 0.01;
 
     const auto geom  = computeLiquidSdfGeometry(box);
     const int  maskW = sc<int>(geom.maskSize.x);
@@ -148,7 +156,7 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
         return false;
     }
 
-    if (matches(cache, box, maxDistance, alphaThreshold, coverageAlpha, commitRev, liquidKey)) {
+    if (matches(cache, box, geom.maskSize, maxDistance, alphaThreshold, coverageAlpha, commitRev, liquidKey, isSubRect)) {
         cache.renderBox = box;
         cache.sdfRect   = geom.sdfRect;
         return true;
@@ -217,7 +225,8 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
     auto maskShader = impl.useShader(impl.getShaderVariant(SH_FRAG_LIQUIDMASK));
     maskShader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, proj.getMatrix());
     maskShader->setUniformInt(SHADER_TEX, 0);
-    maskShader->setUniformFloat2(SHADER_LIQUID_UV_PER_TEXEL, geom.texelPx / sc<float>(box.width), geom.texelPx / sc<float>(box.height));
+    maskShader->setUniformFloat2(SHADER_LIQUID_UV_ORIGIN, sc<float>((box.x - texBox.x) / texBox.width), sc<float>((box.y - texBox.y) / texBox.height));
+    maskShader->setUniformFloat2(SHADER_LIQUID_UV_PER_TEXEL, geom.texelPx / sc<float>(texBox.width), geom.texelPx / sc<float>(texBox.height));
     maskShader->setUniformFloat(SHADER_LIQUID_MASK_PADDING, sc<float>(LIQUID_SDF_PADDING));
     maskShader->setUniformFloat(SHADER_LIQUID_ALPHA_THRESHOLD, std::clamp(alphaThreshold, 0.0F, 1.0F));
     maskShader->setUniformFloat(SHADER_LIQUID_COVERAGE_ALPHA, coverageAlpha);
@@ -360,7 +369,7 @@ void CLiquidBlurMaterial::prepare(CRenderContext& /*ctx*/, const SBlurMaterialCo
     const float                  maxDistance    = liquidMaxDistance(effBezel);
 
     buildLiquidSdfMask(m_impl, *context.blurContext.liquidMaskCache, context.blurContext.liquidSurfaceTex, context.blurContext.liquidBox, maxDistance, alphaThreshold,
-                       coverageAlpha, context.blurContext.liquidCommitRev, liquidKey);
+                       coverageAlpha, context.blurContext.liquidCommitRev, liquidKey, context.blurContext.liquidSurfaceBox);
 }
 
 void CLiquidBlurMaterial::bindFinish(CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context) const {

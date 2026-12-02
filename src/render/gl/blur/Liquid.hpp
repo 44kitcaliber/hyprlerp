@@ -28,7 +28,7 @@ namespace Render::GL {
     uint64_t           liquidMaskBuildCount();
 
     bool buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cache, SP<ITexture> surfaceTex, const CBox& box, float maxDistance, float alphaThreshold, float coverageAlpha,
-                            uint64_t commitRev, const std::array<float, 4>& liquidKey = {0.F, 0.F, 0.F, 0.F});
+                            uint64_t commitRev, const std::array<float, 4>& liquidKey = {0.F, 0.F, 0.F, 0.F}, const CBox& surfaceBox = {});
 
     class CLiquidBlurMaterial final : public IGLBlurMaterial {
       public:

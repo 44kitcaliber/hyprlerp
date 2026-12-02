@@ -2,6 +2,8 @@
 #include "SceneResources.hpp"
 #include "Renderer.hpp"
 #include "../layout/LayoutManager.hpp"
+#include "../desktop/view/LayerSurface.hpp"
+#include "../desktop/rule/layerRule/LayerRuleApplicator.hpp"
 #include "../desktop/view/window/Window.hpp"
 #include "../desktop/view/window/WindowEffectsController.hpp"
 #include "../desktop/view/window/WindowPresentation.hpp"
@@ -483,6 +485,45 @@ void IElementRenderer::preDrawSurface(CRenderContext& ctx, WP<CSurfacePassElemen
     m_renderData.currentWindow.reset();
 }
 
+namespace {
+    constexpr float LIQUID_INPUT_ROI_PAD_LOGICAL = 24.F;
+
+    // Intersect a full-screen Liquid Glass layer's blur/SDF bounds with its Wayland input region.
+    // Returns false when the clipped damage region is empty and the blur pass can be skipped.
+    bool clipLiquidToInputRegion(const CTexPassElement::SRenderData& data, SRenderModifData& renderModif, const CBox& surfaceBox, CRegion& inverseOpaque, CBox& liquidBox) {
+        const auto ls = data.currentLS.lock();
+        if (!ls || !ls->m_ruleApplicator->blurInputRegion().valueOrDefault())
+            return true;
+
+        const auto& surface = data.surface;
+        if (!surface || surface->m_current.size.x <= 0 || surface->m_current.size.y <= 0 || surface->m_current.inputIsInfinite)
+            return true;
+
+        if (!surface->m_current.input.empty()) {
+            CRegion roi = surface->m_current.input;
+            roi.expand(LIQUID_INPUT_ROI_PAD_LOGICAL);
+            roi.intersect(0, 0, surface->m_current.size.x, surface->m_current.size.y);
+            roi.scale(Vector2D{data.box.width / surface->m_current.size.x, data.box.height / surface->m_current.size.y});
+            roi.translate(data.box.pos());
+            renderModif.applyToRegion(roi);
+
+            inverseOpaque.intersect(roi);
+            CBox roiBox = roi.getExtents().intersection(surfaceBox);
+            if (roiBox.width >= 1.0 && roiBox.height >= 1.0)
+                liquidBox = roiBox;
+        } else if (data.liquidMaskCache && data.liquidMaskCache->valid) {
+            // Keep the last clipped box while click-through layers (e.g. Spotlight) fade out.
+            CBox cachedBox = data.liquidMaskCache->renderBox.intersection(surfaceBox);
+            if (cachedBox.width >= 1.0 && cachedBox.height >= 1.0) {
+                liquidBox = cachedBox;
+                inverseOpaque.intersect(cachedBox);
+            }
+        }
+
+        return !inverseOpaque.empty();
+    }
+}
+
 void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element, const CRegion& damage) {
     auto& m_renderData = ctx.m_data;
     if (!element->m_data.clipBox.empty())
@@ -562,9 +603,18 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
                     };
             }
             CBox liquidBox;
+            CBox liquidSurfaceBox;
             if (element->m_data.liquid) {
-                liquidBox = box;
-                m_renderData.renderModif.applyToBox(liquidBox);
+                liquidSurfaceBox = box;
+                m_renderData.renderModif.applyToBox(liquidSurfaceBox);
+                liquidBox = liquidSurfaceBox;
+
+                if (!clipLiquidToInputRegion(element->m_data, m_renderData.renderModif, liquidSurfaceBox, inverseOpaque, liquidBox)) {
+                    element->m_data.blur = false;
+                    transformClipRegion();
+                    draw(ctx, element, damage);
+                    return;
+                }
             }
             const float BLUR_SCALE    = (!element->m_data.liquid && element->m_data.blurMask > 0.F) ? element->m_data.blurMask : element->m_data.blurStrength;
             const float BLUR_STRENGTH = element->m_data.a * std::clamp(BLUR_SCALE, 0.F, 1.F);
@@ -579,6 +629,7 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
                                                                                  .liquidMaskCache       = element->m_data.liquidMaskCache,
                                                                                  .liquidSurfaceTex      = element->m_data.tex,
                                                                                  .liquidBox             = liquidBox,
+                                                                                 .liquidSurfaceBox      = liquidSurfaceBox,
                                                                                  .liquidIgnoreAlpha     = element->m_data.liquidIgnoreAlpha,
                                                                                  .liquidCommitRev       = element->m_data.liquidCommitRev,
                                                                              });

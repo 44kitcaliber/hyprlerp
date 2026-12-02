@@ -295,6 +295,7 @@ void CShader::getUniformLocations() {
     m_uniformLocations[SHADER_LIQUID_STRENGTH]             = getUniform("liquidStrength");
     m_uniformLocations[SHADER_LIQUID_LIGHT_DIR]            = getUniform("liquidLightDir");
     m_uniformLocations[SHADER_LIQUID_POINTER]              = getUniform("liquidPointer");
+    m_uniformLocations[SHADER_LIQUID_UV_ORIGIN]            = getUniform("uvOrigin");
     m_uniformLocations[SHADER_LIQUID_UV_PER_TEXEL]         = getUniform("uvPerTexel");
     m_uniformLocations[SHADER_LIQUID_MASK_PADDING]         = getUniform("maskPadding");
     m_uniformLocations[SHADER_LIQUID_ALPHA_THRESHOLD]      = getUniform("alphaThreshold");

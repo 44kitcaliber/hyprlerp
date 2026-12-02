@@ -2,6 +2,7 @@
 precision highp float;
 
 uniform sampler2D tex;
+uniform vec2      uvOrigin;
 uniform vec2      uvPerTexel;
 uniform float     maskPadding;
 uniform float     alphaThreshold;
@@ -18,7 +19,7 @@ bool matchesOverKey(vec4 px, vec4 key) {
 }
 
 float sampleCover(vec2 texelPos) {
-    vec2 uv = (texelPos + 0.5 - maskPadding) * uvPerTexel;
+    vec2 uv = uvOrigin + (texelPos + 0.5 - maskPadding) * uvPerTexel;
     if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0)
         return 0.0;
 

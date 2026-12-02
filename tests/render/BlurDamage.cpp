@@ -342,11 +342,20 @@ TEST(BlurDamage, LiquidBezelReachAndSdfGeometry) {
     EXPECT_EQ(geom.sdfRect, CBox(4.0, 14.0, 412.0, 262.0));
     EXPECT_EQ(liquidJfaInitialStep(48.F, geom.texelPx), 32);
 
+    const auto dock = computeLiquidSdfGeometry({0.0, 0.0, 1920.0, 230.0});
+    EXPECT_FLOAT_EQ(dock.texelPx, 2.F);
+
+    const auto fhd = computeLiquidSdfGeometry({0.0, 0.0, 1920.0, 1080.0});
+    EXPECT_FLOAT_EQ(fhd.texelPx, 3.F);
+
     const auto uhd = computeLiquidSdfGeometry({0.0, 0.0, 3840.0, 2160.0});
-    EXPECT_FLOAT_EQ(uhd.texelPx, 1.F);
+    EXPECT_FLOAT_EQ(uhd.texelPx, 4.F);
+
+    const auto uhdNative = computeLiquidSdfGeometry({0.0, 0.0, 3840.0, 2160.0}, 1.F);
+    EXPECT_FLOAT_EQ(uhdNative.texelPx, 1.F);
 
     const auto large = computeLiquidSdfGeometry({0.0, 0.0, 5000.0, 1000.0});
-    EXPECT_FLOAT_EQ(large.texelPx, 2.F);
+    EXPECT_FLOAT_EQ(large.texelPx, 4.F);
     EXPECT_LE(large.maskSize.x, sc<double>(LIQUID_SDF_MAX_TEXELS));
 }
 

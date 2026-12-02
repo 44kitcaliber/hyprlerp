@@ -85,6 +85,7 @@ namespace Render {
         SP<SLiquidMaskCache>              liquidMaskCache;
         SP<ITexture>                      liquidSurfaceTex;
         CBox                              liquidBox;
+        CBox                              liquidSurfaceBox;
         float                             liquidIgnoreAlpha = 0.06F;
         uint64_t                          liquidCommitRev   = 0;
     };
