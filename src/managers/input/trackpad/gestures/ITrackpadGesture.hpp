@@ -27,6 +27,10 @@ class ITrackpadGesture {
         const IPointer::SPinchEndEvent* pinch     = nullptr;
         eTrackpadGestureDirection       direction = TRACKPAD_GESTURE_DIR_NONE;
         float                           scale     = 1.F;
+
+        bool                            cancelled() const {
+            return (swipe && swipe->cancelled) || (pinch && pinch->cancelled);
+        }
     };
 
     virtual void  begin(const STrackpadGestureBegin& e);

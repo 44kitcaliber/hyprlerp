@@ -1,4 +1,5 @@
 #include "InputManager.hpp"
+#include <xkbcommon/xkbcommon-keysyms.h>
 #include "../../desktop/view/window/WindowPresentation.hpp"
 #include "../../Compositor.hpp"
 #include <aquamarine/output/Output.hpp>
@@ -103,7 +104,7 @@ CInputManager::CInputManager() {
     m_listeners.overrideChanged = Pointer::Cursor::overrideController->m_events.overrideChanged.listen([this](const std::string& shape) {
         if (shape.empty()) {
             m_cursorImageOverridden = false;
-            restoreCursorIconToApp();
+            restoreCursorIcon();
             return;
         }
 
@@ -536,6 +537,20 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
                 pFoundWindow = PWINDOWIDEAL;
         }
 
+        static auto PMODALPARENTBLOCKING = CConfigValue<Config::INTEGER>("general:modal_parent_blocking");
+        if (pFoundWindow && *PMODALPARENTBLOCKING && !pFoundWindow->backend().isX11() && pFoundWindow->backend().traits().hasModalChild) {
+            if (!pointerOnly && refocus)
+                Desktop::focusState()->fullWindowFocus(pFoundWindow, FOCUS_REASON);
+
+            if (!m_emptyFocusCursorSet) {
+                g_pHyprRenderer->setCursorFromName("left_ptr");
+                m_emptyFocusCursorSet = true;
+            }
+
+            g_pSeatManager->setPointerFocus(nullptr, {});
+            return;
+        }
+
         if (pFoundWindow) {
             if (!pFoundWindow->backend().isX11()) {
                 foundSurface = Desktop::viewState()->hitTest().windowSurfaceAt(mouseCoords, pFoundWindow, surfaceCoords);
@@ -570,7 +585,9 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
             return; // setGrab will refocus
         } else {
             // we need to grab the last surface.
-            foundSurface = g_pSeatManager->m_state.pointerFocus.lock();
+            foundSurface       = g_pSeatManager->m_state.pointerFocus.lock();
+            pFoundWindow       = nullptr;
+            pFoundLayerSurface = nullptr;
 
             auto HLSurface = Desktop::View::CWLSurface::fromResource(foundSurface);
 
@@ -632,13 +649,8 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
         return;
     }
 
-    if (pFoundWindow && foundSurface == pFoundWindow->wlSurface()->resource() && !m_cursorImageOverridden) {
-        const auto BOX = pFoundWindow->getWindowMainSurfaceBox();
-        if (VECNOTINRECT(mouseCoords, BOX.x, BOX.y, BOX.x + BOX.width, BOX.y + BOX.height))
-            g_pHyprRenderer->setCursorFromName("left_ptr");
-        else
-            restoreCursorIconToApp();
-    }
+    if (pFoundWindow && foundSurface == pFoundWindow->wlSurface()->resource() && !m_cursorImageOverridden)
+        restoreCursorIconFor(pFoundWindow, mouseCoords);
 
     if (pFoundWindow) {
         // change cursor icon if hovering over border
@@ -803,6 +815,30 @@ void CInputManager::processMouseRequest(const CSeatManager::SSetCursorEvent& eve
         return;
 
     g_pHyprRenderer->setCursorSurface(m_cursorSurfaceInfo.wlSurface, event.hotspot.x, event.hotspot.y);
+}
+
+void CInputManager::restoreCursorIcon() {
+    const auto SURFACE   = g_pSeatManager->m_state.pointerFocus.lock();
+    const auto HLSURFACE = Desktop::View::CWLSurface::fromResource(SURFACE);
+    const auto WINDOW    = HLSURFACE ? Desktop::View::CWindow::fromView(HLSURFACE->view()) : nullptr;
+
+    // popups and subsurfaces may extend past the window, and a constrained pointer always belongs to the app
+    if (!WINDOW || WINDOW->wlSurface()->resource() != SURFACE || isConstrained()) {
+        restoreCursorIconToApp();
+        return;
+    }
+
+    restoreCursorIconFor(WINDOW, getMouseCoordsInternal());
+}
+
+void CInputManager::restoreCursorIconFor(PHLWINDOW window, const Vector2D& coords) {
+    const auto BOX = window->getWindowMainSurfaceBox();
+
+    // the app doesn't own the cursor over decorations
+    if (VECNOTINRECT(coords, BOX.x, BOX.y, BOX.x + BOX.width, BOX.y + BOX.height))
+        g_pHyprRenderer->setCursorFromName("left_ptr");
+    else
+        restoreCursorIconToApp();
 }
 
 void CInputManager::restoreCursorIconToApp() {
@@ -1143,6 +1179,30 @@ void CInputManager::newVirtualKeyboard(SP<CVirtualKeyboardV1Resource> keyboard) 
     LOG(Log::DEBUG, "New virtual keyboard created at {:x}", rc<uintptr_t>(PNEWKEYBOARD.get()));
 }
 
+static bool isDpmsPassthroughKeysym(xkb_keysym_t sym) {
+    if (sym >= XKB_KEY_XF86Switch_VT_1 && sym <= XKB_KEY_XF86Switch_VT_12)
+        return true;
+
+    switch (sym) {
+        case XKB_KEY_XF86WakeUp:
+        case XKB_KEY_XF86AudioPlay:
+        case XKB_KEY_XF86AudioPause:
+        case XKB_KEY_XF86AudioStop:
+        case XKB_KEY_XF86AudioNext:
+        case XKB_KEY_XF86AudioPrev:
+        case XKB_KEY_XF86AudioRaiseVolume:
+        case XKB_KEY_XF86AudioLowerVolume:
+        case XKB_KEY_XF86AudioMute:
+        case XKB_KEY_XF86AudioMicMute:
+        case XKB_KEY_XF86PowerOff:
+        case XKB_KEY_XF86Sleep:
+        case XKB_KEY_XF86Suspend:
+        case XKB_KEY_XF86MonBrightnessUp:
+        case XKB_KEY_XF86MonBrightnessDown: return true;
+        default: return false;
+    }
+}
+
 void CInputManager::setupKeyboard(SP<IKeyboard> keeb) {
     static auto PDPMS = CConfigValue<Config::INTEGER>("misc:key_press_enables_dpms");
 
@@ -1167,25 +1227,46 @@ void CInputManager::setupKeyboard(SP<IKeyboard> keeb) {
     keeb->m_keyboardEvents.key.listenStatic([this, keeb = keeb.get()](const IKeyboard::SKeyEvent& event) {
         auto PKEEB = keeb->m_self.lock();
 
+        if (event.state == WL_KEYBOARD_KEY_STATE_RELEASED && m_dpmsSwallowedKeys.erase(event.keycode) > 0)
+            return;
+
+        if (!g_pCompositor->m_dpmsStateOn) {
+            const xkb_keysym_t SYM = PKEEB->m_xkbState ? xkb_state_key_get_one_sym(PKEEB->m_xkbState, event.keycode + 8) : XKB_KEY_NoSymbol;
+            if (!isDpmsPassthroughKeysym(SYM)) {
+                if (PKEEB->m_enabled) {
+                    PROTO::idle->onActivity();
+
+                    if (*PDPMS) // NOLINTNEXTLINE
+                        Config::Actions::dpms(Config::Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
+                }
+
+                if (event.state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+                    m_dpmsSwallowedKeys.insert(event.keycode);
+                    return;
+                }
+            }
+        }
+
         onKeyboardKey(event, PKEEB);
 
         if (PKEEB->m_enabled)
             PROTO::idle->onActivity();
-
-        if (PKEEB->m_enabled && *PDPMS && !g_pCompositor->m_dpmsStateOn) // NOLINTNEXTLINE
-            Config::Actions::dpms(Config::Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
     });
 
     keeb->m_keyboardEvents.modifiers.listenStatic([this, keeb = keeb.get()] {
         auto PKEEB = keeb->m_self.lock();
 
+        if (!g_pCompositor->m_dpmsStateOn && PKEEB->m_enabled) {
+            PROTO::idle->onActivity();
+
+            if (*PDPMS) // NOLINTNEXTLINE
+                Config::Actions::dpms(Config::Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
+        }
+
         onKeyboardMod(PKEEB);
 
         if (PKEEB->m_enabled)
             PROTO::idle->onActivity();
-
-        if (PKEEB->m_enabled && *PDPMS && !g_pCompositor->m_dpmsStateOn) // NOLINTNEXTLINE
-            Config::Actions::dpms(Config::Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
     });
 
     keeb->m_keyboardEvents.keymap.listenStatic([keeb = keeb.get()] {
@@ -2329,6 +2410,12 @@ void CInputManager::onSwipeBegin(IPointer::SSwipeBeginEvent e) {
 
     g_pTrackpadGestures->gestureBegin(e);
 
+    if (g_pTrackpadGestures->isActive()) {
+        m_swipeSentToClient = false;
+        return;
+    }
+
+    m_swipeSentToClient = true;
     PROTO::pointerGestures->swipeBegin(e.timeMs, e.fingers);
 }
 
@@ -2340,7 +2427,16 @@ void CInputManager::onSwipeUpdate(IPointer::SSwipeUpdateEvent e) {
 
     g_pTrackpadGestures->gestureUpdate(e);
 
-    PROTO::pointerGestures->swipeUpdate(e.timeMs, e.delta);
+    if (g_pTrackpadGestures->isActive()) {
+        if (m_swipeSentToClient) {
+            m_swipeSentToClient = false;
+            PROTO::pointerGestures->swipeEnd(e.timeMs, true);
+        }
+        return;
+    }
+
+    if (m_swipeSentToClient)
+        PROTO::pointerGestures->swipeUpdate(e.timeMs, e.delta);
 }
 
 void CInputManager::onSwipeEnd(IPointer::SSwipeEndEvent e) {
@@ -2351,7 +2447,10 @@ void CInputManager::onSwipeEnd(IPointer::SSwipeEndEvent e) {
 
     g_pTrackpadGestures->gestureEnd(e);
 
-    PROTO::pointerGestures->swipeEnd(e.timeMs, e.cancelled);
+    if (m_swipeSentToClient) {
+        m_swipeSentToClient = false;
+        PROTO::pointerGestures->swipeEnd(e.timeMs, e.cancelled);
+    }
 }
 
 void CInputManager::onPinchBegin(IPointer::SPinchBeginEvent e) {
@@ -2362,6 +2461,12 @@ void CInputManager::onPinchBegin(IPointer::SPinchBeginEvent e) {
 
     g_pTrackpadGestures->gestureBegin(e);
 
+    if (g_pTrackpadGestures->isActive()) {
+        m_pinchSentToClient = false;
+        return;
+    }
+
+    m_pinchSentToClient = true;
     PROTO::pointerGestures->pinchBegin(e.timeMs, e.fingers);
 }
 
@@ -2373,7 +2478,16 @@ void CInputManager::onPinchUpdate(IPointer::SPinchUpdateEvent e) {
 
     g_pTrackpadGestures->gestureUpdate(e);
 
-    PROTO::pointerGestures->pinchUpdate(e.timeMs, e.delta, e.scale, e.rotation);
+    if (g_pTrackpadGestures->isActive()) {
+        if (m_pinchSentToClient) {
+            m_pinchSentToClient = false;
+            PROTO::pointerGestures->pinchEnd(e.timeMs, true);
+        }
+        return;
+    }
+
+    if (m_pinchSentToClient)
+        PROTO::pointerGestures->pinchUpdate(e.timeMs, e.delta, e.scale, e.rotation);
 }
 
 void CInputManager::onPinchEnd(IPointer::SPinchEndEvent e) {
@@ -2384,5 +2498,8 @@ void CInputManager::onPinchEnd(IPointer::SPinchEndEvent e) {
 
     g_pTrackpadGestures->gestureEnd(e);
 
-    PROTO::pointerGestures->pinchEnd(e.timeMs, e.cancelled);
+    if (m_pinchSentToClient) {
+        m_pinchSentToClient = false;
+        PROTO::pointerGestures->pinchEnd(e.timeMs, e.cancelled);
+    }
 }

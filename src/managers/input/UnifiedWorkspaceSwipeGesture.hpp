@@ -46,6 +46,7 @@ class CUnifiedWorkspaceSwipeGesture {
     PHLMONITORREF             m_monitor;
 
     double                    m_delta            = 0;
+    double                    m_boundaryDelta    = 0;
     int                       m_initialDirection = 0;
     float                     m_avgSpeed         = 0;
     int                       m_speedPoints      = 0;

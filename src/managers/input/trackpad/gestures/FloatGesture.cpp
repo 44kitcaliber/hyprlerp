@@ -77,7 +77,7 @@ void CFloatTrackpadGesture::end(const ITrackpadGesture::STrackpadGestureEnd& e) 
 
     const auto COMPLETION = std::clamp(m_lastDelta / MAX_DISTANCE, 0.F, 1.F);
 
-    if (COMPLETION < 0.2F) {
+    if (e.cancelled() || COMPLETION < 0.2F) {
         // revert the animation
         g_pHyprRenderer->damageWindow(m_window.lock());
         g_layoutManager->changeFloatingMode(m_window->layoutTarget());

@@ -62,6 +62,7 @@ void CWorkspaceSwipeGesture::end(const ITrackpadGesture::STrackpadGestureEnd& e)
     if (!SESSION || SESSION != g_pUnifiedWorkspaceSwipe->sessionID())
         return;
 
+    // libinput emits cancelled on asymmetrical multi-finger lifts; keep normal end policy.
     g_pUnifiedWorkspaceSwipe->end();
 }
 

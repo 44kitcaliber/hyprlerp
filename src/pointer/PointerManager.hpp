@@ -15,6 +15,7 @@ namespace Render {
 #include "../helpers/signal/Signal.hpp"
 #include <cairo/cairo.h>
 #include <tuple>
+#include <unordered_set>
 #include <vector>
 
 class IHID;
@@ -217,6 +218,7 @@ namespace Pointer {
 
         std::vector<SP<SMonitorPointerState>> m_monitorStates;
         SP<SMonitorPointerState>              stateFor(PHLMONITOR mon);
+        bool                                  isCursorOn(const SP<SMonitorPointerState>& state);
         bool                                  attemptHardwareCursor(SP<SMonitorPointerState> state);
         SP<Aquamarine::IBuffer>               renderHWCursorBuffer(SP<SMonitorPointerState> state, SP<Render::ITexture> texture);
         bool                                  setHWCursorBuffer(SP<SMonitorPointerState> state, SP<Aquamarine::IBuffer> buf);
@@ -235,6 +237,14 @@ namespace Pointer {
             CHyprSignalListener monitorLayoutChanged;
             CHyprSignalListener monitorPreRender;
         } m_hooks;
+
+        std::unordered_set<uint32_t> m_dpmsSwallowedButtons;
+        std::unordered_set<int32_t>  m_dpmsSwallowedTouches;
+        std::unordered_set<uint32_t> m_dpmsSwallowedTabletButtons;
+        bool                         m_dpmsSwallowedTabletTip = false;
+        bool                         m_dpmsSwallowedSwipe     = false;
+        bool                         m_dpmsSwallowedPinch     = false;
+        bool                         m_dpmsSwallowedHold      = false;
     };
 
     UP<CPointerManager>& mgr();

@@ -3,6 +3,7 @@
 #include "../../defines.hpp"
 #include <list>
 #include <any>
+#include <unordered_set>
 #include "../../helpers/WLClasses.hpp"
 #include "../../helpers/time/Timer.hpp"
 #include "InputMethodRelay.hpp"
@@ -303,6 +304,13 @@ class CInputManager {
     // for swallowing button presses that triggered a focus change
     std::vector<SHeldPointerButton> m_swallowedFocusButtons;
 
+    // for swallowing blind key presses while DPMS is off (and their matching releases)
+    std::unordered_set<uint32_t> m_dpmsSwallowedKeys;
+
+    // track whether the current touchpad swipe/pinch is being forwarded to the focused client
+    bool m_swipeSentToClient = false;
+    bool m_pinchSentToClient = false;
+
     // idle inhibitors
     struct SIdleInhibitor {
         SP<CIdleInhibitor>  inhibitor;
@@ -322,6 +330,8 @@ class CInputManager {
         std::string                   name; // if not empty, means set by name.
     } m_cursorSurfaceInfo;
 
+    void restoreCursorIcon();
+    void restoreCursorIconFor(PHLWINDOW window, const Vector2D& coords);
     void restoreCursorIconToApp(); // no-op if restored
 
     // discrete scrolling emulation using v120 data

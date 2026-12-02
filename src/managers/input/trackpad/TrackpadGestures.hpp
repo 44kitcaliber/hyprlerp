@@ -24,6 +24,10 @@ class CTrackpadGestures {
     void                             gestureUpdate(const IPointer::SPinchUpdateEvent& e);
     void                             gestureEnd(const IPointer::SPinchEndEvent& e);
 
+    bool                             isActive() const {
+        return m_activeGesture != nullptr;
+    }
+
     eTrackpadGestureDirection        dirForString(const std::string_view& s);
     const char*                      stringForDir(eTrackpadGestureDirection dir);
 

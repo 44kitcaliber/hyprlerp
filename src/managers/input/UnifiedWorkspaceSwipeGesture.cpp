@@ -149,6 +149,7 @@ void CUnifiedWorkspaceSwipeGesture::reset() {
     m_workspaceBegin.reset();
     m_monitor.reset();
     m_delta            = 0;
+    m_boundaryDelta    = 0;
     m_initialDirection = 0;
     m_avgSpeed         = 0;
     m_speedPoints      = 0;
@@ -185,6 +186,7 @@ bool CUnifiedWorkspaceSwipeGesture::begin(PHLMONITOR monitor) {
 
     m_workspaceBegin   = PWORKSPACE;
     m_delta            = 0;
+    m_boundaryDelta    = 0;
     m_monitor          = MONITOR;
     m_avgSpeed         = 0;
     m_speedPoints      = 0;
@@ -253,14 +255,33 @@ void CUnifiedWorkspaceSwipeGesture::update(double delta) {
     const auto BEGIN_ID = m_workspaceBegin->numberedID();
     const auto LEFT_ID  = std::get_if<Workspace::SWorkspaceNumberedID>(&*workspaceLeft.id);
     const auto RIGHT_ID = std::get_if<Workspace::SWorkspaceNumberedID>(&*workspaceRight.id);
+
+    const auto applyBoundaryRubberBand = [&](double rawDelta) {
+        m_boundaryDelta       = std::clamp(rawDelta, sc<double>(-SWIPEDISTANCE), sc<double>(SWIPEDISTANCE));
+        m_delta               = 0;
+        const double PROGRESS = std::abs(m_boundaryDelta) / SWIPEDISTANCE;
+        const double RUBBER   = (1.0 - 1.0 / (1.0 + PROGRESS * 2.5)) * 0.14;
+        const double SIGN     = m_boundaryDelta < 0.0 ? 1.0 : -1.0;
+        releaseOtherParticipants(nullptr);
+        g_pHyprRenderer->damageMonitor(m_monitor.lock());
+        setPreviewOffset(m_workspaceBegin, VERTANIMS ? Vector2D(0.0, SIGN * RUBBER * YDISTANCE) : Vector2D(SIGN * RUBBER * XDISTANCE, 0.0));
+        m_workspaceBegin->updateWindowDecos();
+    };
+
+    if (m_boundaryDelta != 0.0) {
+        const double COMBINED = m_boundaryDelta + m_delta;
+        if ((m_boundaryDelta < 0.0 && COMBINED < 0.0) || (m_boundaryDelta > 0.0 && COMBINED > 0.0)) {
+            applyBoundaryRubberBand(COMBINED);
+            return;
+        }
+        m_delta         = COMBINED;
+        m_boundaryDelta = 0.0;
+    }
+
     if ((sameWorkspaceIdentity(workspaceLeft, m_workspaceBegin) && *PSWIPENEW && (m_delta < 0)) ||
         (m_delta > 0 && m_workspaceBegin->getWindowCount() == 0 && BEGIN_ID && RIGHT_ID && RIGHT_ID->value <= *BEGIN_ID) ||
         (m_delta < 0 && BEGIN_ID && LEFT_ID && *BEGIN_ID <= LEFT_ID->value)) {
-
-        m_delta = 0;
-        releaseOtherParticipants(nullptr);
-        g_pHyprRenderer->damageMonitor(m_monitor.lock());
-        setPreviewOffset(m_workspaceBegin, Vector2D(0.0, 0.0));
+        applyBoundaryRubberBand(m_delta);
         return;
     }
 
@@ -411,7 +432,10 @@ bool CUnifiedWorkspaceSwipeGesture::endSegment() {
                 release(PWORKSPACEL);
             if (PWORKSPACER != m_workspaceBegin)
                 release(PWORKSPACER);
-            m_workspaceBegin->m_renderOffset->setValueAndWarp(Vector2D(0, 0));
+            if (m_boundaryDelta != 0.0)
+                *m_workspaceBegin->m_renderOffset = Vector2D(0, 0);
+            else
+                m_workspaceBegin->m_renderOffset->setValueAndWarp(Vector2D(0, 0));
         } else {
             if (m_delta < 0) {
                 // to left
