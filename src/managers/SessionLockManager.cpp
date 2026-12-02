@@ -52,14 +52,17 @@ CSessionLockManager::CSessionLockManager() {
 void CSessionLockManager::onNewSessionLock(SP<CSessionLock> pLock) {
     static auto PALLOWRELOCK = CConfigValue<Config::INTEGER>("misc:allow_session_lock_restore");
 
-    if (PROTO::sessionLock->isLocked() && !*PALLOWRELOCK && g_pCompositor->m_startLockedCommand.empty()) {
-        LOG(Log::DEBUG, "Cannot re-lock, misc:allow_session_lock_restore is disabled");
+    if (m_sessionLock && m_sessionLock->lock && m_sessionLock->lock->good()) {
+        LOG(Log::DEBUG, "Denying session lock, an active lock client already holds the lock");
         pLock->sendDenied();
         return;
     }
 
-    if (m_sessionLock && !clientDenied() && !clientLocked())
-        return; // Not allowing to relock in case the old lock is still in a limbo
+    if (PROTO::sessionLock->isLocked() && !*PALLOWRELOCK && !g_pCompositor->m_startLocked && g_pCompositor->m_startLockedCommand.empty()) {
+        LOG(Log::DEBUG, "Cannot re-lock, misc:allow_session_lock_restore is disabled");
+        pLock->sendDenied();
+        return;
+    }
 
     LOG(Log::DEBUG, "Session got locked by {:x}", (uintptr_t)pLock.get());
 
