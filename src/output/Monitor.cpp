@@ -2,6 +2,7 @@
 #include "../desktop/view/window/WindowEffectsController.hpp"
 #include "../desktop/view/window/WindowPresentation.hpp"
 #include "../helpers/MiscFunctions.hpp"
+#include "../helpers/Format.hpp"
 #include "../macros.hpp"
 #include "SharedDefs.hpp"
 #include "../helpers/TransferFunction.hpp"
@@ -1974,9 +1975,9 @@ uint16_t CMonitor::isDSBlocked(bool full) {
             return reasons;
     }
 
-    // we can't scanout shm buffers.
+    // we can't scanout shm buffers, nor yuv, as we don't set the plane's color encoding.
     const auto params = PSURFACE->m_current.buffer->dmabuf();
-    if (!params.success || !PSURFACE->m_current.texture->isDMA() /* dmabuf */) {
+    if (!params.success || !PSURFACE->m_current.texture->isDMA() /* dmabuf */ || NFormatUtils::isFormatYUV(params.format)) {
         reasons |= DS_BLOCK_DMA;
         if (!full)
             return reasons;
@@ -1987,11 +1988,11 @@ uint16_t CMonitor::isDSBlocked(bool full) {
 
     if (surfaceIsScRGB)
         reasons |= DS_BLOCK_CM; // block scRGB
+    else if (surfaceIsHDR != inHDR())
+        reasons |= DS_BLOCK_CM; // block content that doesn't match the monitor's mode
     else if (*PNONSHADER != CM_NS_IGNORE) {
         if (!surfaceIsHDR && needsCM() && !canNoShaderCM(true))
             reasons |= DS_BLOCK_CM; // block SDR that needs CM while non-shader CM isn't available
-        else if (surfaceIsHDR && !inHDR())
-            reasons |= DS_BLOCK_CM; // block HDR while monitor isn't in HDR mode
     }
 
     return reasons;
@@ -2153,6 +2154,10 @@ void CMonitor::handleDSleave() {
     m_drmFormat   = m_prevDrmFormat;
     m_blurFBDirty = true;
     m_damage.damageEntire();
+
+    // if swapchain in DS is an 8-bit format whilst we are configured for 10-bit, we may see a visible flicker
+    // when leaving DS. Update the swapchain format here before any further rendering to avoid that
+    m_state.updateSwapchain();
 }
 
 bool CMonitor::canAttemptDirectScanoutFast() const {

@@ -274,7 +274,10 @@ SP<ITarget> CAlgorithm::getNextCandidate(SP<ITarget> old) {
     if (old->floating() || *FOCUSONCLOSE == 2) {
         // use window history to determine best target
         for (const auto& w : Desktop::History::windowTracker()->fullHistory() | std::views::reverse) {
-            if (!w->m_workspace || w->m_workspace->space() != m_space || !w->layoutTarget() || !w->layoutTarget()->space() || w->isMinimized())
+            if (!w || (old && w == old->window()) || !w->mapped() || w->isHidden() || !w->acceptsInput() || w->isMinimized())
+                continue;
+
+            if (!w->m_workspace || w->m_workspace->space() != m_space || !w->layoutTarget() || !w->layoutTarget()->space())
                 continue;
 
             return w->layoutTarget();
@@ -291,12 +294,23 @@ SP<ITarget> CAlgorithm::getNextCandidate(SP<ITarget> old) {
     }
 
     // fallback: try to focus anything
-    for (const auto& t : m_tiledTargets | std::views::reverse) {
-        if (const auto TARGET = t.lock(); TARGET && !isTargetMinimized(TARGET))
+    auto firstUnminimized = [](const std::vector<WP<ITarget>>& targets) -> SP<ITarget> {
+        for (const auto& t : targets | std::views::reverse) {
+            if (const auto TARGET = t.lock(); TARGET && !isTargetMinimized(TARGET))
+                return TARGET;
+        }
+        return nullptr;
+    };
+
+    if (old->floating()) {
+        if (const auto TARGET = firstUnminimized(m_floatingTargets))
             return TARGET;
-    }
-    for (const auto& t : m_floatingTargets | std::views::reverse) {
-        if (const auto TARGET = t.lock(); TARGET && !isTargetMinimized(TARGET))
+        if (const auto TARGET = firstUnminimized(m_tiledTargets))
+            return TARGET;
+    } else {
+        if (const auto TARGET = firstUnminimized(m_tiledTargets))
+            return TARGET;
+        if (const auto TARGET = firstUnminimized(m_floatingTargets))
             return TARGET;
     }
 
