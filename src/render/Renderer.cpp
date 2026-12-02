@@ -911,6 +911,12 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
                 } else
                     elemData.localPos = offset;
 
+                if (!elemData.mainSurface && !elemData.dontRound && elemData.rounding > 0) {
+                    CBox parentBox = {renderdata.pos.x - elemData.pMonitor->m_position.x, renderdata.pos.y - elemData.pMonitor->m_position.y, renderdata.w, renderdata.h};
+                    parentBox.scale(elemData.pMonitor->m_scale).round();
+                    elemData.roundingBox = parentBox;
+                }
+
                 addPassElement(ctx, makeUnique<CSurfacePassElement>(elemData));
                 renderdata.surfaceCounter++;
             },
@@ -2801,7 +2807,7 @@ void IHyprRenderer::handleFullscreenSettings(PHLMONITOR pMonitor) {
         bool hdrIsHandled = false;
         if (FULLSCREEN_WINDOW) {
             const auto ROOT_SURF = FULLSCREEN_WINDOW->wlSurface()->resource();
-            const auto SURF      = ROOT_SURF->findWithCM();
+            const auto SURF      = ROOT_SURF ? ROOT_SURF->findWithCM() : nullptr;
 
             // we have a surface with image description
             if (SURF && SURF->m_colorManagement.valid() && SURF->m_colorManagement->hasImageDescription()) {

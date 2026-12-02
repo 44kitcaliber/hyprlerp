@@ -460,6 +460,7 @@ CHyprOpenGLImpl::CHyprOpenGLImpl() : m_drmFD(g_pCompositor->m_drmRenderNode.fd >
 
 CHyprOpenGLImpl::~CHyprOpenGLImpl() {
     m_monitorBGFBs.clear();
+    m_liquidScratchFBs = {};
 
     if (m_eglDisplay && m_eglContext != EGL_NO_CONTEXT)
         eglDestroyContext(m_eglDisplay, m_eglContext);
@@ -1550,8 +1551,13 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         shader->setUniformInt(SHADER_DISCARD_ALPHA, 0);
     }
 
-    const auto TOPLEFT  = newBox.pos();
-    const auto FULLSIZE = newBox.size();
+    CBox roundingBounds = newBox;
+    if (data.roundingBox.has_value()) {
+        roundingBounds = *data.roundingBox;
+        ctx.m_data.renderModif.applyToBox(roundingBounds);
+    }
+    const auto TOPLEFT  = roundingBounds.pos();
+    const auto FULLSIZE = roundingBounds.size();
     // Rounded corners
     shader->setUniformFloat2(SHADER_TOP_LEFT, TOPLEFT.x, TOPLEFT.y);
     shader->setUniformFloat2(SHADER_FULL_SIZE, FULLSIZE.x, FULLSIZE.y);
@@ -1877,6 +1883,7 @@ void CHyprOpenGLImpl::renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITex
                               .a                           = data.a,
                               .round                       = data.round,
                               .roundingPower               = data.roundingPower,
+                              .roundingBox                 = data.roundingBox,
                               .discardActive               = true,
                               .allowCustomUV               = true,
                               .wrapX                       = data.wrapX,
@@ -1926,6 +1933,7 @@ void CHyprOpenGLImpl::renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITex
                                   .a              = (*PBLURIGNOREOPACITY ? data.blurA : data.a * data.blurA) * data.overallA,
                                   .round          = data.round,
                                   .roundingPower  = data.roundingPower,
+                                  .roundingBox    = data.roundingBox,
                                   .discardActive  = false,
                                   .allowCustomUV  = true,
                                   .noAA           = false,
@@ -1956,6 +1964,7 @@ void CHyprOpenGLImpl::renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITex
                               .a                = data.a * data.overallA,
                               .round            = data.round,
                               .roundingPower    = data.roundingPower,
+                              .roundingBox      = data.roundingBox,
                               .blurProportional = *PPROPORTIONAL,
                               .liquidUnblend    = data.liquidUnblend,
                               .blurMask         = data.blurMask,

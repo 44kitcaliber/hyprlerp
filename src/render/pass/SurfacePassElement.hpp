@@ -49,6 +49,7 @@ class CSurfacePassElement : public IPassElement {
         int                               surfaceCounter = 0;
 
         CBox                              clipBox = {}; // scaled coordinates
+        std::optional<CBox>               roundingBox;  // scaled coordinates, overrides texture box for corner rounding
 
         uint8_t                           discardMode    = DISCARD_OPAQUE;
         float                             discardOpacity = 0.f;

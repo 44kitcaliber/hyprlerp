@@ -209,17 +209,16 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
         liveBlurRegion = blurRegion.copy();
         g_pHyprRenderer->expandBlurDamage(liveBlurRegion, 2.F);
 
-        blurRegion.intersect(m_damage);
-        g_pHyprRenderer->expandBlurDamage(blurRegion);
+        // Expand damage before intersecting so damage adjacent to blur/refraction updates its edges.
+        CRegion affectedBlur = m_damage.copy();
+        g_pHyprRenderer->expandBlurDamage(affectedBlur);
+        affectedBlur.intersect(blurRegion);
 
-        ctx.m_data.finalDamage = blurRegion.copy().add(m_damage);
+        ctx.m_data.finalDamage = affectedBlur.copy().add(m_damage);
 
-        // FIXME: why does this break on * 1.F ?
-        // used to work when we expand all the damage... I think? Well, before pass.
-        // moving a window over blur shows the edges being wonk.
-        g_pHyprRenderer->expandBlurDamage(blurRegion, 1.5F);
+        g_pHyprRenderer->expandBlurDamage(affectedBlur, 1.5F);
 
-        m_damage = blurRegion.copy().add(m_damage);
+        m_damage = affectedBlur.copy().add(m_damage);
     } else
         ctx.m_data.finalDamage = m_damage;
 

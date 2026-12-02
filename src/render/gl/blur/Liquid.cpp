@@ -167,16 +167,21 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
         return false;
     }
 
-    std::array<SP<CGLFramebuffer>, 2> seedFBs;
+    static constexpr std::array<const char*, 3> SCRATCH_NAMES = {"liquid-jfa-0", "liquid-jfa-1", "liquid-smooth"};
+    std::array<SP<CGLFramebuffer>, 2>           seedFBs;
     for (size_t i = 0; i < seedFBs.size(); ++i) {
-        seedFBs[i] = dynamicPointerCast<CGLFramebuffer>(g_pHyprRenderer->createFB(i == 0 ? "liquid-jfa-0" : "liquid-jfa-1"));
+        if (!impl.m_liquidScratchFBs[i])
+            impl.m_liquidScratchFBs[i] = g_pHyprRenderer->createFB(SCRATCH_NAMES[i]);
+        seedFBs[i] = dynamicPointerCast<CGLFramebuffer>(impl.m_liquidScratchFBs[i]);
         if (!seedFBs[i] || !seedFBs[i]->alloc(maskW, maskH, DRM_FORMAT_ABGR16161616F)) {
             cache.valid = false;
             return false;
         }
     }
 
-    auto smoothFB = dynamicPointerCast<CGLFramebuffer>(g_pHyprRenderer->createFB("liquid-smooth"));
+    if (!impl.m_liquidScratchFBs[2])
+        impl.m_liquidScratchFBs[2] = g_pHyprRenderer->createFB(SCRATCH_NAMES[2]);
+    auto smoothFB = dynamicPointerCast<CGLFramebuffer>(impl.m_liquidScratchFBs[2]);
     if (!smoothFB || !smoothFB->alloc(maskW, maskH, DRM_FORMAT_ABGR16161616F)) {
         cache.valid = false;
         return false;
@@ -280,10 +285,6 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
     smoothShader->setUniformInt2(SHADER_LIQUID_DIRECTION, 0, 1);
     drawQuad(smoothShader);
     horizTex->unbind();
-
-    seedFBs[0]->release();
-    seedFBs[1]->release();
-    smoothFB->release();
 
     cache.renderBox      = box;
     cache.sdfRect        = geom.sdfRect;

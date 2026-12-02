@@ -15,7 +15,10 @@ vec4 rounding(vec4 color, float radius, float roundingPower, vec2 topLeft, vec2 
     pixCoord -= fullSize * 0.5 - radius;
     pixCoord += vec2(1.0, 1.0) / fullSize; // center the pix don't make it top-left
 
-    if (pixCoord.x + pixCoord.y > radius) {
+    if (pixCoord.x > radius + SMOOTHING_CONSTANT || pixCoord.y > radius + SMOOTHING_CONSTANT)
+        discard;
+
+    if (pixCoord.x > 0.0 && pixCoord.y > 0.0 && pixCoord.x + pixCoord.y > radius) {
         float dist = distanceWithRounding(pixCoord, roundingPower);
 
         if (dist > radius + SMOOTHING_CONSTANT)

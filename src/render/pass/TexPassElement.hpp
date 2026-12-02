@@ -45,6 +45,7 @@ class CTexPassElement : public IPassElement {
         bool                              useProvidedDamage = false;
         int                               round             = 0;
         float                             roundingPower     = 2.0f;
+        std::optional<CBox>               roundingBox;
         CBox                              clipBox;
         bool                              blur           = false;
         bool                              forceBlurBlend = false;

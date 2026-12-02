@@ -158,6 +158,7 @@ namespace Render::GL {
             float                  a                = 1.F;
             int                    round            = 0;
             float                  roundingPower    = 2.F;
+            std::optional<CBox>    roundingBox;
             bool                   blurProportional = false;
             bool                   liquidUnblend    = false;
             bool                   blurMask         = false;
@@ -259,6 +260,7 @@ namespace Render::GL {
         EGLDeviceEXT                              m_eglDevice  = nullptr;
 
         std::map<PHLMONITORREF, SP<IFramebuffer>> m_monitorBGFBs;
+        std::array<SP<IFramebuffer>, 3>           m_liquidScratchFBs;
 
         struct {
             PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC glEGLImageTargetRenderbufferStorageOES = nullptr;

@@ -367,6 +367,7 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
                             .overallA              = OVERALL_ALPHA,
                             .round                 = rounding,
                             .roundingPower         = roundingPower,
+                            .roundingBox           = m_data.roundingBox,
                             .blur                  = true,
                             .blurPatternBox        = blurPatternBox,
                             .blockBlurOptimization = m_data.blockBlurOptimization,
@@ -398,6 +399,7 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
                             .a                     = ALPHA * OVERALL_ALPHA,
                             .round                 = rounding,
                             .roundingPower         = roundingPower,
+                            .roundingBox           = m_data.roundingBox,
                             .discardActive         = false,
                             .allowCustomUV         = true,
                             .surface               = m_data.surface,
@@ -442,6 +444,7 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
                             .a                     = ALPHA * OVERALL_ALPHA,
                             .round                 = rounding,
                             .roundingPower         = roundingPower,
+                            .roundingBox           = m_data.roundingBox,
                             .discardActive         = false,
                             .allowCustomUV         = true,
                             .surface               = m_data.surface,
@@ -549,7 +552,7 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
             m_renderData.renderModif.applyToBox(patternBox);
             std::optional<SBlurShape> shape;
             if (!element->m_data.blurShapeInvalid) {
-                auto shapeBox = box;
+                auto shapeBox = element->m_data.roundingBox.value_or(box);
                 m_renderData.renderModif.applyToBox(shapeBox);
                 if (std::abs(shapeBox.rot) < 0.0001F)
                     shape = SBlurShape{
