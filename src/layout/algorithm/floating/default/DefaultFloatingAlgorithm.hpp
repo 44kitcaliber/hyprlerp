@@ -47,6 +47,7 @@ namespace Layout::Floating {
         struct SWindowData {
             CBox                    lastBox;
             std::optional<Vector2D> fullSize;
+            std::optional<CBox>     savedLocalBox; // monitor-origin-relative box preserved across clamping
         };
 
         struct SEdgeTileData {

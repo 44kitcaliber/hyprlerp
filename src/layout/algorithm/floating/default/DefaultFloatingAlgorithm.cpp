@@ -649,6 +649,10 @@ void CDefaultFloatingAlgorithm::recalculate(eRecalculateReason reason) {
 
     pruneExpiredTargets();
 
+    const auto     WORKSPACE  = SPACE->workspace();
+    const auto     MONITOR    = WORKSPACE ? WORKSPACE->m_monitor.lock() : nullptr;
+    const Vector2D MON_ORIGIN = MONITOR ? MONITOR->m_position : AREA.pos();
+
     for (const auto& weakTarget : SPACE->targets()) {
         const auto TARGET = weakTarget.lock();
         if (!TARGET || !TARGET->floating() || g_layoutManager->dragController()->target() == TARGET)
@@ -672,20 +676,24 @@ void CDefaultFloatingAlgorithm::recalculate(eRecalculateReason reason) {
         }
 
         const auto DATA = m_datas.find(TARGET);
-        const auto FULL = DATA != m_datas.end() ? DATA->second.fullSize.value_or(POS.size()) : POS.size();
+        const CBox DESIRED = (DATA != m_datas.end() && DATA->second.savedLocalBox) ?
+            CBox{MON_ORIGIN + DATA->second.savedLocalBox->pos(), DATA->second.savedLocalBox->size()} :
+            CBox{POS.pos(), DATA != m_datas.end() ? DATA->second.fullSize.value_or(POS.size()) : POS.size()};
 
-        CBox       b{POS.pos(), Vector2D{std::min(FULL.x, AREA.w), std::min(FULL.y, AREA.h)}};
+        CBox       b{DESIRED.pos(), Vector2D{std::min(DESIRED.w, AREA.w), std::min(DESIRED.h, AREA.h)}};
         b.x = std::clamp(b.x, AREA.x, std::max(AREA.x, AREA.x + AREA.w - b.w));
         b.y = std::clamp(b.y, AREA.y, std::max(AREA.y, AREA.y + AREA.h - b.h));
         b.round();
 
-        if (b == POS)
-            continue;
+        if (b != POS)
+            setPositionGlobal(TARGET, b);
 
-        setPositionGlobal(TARGET, b);
-
-        if (DATA != m_datas.end())
-            DATA->second.fullSize = b.size() == FULL ? std::nullopt : std::optional{FULL};
+        if (DATA != m_datas.end()) {
+            const CBox DESIRED_ROUNDED = DESIRED.copy().round();
+            const CBox LOCAL_DESIRED   = CBox{DESIRED.pos() - MON_ORIGIN, DESIRED.size()};
+            DATA->second.savedLocalBox = b == DESIRED_ROUNDED ? std::nullopt : std::optional{LOCAL_DESIRED};
+            DATA->second.fullSize      = b.size() == DESIRED.size() ? std::nullopt : std::optional{DESIRED.size()};
+        }
     }
 }
 

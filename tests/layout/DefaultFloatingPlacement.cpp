@@ -684,3 +684,65 @@ TEST_F(DefaultFloatingPlacementUnit, RememberedSizeStoreHexDebouncePendingAndExi
     Event::bus()->m_events.exit.emit();
     ASSERT_TRUE(std::filesystem::exists(EXIT_FILE));
 }
+
+TEST_F(DefaultFloatingPlacementUnit, RecalculateRestoresGeometryWhenWorkAreaReturnsAndClearsOnManualMove) {
+    // Initial work-area on an external 2560x1440 monitor offset at x=1920.
+    m_monitor->m_position       = {1920, 0};
+    m_space->m_workArea         = {1920, 0, 2560, 1440};
+    m_space->m_floatingWorkArea = {1920, 0, 2560, 1440};
+    m_floating->recalculate();
+
+    auto       w1 = makeWindow("org.test.multimon.restore");
+    const CBox ORIG_BOX{3400, 500, 1000, 800}; // monitor-local (1480, 500), fully inside [1920, 4480] x [0, 1440]
+    m_space->m_targets.emplace_back(w1->layoutTarget());
+    m_floating->setTargetGeom(ORIG_BOX, w1->layoutTarget());
+    EXPECT_EQ(w1->layoutTarget()->position(), ORIG_BOX);
+
+    // Simulate external monitor disconnect: moveWorkspaceToMonitor translates floating windows
+    // by (-oldMon.pos + newMon.pos) before recalculate() clamps to the smaller backup monitor (0, 0, 1920, 1080).
+    m_monitor->m_position       = {0, 0};
+    m_space->m_workArea         = {0, 0, 1920, 1080};
+    m_space->m_floatingWorkArea = {0, 0, 1920, 1080};
+    w1->layoutTarget()->setPositionGlobal(w1->layoutTarget()->position().translate({-1920, 0}), TARGET_UPDATE_NO_CLIENT_CONFIGURE);
+    m_floating->recalculate();
+    EXPECT_EQ(w1->layoutTarget()->position(), CBox(920, 280, 1000, 800));
+
+    // Reconnecting the external monitor translates back and restores the exact original pre-clamp box.
+    m_monitor->m_position       = {1920, 0};
+    m_space->m_workArea         = {1920, 0, 2560, 1440};
+    m_space->m_floatingWorkArea = {1920, 0, 2560, 1440};
+    w1->layoutTarget()->setPositionGlobal(w1->layoutTarget()->position().translate({1920, 0}), TARGET_UPDATE_NO_CLIENT_CONFIGURE);
+    m_floating->recalculate();
+    EXPECT_EQ(w1->layoutTarget()->position(), ORIG_BOX);
+
+    // Same-monitor reserved-area shrink (e.g. dock/bar appears) and expand also restores original position.
+    const CBox TOP_EDGE_BOX{2020, 20, 600, 400};
+    m_floating->setTargetGeom(TOP_EDGE_BOX, w1->layoutTarget());
+    EXPECT_EQ(w1->layoutTarget()->position(), TOP_EDGE_BOX);
+    m_space->m_workArea         = {1920, 60, 2560, 1380};
+    m_space->m_floatingWorkArea = {1920, 60, 2560, 1380};
+    m_floating->recalculate();
+    EXPECT_EQ(w1->layoutTarget()->position(), CBox(2020, 60, 600, 400));
+    m_space->m_workArea         = {1920, 0, 2560, 1440};
+    m_space->m_floatingWorkArea = {1920, 0, 2560, 1440};
+    m_floating->recalculate();
+    EXPECT_EQ(w1->layoutTarget()->position(), TOP_EDGE_BOX);
+
+    // If the user manually moves the window while clamped on the backup monitor, do not snap back.
+    m_floating->setTargetGeom(ORIG_BOX, w1->layoutTarget());
+    m_monitor->m_position       = {0, 0};
+    m_space->m_workArea         = {0, 0, 1920, 1080};
+    m_space->m_floatingWorkArea = {0, 0, 1920, 1080};
+    w1->layoutTarget()->setPositionGlobal(w1->layoutTarget()->position().translate({-1920, 0}), TARGET_UPDATE_NO_CLIENT_CONFIGURE);
+    m_floating->recalculate();
+    m_floating->moveTarget({-200, -100}, w1->layoutTarget());
+    const CBox MOVED_BOX = w1->layoutTarget()->position();
+    EXPECT_EQ(MOVED_BOX, CBox(720, 180, 1000, 800));
+
+    m_monitor->m_position       = {1920, 0};
+    m_space->m_workArea         = {1920, 0, 2560, 1440};
+    m_space->m_floatingWorkArea = {1920, 0, 2560, 1440};
+    w1->layoutTarget()->setPositionGlobal(w1->layoutTarget()->position().translate({1920, 0}), TARGET_UPDATE_NO_CLIENT_CONFIGURE);
+    m_floating->recalculate();
+    EXPECT_EQ(w1->layoutTarget()->position(), CBox(2640, 180, 1000, 800));
+}
