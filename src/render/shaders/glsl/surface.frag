@@ -68,6 +68,22 @@ layout(location = 0) out vec4 fragColor;
 #if USE_MIRROR
 layout(location = 1) out vec4 mirrorColor;
 #endif
+
+vec4 sampleSurface(sampler2D s, vec2 uv) {
+#if USE_ROUNDING
+    vec2 dx        = dFdx(uv);
+    vec2 dy        = dFdy(uv);
+    vec2 texSize   = vec2(textureSize(s, 0));
+    vec2 footprint = (abs(dx) + abs(dy)) * texSize;
+    if (max(footprint.x, footprint.y) > 1.25) {
+        vec2 o1 = dx * 0.35 + dy * 0.12;
+        vec2 o2 = -dx * 0.12 + dy * 0.35;
+        return (texture(s, uv + o1) + texture(s, uv - o1) + texture(s, uv + o2) + texture(s, uv - o2)) * 0.25;
+    }
+#endif
+    return texture(s, uv);
+}
+
 void main() {
 #if USE_MOTION_BLUR
     vec4 pixColor = motionBlurSample(tex, motionPrevBox, motionCurrBox, motionSourceBox, motionSourceTexOrigin, motionSourceTexSize, motionSamples, USE_RGBA == 1);
@@ -77,9 +93,9 @@ void main() {
 #endif
 #else
 #if USE_RGBA
-    vec4 pixColor = texture(tex, v_texcoord);
+    vec4 pixColor = sampleSurface(tex, v_texcoord);
 #else
-    vec4 pixColor = vec4(texture(tex, v_texcoord).rgb, 1.0);
+    vec4 pixColor = vec4(sampleSurface(tex, v_texcoord).rgb, 1.0);
 #endif
 #if USE_BLUR_MATTE
     float blurAlphaMask = clamp(texture(blurAlphaMatte, v_texcoord).r, 0.0, 1.0);

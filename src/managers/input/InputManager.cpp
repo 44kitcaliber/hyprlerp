@@ -40,6 +40,7 @@
 #include "../../pointer/PointerManager.hpp"
 #include "../../pointer/PointerController.hpp"
 #include "../../managers/SeatManager.hpp"
+#include "../../managers/overview/MissionControl.hpp"
 #include "../../keybinds/Manager.hpp"
 #include "../../keybinds/Resolver.hpp"
 #include "../../managers/fullscreen/FullscreenController.hpp"
@@ -261,6 +262,13 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
 
     Vector2D const mouseCoords        = overridePos.value_or(getMouseCoordsInternal());
     auto const     MOUSECOORDSFLOORED = mouseCoords.floor();
+
+    if (g_pMissionControl && g_pMissionControl->handlesInput() && !g_pMissionControl->isPointOnDock(mouseCoords)) {
+        m_lastCursorPosFloored = MOUSECOORDSFLOORED;
+        g_pSeatManager->setPointerFocus(nullptr, {});
+        g_pMissionControl->onPointerMove(mouseCoords);
+        return;
+    }
 
     if (MOUSECOORDSFLOORED == m_lastCursorPosFloored && !refocus && !pointerOnly)
         return;
@@ -745,6 +753,16 @@ void CInputManager::onMouseButton(IPointer::SButtonEvent e, SP<IPointer> mouse) 
     if (e.mouse)
         recheckMouseWarpOnMouseInput();
 
+    if (g_pMissionControl && g_pMissionControl->handlesInput()) {
+        if (g_pMissionControl->isPointOnDock(Pointer::mgr()->position())) {
+            if (e.state == WL_POINTER_BUTTON_STATE_PRESSED)
+                g_pMissionControl->close(false);
+        } else {
+            g_pMissionControl->onPointerButton(e);
+            return;
+        }
+    }
+
     PROTO::inputCapture->button(e.button, e.state);
 
     if (Hotkeys::mgr()->onButton(e, mouse)) {
@@ -1034,6 +1052,11 @@ void CInputManager::onMouseWheel(IPointer::SAxisEvent e, SP<IPointer> pointer) {
 
     if (e.mouse)
         recheckMouseWarpOnMouseInput();
+
+    if (g_pMissionControl && g_pMissionControl->handlesInput() && !g_pMissionControl->isPointOnDock(Pointer::mgr()->position())) {
+        g_pMissionControl->onPointerAxis(e);
+        return;
+    }
 
     PROTO::inputCapture->axis(e.axis, e.delta);
     if (e.source == 0)
@@ -1821,6 +1844,12 @@ void CInputManager::onKeyboardKey(const IKeyboard::SKeyEvent& event, SP<IKeyboar
     if (!DISALLOWACTION) {
         const bool HOTKEY_CONSUMED = Hotkeys::mgr()->onKey(event, pKeyboard);
         passEvent                  = Keybinds::mgr()->onKeyEvent(event, pKeyboard) && !HOTKEY_CONSUMED && !PROTO::inputCapture->isCaptured();
+    }
+
+    if (g_pMissionControl && g_pMissionControl->handlesInput()) {
+        if (passEvent)
+            g_pMissionControl->onKeyboardKey(event, pKeyboard);
+        return;
     }
 
     if (g_pSeatManager->m_keyboardEventHandlers.dispatch(event, pKeyboard, passEvent))

@@ -1204,7 +1204,7 @@ void CHyprOpenGLImpl::renderRectWithDamageInternal(CRenderContext& ctx, const CB
     // Rounded corners
     shader->setUniformFloat2(SHADER_TOP_LEFT, sc<float>(TOPLEFT.x), sc<float>(TOPLEFT.y));
     shader->setUniformFloat2(SHADER_FULL_SIZE, sc<float>(FULLSIZE.x), sc<float>(FULLSIZE.y));
-    shader->setUniformFloat(SHADER_RADIUS, data.round);
+    shader->setUniformFloat(SHADER_RADIUS, data.round * ctx.m_data.renderModif.combinedScale());
     shader->setUniformFloat(SHADER_ROUNDING_POWER, data.roundingPower);
 
     glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
@@ -1563,10 +1563,11 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
     }
     const auto TOPLEFT  = roundingBounds.pos();
     const auto FULLSIZE = roundingBounds.size();
-    // Rounded corners
+    // Rounded corners (scale radius proportionally with renderModif so downscaled windows keep crisp proportions)
+    const float modifScale = ctx.m_data.renderModif.combinedScale();
     shader->setUniformFloat2(SHADER_TOP_LEFT, TOPLEFT.x, TOPLEFT.y);
     shader->setUniformFloat2(SHADER_FULL_SIZE, FULLSIZE.x, FULLSIZE.y);
-    shader->setUniformFloat(SHADER_RADIUS, data.round);
+    shader->setUniformFloat(SHADER_RADIUS, data.round * modifScale);
     shader->setUniformFloat(SHADER_ROUNDING_POWER, data.roundingPower);
 
     if (data.motionBlur.enabled) {
@@ -2030,8 +2031,9 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
     if (data.borderSize < 1)
         return;
 
-    int scaledBorderSize = std::round(data.borderSize * m_renderData.pMonitor->m_scale);
-    scaledBorderSize     = std::round(scaledBorderSize * ctx.m_data.renderModif.combinedScale());
+    const float modifScale = ctx.m_data.renderModif.combinedScale();
+    int         scaledBorderSize = std::round(data.borderSize * m_renderData.pMonitor->m_scale);
+    scaledBorderSize             = std::round(scaledBorderSize * modifScale);
 
     // adjust box
     CBox newBox = innerBox;
@@ -2040,7 +2042,9 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
     newBox.width += 2 * scaledBorderSize;
     newBox.height += 2 * scaledBorderSize;
 
-    float       round = data.round + (data.round == 0 ? 0 : scaledBorderSize);
+    const float scaledRound      = data.round * modifScale;
+    float       round            = scaledRound + (scaledRound == 0 ? 0 : scaledBorderSize);
+    const float scaledOuterRound = data.outerRound == -1 ? -1.f : (data.outerRound * modifScale);
 
     const auto& glMatrix = g_pHyprRenderer->projectBoxToTarget(ctx, newBox);
 
@@ -2070,7 +2074,7 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
     shader->setUniformFloat2(SHADER_FULL_SIZE, sc<float>(FULLSIZE.x), sc<float>(FULLSIZE.y));
     shader->setUniformFloat2(SHADER_FULL_SIZE_UNTRANSFORMED, sc<float>(newBox.width), sc<float>(newBox.height));
     shader->setUniformFloat(SHADER_RADIUS, round);
-    shader->setUniformFloat(SHADER_RADIUS_OUTER, data.outerRound == -1 ? round : data.outerRound);
+    shader->setUniformFloat(SHADER_RADIUS_OUTER, scaledOuterRound == -1.f ? round : scaledOuterRound);
     shader->setUniformFloat(SHADER_ROUNDING_POWER, data.roundingPower);
     shader->setUniformFloat(SHADER_THICK, scaledBorderSize);
 
@@ -2113,8 +2117,9 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
     if (data.borderSize < 1)
         return;
 
-    int scaledBorderSize = std::round(data.borderSize * m_renderData.pMonitor->m_scale);
-    scaledBorderSize     = std::round(scaledBorderSize * ctx.m_data.renderModif.combinedScale());
+    const float modifScale = ctx.m_data.renderModif.combinedScale();
+    int         scaledBorderSize = std::round(data.borderSize * m_renderData.pMonitor->m_scale);
+    scaledBorderSize             = std::round(scaledBorderSize * modifScale);
 
     // adjust box
     CBox newBox = innerBox;
@@ -2123,7 +2128,9 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
     newBox.width += 2 * scaledBorderSize;
     newBox.height += 2 * scaledBorderSize;
 
-    float       round = data.round + (data.round == 0 ? 0 : scaledBorderSize);
+    const float scaledRound      = data.round * modifScale;
+    float       round            = scaledRound + (scaledRound == 0 ? 0 : scaledBorderSize);
+    const float scaledOuterRound = data.outerRound == -1 ? -1.f : (data.outerRound * modifScale);
 
     const auto& glMatrix = g_pHyprRenderer->projectBoxToTarget(ctx, newBox);
 
@@ -2156,7 +2163,7 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
     shader->setUniformFloat2(SHADER_FULL_SIZE, sc<float>(FULLSIZE.x), sc<float>(FULLSIZE.y));
     shader->setUniformFloat2(SHADER_FULL_SIZE_UNTRANSFORMED, sc<float>(newBox.width), sc<float>(newBox.height));
     shader->setUniformFloat(SHADER_RADIUS, round);
-    shader->setUniformFloat(SHADER_RADIUS_OUTER, data.outerRound == -1 ? round : data.outerRound);
+    shader->setUniformFloat(SHADER_RADIUS_OUTER, scaledOuterRound == -1.f ? round : scaledOuterRound);
     shader->setUniformFloat(SHADER_ROUNDING_POWER, data.roundingPower);
     shader->setUniformFloat(SHADER_THICK, scaledBorderSize);
 
@@ -2232,17 +2239,21 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
     shader->setUniformFloat(SHADER_ALPHA, a);
     shader->setUniformFloat(SHADER_GRADIENT_LERP, lerp);
 
-    const auto TOPLEFT     = Vector2D(range + round, range + round);
-    const auto BOTTOMRIGHT = Vector2D(newBox.width - (range + round), newBox.height - (range + round));
+    const float modifScale  = ctx.m_data.renderModif.combinedScale();
+    const float scaledRound = round * modifScale;
+    const float scaledRange = range * modifScale;
+
+    const auto TOPLEFT     = Vector2D(scaledRange + scaledRound, scaledRange + scaledRound);
+    const auto BOTTOMRIGHT = Vector2D(newBox.width - (scaledRange + scaledRound), newBox.height - (scaledRange + scaledRound));
     const auto FULLSIZE    = Vector2D(newBox.width, newBox.height);
 
     // Rounded corners
     shader->setUniformFloat2(SHADER_TOP_LEFT, sc<float>(TOPLEFT.x), sc<float>(TOPLEFT.y));
     shader->setUniformFloat2(SHADER_BOTTOM_RIGHT, sc<float>(BOTTOMRIGHT.x), sc<float>(BOTTOMRIGHT.y));
     shader->setUniformFloat2(SHADER_FULL_SIZE, sc<float>(FULLSIZE.x), sc<float>(FULLSIZE.y));
-    shader->setUniformFloat(SHADER_RADIUS, round);
+    shader->setUniformFloat(SHADER_RADIUS, scaledRound);
     shader->setUniformFloat(SHADER_ROUNDING_POWER, roundingPower);
-    shader->setUniformFloat(SHADER_RANGE, range);
+    shader->setUniformFloat(SHADER_RANGE, scaledRange);
     shader->setUniformFloat(SHADER_SHADOW_POWER, SHADOWPOWER);
     shader->setUniformFloat2(SHADER_WINDOW_TOP_LEFT, -1.F, -1.F);
     shader->setUniformFloat2(SHADER_WINDOW_BOTTOM_RIGHT, -1.F, -1.F);

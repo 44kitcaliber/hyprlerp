@@ -45,6 +45,7 @@ class IHLBuffer;
 class CEventLoopTimer;
 class CToplevelExportProtocolManager;
 class CInputManager;
+class CMissionControl;
 struct SSessionLockSurface;
 struct SBackdropScope;
 namespace Screenshare {
@@ -338,6 +339,7 @@ namespace Render {
         friend class Monitor::CMonitor;
         friend class CMonitorFrameScheduler;
         friend class CMonitorScene;
+        friend class ::CMissionControl;
 
       private:
         enum class eFadeoutFilter : uint8_t {
