@@ -172,6 +172,9 @@ class CInputManager {
     void               onPinchUpdate(IPointer::SPinchUpdateEvent);
     void               onPinchEnd(IPointer::SPinchEndEvent);
 
+    void               onHoldBegin(IPointer::SHoldBeginEvent);
+    void               onHoldEnd(IPointer::SHoldEndEvent);
+
     void               onTabletAxis(CTablet::SAxisEvent);
     void               onTabletProximity(CTablet::SProximityEvent);
     void               onTabletTip(CTablet::STipEvent);
@@ -307,9 +310,10 @@ class CInputManager {
     // for swallowing blind key presses while DPMS is off (and their matching releases)
     std::unordered_set<uint32_t> m_dpmsSwallowedKeys;
 
-    // track whether the current touchpad swipe/pinch is being forwarded to the focused client
+    // track whether the current touchpad swipe/pinch/hold is being forwarded to the focused client
     bool m_swipeSentToClient = false;
     bool m_pinchSentToClient = false;
+    bool m_holdSentToClient  = false;
 
     // idle inhibitors
     struct SIdleInhibitor {

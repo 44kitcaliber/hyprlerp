@@ -440,6 +440,8 @@ std::vector<SP<IValue>> Values::getConfigValues() {
          */
 
         MS<Bool>("input:touchpad:disable_while_typing", "Disable the touchpad while typing.", true, {.refresh = Supplementary::REFRESH_INPUT_DEVICES}),
+        MS<Bool>("input:touchpad:disable_on_external_mouse", "Disable the built-in touchpad when an external mouse is connected.", false,
+                 {.refresh = Supplementary::REFRESH_INPUT_DEVICES}),
         MS<Bool>("input:touchpad:natural_scroll", "Inverts scrolling direction.", false, {.refresh = Supplementary::REFRESH_INPUT_DEVICES}),
         MS<Float>("input:touchpad:scroll_factor", "Multiplier applied to the amount of scroll movement.", 1,
                   {.min = 0, .max = 100, .refresh = Supplementary::REFRESH_INPUT_DEVICES}),

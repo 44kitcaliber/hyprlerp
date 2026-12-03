@@ -1445,20 +1445,21 @@ void CInputManager::setPointerConfigs() {
         auto       devname = m->m_hlName;
 
         const auto HASCONFIG = Config::mgr()->deviceConfigExists(devname);
+        bool       deviceEnabled = true;
 
         if (HASCONFIG) {
-            const auto ENABLED = HASCONFIG && Config::mgr()->deviceConfigExplicitlySet(devname, "enabled") ? Config::mgr()->getDeviceInt(devname, "enabled") : true;
-            if (ENABLED && !m->m_connected) {
+            deviceEnabled = Config::mgr()->deviceConfigExplicitlySet(devname, "enabled") ? Config::mgr()->getDeviceInt(devname, "enabled") : true;
+            if (deviceEnabled && !m->m_connected) {
                 Pointer::mgr()->attachPointer(m);
                 m->m_connected = true;
-            } else if (!ENABLED && m->m_connected) {
+            } else if (!deviceEnabled && m->m_connected) {
                 Pointer::mgr()->detachPointer(m);
                 m->m_connected = false;
             }
 
             if (m->aq() && m->aq()->getLibinputHandle()) {
                 const auto LIBINPUTDEV = m->aq()->getLibinputHandle();
-                const auto mode        = ENABLED ? LIBINPUT_CONFIG_SEND_EVENTS_ENABLED : LIBINPUT_CONFIG_SEND_EVENTS_DISABLED;
+                const auto mode        = deviceEnabled ? LIBINPUT_CONFIG_SEND_EVENTS_ENABLED : LIBINPUT_CONFIG_SEND_EVENTS_DISABLED;
                 if (libinput_device_config_send_events_get_mode(LIBINPUTDEV) != mode)
                     libinput_device_config_send_events_set_mode(LIBINPUTDEV, mode);
             }
@@ -1479,6 +1480,16 @@ void CInputManager::setPointerConfigs() {
             double     touchw = 0, touchh = 0;
             const auto ISTOUCHPAD = libinput_device_has_capability(LIBINPUTDEV, LIBINPUT_DEVICE_CAP_POINTER) &&
                 libinput_device_get_size(LIBINPUTDEV, &touchw, &touchh) == 0; // pointer with size is a touchpad
+
+            if (ISTOUCHPAD && deviceEnabled) {
+                const auto DISABLE_ON_MOUSE = Config::mgr()->getDeviceInt(devname, "disable_on_external_mouse", "input:touchpad:disable_on_external_mouse") != 0;
+                const auto MODES            = libinput_device_config_send_events_get_modes(LIBINPUTDEV);
+                const auto MODE             = (DISABLE_ON_MOUSE && (MODES & LIBINPUT_CONFIG_SEND_EVENTS_DISABLED_ON_EXTERNAL_MOUSE)) ?
+                    LIBINPUT_CONFIG_SEND_EVENTS_DISABLED_ON_EXTERNAL_MOUSE :
+                    LIBINPUT_CONFIG_SEND_EVENTS_ENABLED;
+                if (libinput_device_config_send_events_get_mode(LIBINPUTDEV) != MODE)
+                    libinput_device_config_send_events_set_mode(LIBINPUTDEV, MODE);
+            }
 
             if (Config::mgr()->getDeviceInt(devname, "clickfinger_behavior", "input:touchpad:clickfinger_behavior") == 0) // toggle software buttons or clickfinger
                 libinput_device_config_click_set_method(LIBINPUTDEV, LIBINPUT_CONFIG_CLICK_METHOD_BUTTON_AREAS);
@@ -2501,5 +2512,36 @@ void CInputManager::onPinchEnd(IPointer::SPinchEndEvent e) {
     if (m_pinchSentToClient) {
         m_pinchSentToClient = false;
         PROTO::pointerGestures->pinchEnd(e.timeMs, e.cancelled);
+    }
+}
+
+void CInputManager::onHoldBegin(IPointer::SHoldBeginEvent e) {
+    Event::SCallbackInfo info;
+    Event::bus()->m_events.gesture.hold.begin.emit(e, info);
+    if (info.cancelled)
+        return;
+
+    g_pTrackpadGestures->gestureBegin(e);
+
+    if (g_pTrackpadGestures->isHoldActive()) {
+        m_holdSentToClient = false;
+        return;
+    }
+
+    m_holdSentToClient = true;
+    PROTO::pointerGestures->holdBegin(e.timeMs, e.fingers);
+}
+
+void CInputManager::onHoldEnd(IPointer::SHoldEndEvent e) {
+    Event::SCallbackInfo info;
+    Event::bus()->m_events.gesture.hold.end.emit(e, info);
+    if (info.cancelled)
+        return;
+
+    g_pTrackpadGestures->gestureEnd(e);
+
+    if (m_holdSentToClient) {
+        m_holdSentToClient = false;
+        PROTO::pointerGestures->holdEnd(e.timeMs, e.cancelled);
     }
 }

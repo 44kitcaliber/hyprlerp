@@ -14,6 +14,7 @@
 #include "../../../desktop/view/LayerSurface.hpp"
 #include "../../../desktop/view/window/Window.hpp"
 #include "../../../managers/input/InputManager.hpp"
+#include "../../../managers/input/ShowDesktop.hpp"
 #include "../../../pointer/PointerManager.hpp"
 #include "../../../protocols/GlobalShortcuts.hpp"
 #include "../../../state/MonitorState.hpp"
@@ -459,6 +460,47 @@ static int hlGlobalShortcutRegistered(lua_State* L) {
     return 1;
 }
 
+static int hlShowDesktop(lua_State* L) {
+    if (lua_type(L, 1) != LUA_TSTRING)
+        return Internal::configError(L, "hl.show_desktop: bad argument 1: expected string, got {}", luaL_typename(L, 1));
+
+    const std::string_view cmd = lua_tostring(L, 1);
+    if (!g_pShowDesktop) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
+
+    if (cmd == "active") {
+        lua_pushboolean(L, g_pShowDesktop->isActive());
+        return 1;
+    }
+    if (cmd == "begin") {
+        lua_pushboolean(L, g_pShowDesktop->begin());
+        return 1;
+    }
+    if (cmd == "progress") {
+        if (!lua_isnumber(L, 2))
+            return Internal::configError(L, "hl.show_desktop: progress expects number");
+        g_pShowDesktop->setProgress(sc<float>(lua_tonumber(L, 2)));
+        return 0;
+    }
+    if (cmd == "finish") {
+        g_pShowDesktop->finish(lua_toboolean(L, 2) != 0);
+        return 0;
+    }
+    if (cmd == "restore") {
+        const bool refocus = lua_isnoneornil(L, 2) ? true : (lua_toboolean(L, 2) != 0);
+        g_pShowDesktop->restore(refocus);
+        return 0;
+    }
+    if (cmd == "toggle") {
+        g_pShowDesktop->toggle();
+        return 0;
+    }
+
+    return Internal::configError(L, "hl.show_desktop: unknown command \"{}\"", cmd);
+}
+
 void Internal::registerQueryBindings(lua_State* L) {
     Internal::setFn(L, "get_devices", hlGetDevices);
     Internal::setFn(L, "get_windows", hlGetWindows);
@@ -481,4 +523,5 @@ void Internal::registerQueryBindings(lua_State* L) {
     Internal::setFn(L, "get_last_workspace", hlGetLastWorkspace);
     Internal::setFn(L, "get_current_submap", hlGetCurrentSubmap);
     Internal::setFn(L, "global_shortcut_registered", hlGlobalShortcutRegistered);
+    Internal::setFn(L, "show_desktop", hlShowDesktop);
 }

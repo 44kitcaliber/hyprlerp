@@ -153,6 +153,7 @@ namespace Config::Values {
         "input:numlock_by_default",
         "input:resolve_binds_by_sym",
         "input:touchpad:disable_while_typing",
+        "input:touchpad:disable_on_external_mouse",
         "input:touchpad:clickfinger_behavior",
         "input:touchpad:middle_button_emulation",
         "input:touchpad:tap-to-click",

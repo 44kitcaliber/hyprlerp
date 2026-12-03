@@ -24,8 +24,15 @@ class CTrackpadGestures {
     void                             gestureUpdate(const IPointer::SPinchUpdateEvent& e);
     void                             gestureEnd(const IPointer::SPinchEndEvent& e);
 
+    void                             gestureBegin(const IPointer::SHoldBeginEvent& e);
+    void                             gestureEnd(const IPointer::SHoldEndEvent& e);
+
     bool                             isActive() const {
         return m_activeGesture != nullptr;
+    }
+
+    bool                             isHoldActive() const {
+        return m_activeHold != nullptr;
     }
 
     eTrackpadGestureDirection        dirForString(const std::string_view& s);
@@ -47,6 +54,9 @@ class CTrackpadGestures {
     Vector2D                      m_currentTotalDelta = {};
     SP<SGestureData>              m_activeGesture     = nullptr;
     bool                          m_gestureFindFailed = false;
+
+    SP<SGestureData>              m_activeHold        = nullptr;
+    uint32_t                      m_holdStartTimeMs   = 0;
 };
 
 inline UP<CTrackpadGestures> g_pTrackpadGestures = makeUnique<CTrackpadGestures>();

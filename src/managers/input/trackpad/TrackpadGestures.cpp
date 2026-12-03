@@ -8,6 +8,7 @@
 
 void CTrackpadGestures::clearGestures() {
     m_gestures.clear();
+    m_activeHold.reset();
 }
 
 eTrackpadGestureDirection CTrackpadGestures::dirForString(const std::string_view& s) {
@@ -34,6 +35,10 @@ eTrackpadGestureDirection CTrackpadGestures::dirForString(const std::string_view
         return TRACKPAD_GESTURE_DIR_PINCH_IN;
     if (lc == "pinchout" || lc == "zoomout")
         return TRACKPAD_GESTURE_DIR_PINCH_OUT;
+    if (lc == "hold")
+        return TRACKPAD_GESTURE_DIR_HOLD;
+    if (lc == "tap")
+        return TRACKPAD_GESTURE_DIR_TAP;
 
     return TRACKPAD_GESTURE_DIR_NONE;
 }
@@ -50,6 +55,8 @@ const char* CTrackpadGestures::stringForDir(eTrackpadGestureDirection dir) {
         case TRACKPAD_GESTURE_DIR_PINCH: return "PINCH";
         case TRACKPAD_GESTURE_DIR_PINCH_IN: return "PINCH_IN";
         case TRACKPAD_GESTURE_DIR_PINCH_OUT: return "PINCH_OUT";
+        case TRACKPAD_GESTURE_DIR_HOLD: return "HOLD";
+        case TRACKPAD_GESTURE_DIR_TAP: return "TAP";
         default: return "ERROR";
     }
     return "ERROR";
@@ -76,6 +83,8 @@ std::expected<void, std::string> CTrackpadGestures::addGesture(UP<ITrackpadGestu
             case TRACKPAD_GESTURE_DIR_PINCH:
             case TRACKPAD_GESTURE_DIR_PINCH_IN:
             case TRACKPAD_GESTURE_DIR_PINCH_OUT: axis = TRACKPAD_GESTURE_DIR_PINCH; break;
+            case TRACKPAD_GESTURE_DIR_HOLD:
+            case TRACKPAD_GESTURE_DIR_TAP: axis = TRACKPAD_GESTURE_DIR_HOLD; break;
             default: TRACKPAD_GESTURE_DIR_NONE; break;
         }
 
@@ -247,4 +256,51 @@ void CTrackpadGestures::gestureEnd(const IPointer::SPinchEndEvent& e) {
     m_activeGesture->gesture->end({.pinch = &e, .direction = m_activeGesture->direction, .scale = m_activeGesture->deltaScale});
 
     m_activeGesture.reset();
+}
+
+void CTrackpadGestures::gestureBegin(const IPointer::SHoldBeginEvent& e) {
+    static auto PDISABLEINHIBIT = CConfigValue<Config::INTEGER>("binds:disable_keybind_grabbing");
+
+    m_activeHold.reset();
+    m_holdStartTimeMs = e.timeMs;
+
+    const auto MODS = g_pInputManager->getModsFromAllKBs();
+
+    for (const auto& g : m_gestures) {
+        if (g->direction != TRACKPAD_GESTURE_DIR_HOLD && g->direction != TRACKPAD_GESTURE_DIR_TAP)
+            continue;
+
+        if (g->fingerCount != e.fingers)
+            continue;
+
+        if (g->modMask != MODS)
+            continue;
+
+        if (PROTO::shortcutsInhibit->isInhibited() && !*PDISABLEINHIBIT && !g->disableInhibit)
+            continue;
+
+        m_activeHold        = g;
+        g->currentDirection = g->direction;
+        if (g->direction == TRACKPAD_GESTURE_DIR_HOLD)
+            m_activeHold->gesture->begin({.hold = &e, .direction = TRACKPAD_GESTURE_DIR_HOLD, .scale = g->deltaScale});
+        break;
+    }
+}
+
+void CTrackpadGestures::gestureEnd(const IPointer::SHoldEndEvent& e) {
+    if (!m_activeHold)
+        return;
+
+    auto active = std::move(m_activeHold);
+    m_activeHold.reset();
+
+    if (active->direction == TRACKPAD_GESTURE_DIR_TAP) {
+        constexpr uint32_t MAX_TAP_MS = 400;
+        const bool         shortHold  = e.timeMs >= m_holdStartTimeMs && (e.timeMs - m_holdStartTimeMs) <= MAX_TAP_MS;
+        if (!e.cancelled && shortHold)
+            active->gesture->end({.hold = &e, .direction = TRACKPAD_GESTURE_DIR_TAP, .scale = active->deltaScale});
+        return;
+    }
+
+    active->gesture->end({.hold = &e, .direction = TRACKPAD_GESTURE_DIR_HOLD, .scale = active->deltaScale});
 }

@@ -4,6 +4,8 @@
 #include "../../desktop/DesktopTypes.hpp"
 #include "../../helpers/signal/Signal.hpp"
 #include <hyprutils/math/Vector2D.hpp>
+#include <chrono>
+#include <deque>
 #include <optional>
 #include <vector>
 
@@ -41,17 +43,23 @@ class CUnifiedWorkspaceSwipeGesture {
     bool                      validOrigin() const;
     bool                      endSegment();
 
+    struct SVelocitySample {
+        std::chrono::steady_clock::time_point time;
+        double                                delta = 0;
+    };
+
+    double                    releaseSpeed() const;
+
     std::vector<SParticipant> m_participants;
     PHLWORKSPACE              m_workspaceBegin = nullptr;
     PHLMONITORREF             m_monitor;
 
-    double                    m_delta            = 0;
-    double                    m_boundaryDelta    = 0;
-    int                       m_initialDirection = 0;
-    float                     m_avgSpeed         = 0;
-    int                       m_speedPoints      = 0;
-    uint64_t                  m_sessionID        = 0;
-    uint64_t                  m_sessionSerial    = 0;
+    double                      m_delta            = 0;
+    double                      m_boundaryDelta    = 0;
+    int                         m_initialDirection = 0;
+    std::deque<SVelocitySample> m_velocitySamples;
+    uint64_t                    m_sessionID        = 0;
+    uint64_t                    m_sessionSerial    = 0;
 
     struct {
         CHyprSignalListener monitorDisconnect;

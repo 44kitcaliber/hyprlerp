@@ -253,6 +253,7 @@ namespace {
         {"numlock_by_default", []() -> ILuaConfigValue* { return new CLuaConfigBool(false); }},
         {"resolve_binds_by_sym", []() -> ILuaConfigValue* { return new CLuaConfigBool(false); }},
         {"disable_while_typing", []() -> ILuaConfigValue* { return new CLuaConfigBool(true); }},
+        {"disable_on_external_mouse", []() -> ILuaConfigValue* { return new CLuaConfigBool(false); }},
         {"clickfinger_behavior", []() -> ILuaConfigValue* { return new CLuaConfigBool(false); }},
         {"middle_button_emulation", []() -> ILuaConfigValue* { return new CLuaConfigBool(false); }},
         {"tap_to_click", []() -> ILuaConfigValue* { return new CLuaConfigBool(true); }},

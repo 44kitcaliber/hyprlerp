@@ -151,8 +151,7 @@ void CUnifiedWorkspaceSwipeGesture::reset() {
     m_delta            = 0;
     m_boundaryDelta    = 0;
     m_initialDirection = 0;
-    m_avgSpeed         = 0;
-    m_speedPoints      = 0;
+    m_velocitySamples.clear();
     m_sessionID        = 0;
 }
 
@@ -188,8 +187,7 @@ bool CUnifiedWorkspaceSwipeGesture::begin(PHLMONITOR monitor) {
     m_delta            = 0;
     m_boundaryDelta    = 0;
     m_monitor          = MONITOR;
-    m_avgSpeed         = 0;
-    m_speedPoints      = 0;
+    m_velocitySamples.clear();
     m_initialDirection = 0;
     m_sessionID        = ++m_sessionSerial;
 
@@ -234,11 +232,13 @@ void CUnifiedWorkspaceSwipeGesture::update(double delta) {
     const auto   YDISTANCE     = m_monitor->m_size.y + *PWORKSPACEGAP;
     const auto   ANIMSTYLE     = m_workspaceBegin->m_renderOffset->getStyle();
     const bool   VERTANIMS     = ANIMSTYLE == "slidevert" || ANIMSTYLE.starts_with("slidefadevert");
-    const double d             = m_delta - delta;
+    const double step          = delta - m_delta;
     m_delta                    = delta;
 
-    m_avgSpeed = (m_avgSpeed * m_speedPoints + abs(d)) / (m_speedPoints + 1);
-    m_speedPoints++;
+    const auto now = std::chrono::steady_clock::now();
+    m_velocitySamples.push_back({.time = now, .delta = step});
+    while (m_velocitySamples.size() > 1 && (now - m_velocitySamples.front().time) > std::chrono::milliseconds(150))
+        m_velocitySamples.pop_front();
 
     auto workspaceLeft  = State::Workspace::resolver()->getWorkspaceTargetFromString((*PSWIPEUSER ? "r-1" : "m-1"), m_monitor.lock());
     auto workspaceRight = State::Workspace::resolver()->getWorkspaceTargetFromString((*PSWIPEUSER ? "r+1" : "m+1"), m_monitor.lock());
@@ -372,6 +372,25 @@ void CUnifiedWorkspaceSwipeGesture::update(double delta) {
     }
 }
 
+double CUnifiedWorkspaceSwipeGesture::releaseSpeed() const {
+    if (m_velocitySamples.empty())
+        return 0.0;
+
+    const auto now = std::chrono::steady_clock::now();
+    // Pausing fingers still before lifting kills flick momentum.
+    if (now - m_velocitySamples.back().time > std::chrono::milliseconds(120))
+        return 0.0;
+
+    double total = 0.0;
+    for (const auto& s : m_velocitySamples)
+        total += s.delta;
+
+    const auto elapsedMs = std::chrono::duration<double, std::milli>(m_velocitySamples.back().time - m_velocitySamples.front().time).count();
+    const auto spanMs    = std::max(elapsedMs, 8.0);
+    // Normalize to an 8 ms frame so workspace_swipe_min_speed_to_force behaves consistently across touchpad poll rates.
+    return (total / spanMs) * 8.0;
+}
+
 void CUnifiedWorkspaceSwipeGesture::end() {
     endSegment();
 }
@@ -425,7 +444,12 @@ bool CUnifiedWorkspaceSwipeGesture::endSegment() {
     const auto XDISTANCE          = m_monitor->m_size.x + *PWORKSPACEGAP;
     const auto YDISTANCE          = m_monitor->m_size.y + *PWORKSPACEGAP;
 
-    if ((abs(m_delta) < SWIPEDISTANCE * *PSWIPEPERC && (*PSWIPEFORC == 0 || (*PSWIPEFORC != 0 && m_avgSpeed < *PSWIPEFORC))) || abs(m_delta) < 2) {
+    const double signedSpeed      = releaseSpeed();
+    const double directionalSpeed = m_delta < 0 ? -signedSpeed : signedSpeed;
+    const bool   reversed         = directionalSpeed < -6.0;
+    const bool   fastEnough       = *PSWIPEFORC != 0 && directionalSpeed >= *PSWIPEFORC;
+
+    if (abs(m_delta) < 2 || reversed || (abs(m_delta) < SWIPEDISTANCE * *PSWIPEPERC && !fastEnough)) {
         // revert
         if (abs(m_delta) < 2) {
             if (PWORKSPACEL != m_workspaceBegin)

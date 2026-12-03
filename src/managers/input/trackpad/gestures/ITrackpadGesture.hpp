@@ -11,6 +11,7 @@ class ITrackpadGesture {
         // this has update because we wait for the delta
         const IPointer::SSwipeUpdateEvent* swipe     = nullptr;
         const IPointer::SPinchUpdateEvent* pinch     = nullptr;
+        const IPointer::SHoldBeginEvent*   hold      = nullptr;
         eTrackpadGestureDirection          direction = TRACKPAD_GESTURE_DIR_NONE;
         float                              scale     = 1.F;
     };
@@ -25,11 +26,12 @@ class ITrackpadGesture {
     struct STrackpadGestureEnd {
         const IPointer::SSwipeEndEvent* swipe     = nullptr;
         const IPointer::SPinchEndEvent* pinch     = nullptr;
+        const IPointer::SHoldEndEvent*  hold      = nullptr;
         eTrackpadGestureDirection       direction = TRACKPAD_GESTURE_DIR_NONE;
         float                           scale     = 1.F;
 
         bool                            cancelled() const {
-            return (swipe && swipe->cancelled) || (pinch && pinch->cancelled);
+            return (swipe && swipe->cancelled) || (pinch && pinch->cancelled) || (hold && hold->cancelled);
         }
     };
 

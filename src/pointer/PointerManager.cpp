@@ -1211,7 +1211,7 @@ void CPointerManager::attachPointer(SP<IPointer> pointer) {
         }
 
         m_dpmsSwallowedHold = false;
-        PROTO::pointerGestures->holdBegin(event.timeMs, event.fingers);
+        g_pInputManager->onHoldBegin(event);
         PROTO::idle->onActivity();
     });
 
@@ -1221,7 +1221,7 @@ void CPointerManager::attachPointer(SP<IPointer> pointer) {
             return;
         }
 
-        PROTO::pointerGestures->holdEnd(event.timeMs, event.cancelled);
+        g_pInputManager->onHoldEnd(event);
         PROTO::idle->onActivity();
     });
 

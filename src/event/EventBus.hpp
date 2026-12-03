@@ -174,6 +174,11 @@ namespace Event {
                     Cancellable<IPointer::SPinchEndEvent>    end;
                     Cancellable<IPointer::SPinchUpdateEvent> update;
                 } pinch;
+
+                struct {
+                    Cancellable<IPointer::SHoldBeginEvent> begin;
+                    Cancellable<IPointer::SHoldEndEvent>   end;
+                } hold;
             } gesture;
 
             struct {

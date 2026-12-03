@@ -20,6 +20,8 @@ static const char* directionToString(eTrackpadGestureDirection dir) {
         case TRACKPAD_GESTURE_DIR_PINCH: return "PINCH";
         case TRACKPAD_GESTURE_DIR_PINCH_IN: return "PINCH_IN";
         case TRACKPAD_GESTURE_DIR_PINCH_OUT: return "PINCH_OUT";
+        case TRACKPAD_GESTURE_DIR_HOLD: return "HOLD";
+        case TRACKPAD_GESTURE_DIR_TAP: return "TAP";
         default: return "NONE";
     }
 }
@@ -65,6 +67,13 @@ static int pushGestureEvent(lua_State* L, const ITrackpadGesture::STrackpadGestu
         lua_setfield(L, -2, "scale");
         lua_pushnumber(L, e.pinch->rotation);
         lua_setfield(L, -2, "rotation");
+    } else if (e.hold) {
+        lua_pushstring(L, "hold");
+        lua_setfield(L, -2, "type");
+        lua_pushinteger(L, e.hold->timeMs);
+        lua_setfield(L, -2, "time_ms");
+        lua_pushinteger(L, e.hold->fingers);
+        lua_setfield(L, -2, "fingers");
     }
 
     return 1;
@@ -116,6 +125,13 @@ static int pushGestureEvent(lua_State* L, const ITrackpadGesture::STrackpadGestu
         lua_pushinteger(L, e.pinch->timeMs);
         lua_setfield(L, -2, "time_ms");
         lua_pushboolean(L, e.pinch->cancelled);
+        lua_setfield(L, -2, "cancelled");
+    } else if (e.hold) {
+        lua_pushstring(L, "hold");
+        lua_setfield(L, -2, "type");
+        lua_pushinteger(L, e.hold->timeMs);
+        lua_setfield(L, -2, "time_ms");
+        lua_pushboolean(L, e.hold->cancelled);
         lua_setfield(L, -2, "cancelled");
     }
 
