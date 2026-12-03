@@ -746,3 +746,39 @@ TEST_F(DefaultFloatingPlacementUnit, RecalculateRestoresGeometryWhenWorkAreaRetu
     m_floating->recalculate();
     EXPECT_EQ(w1->layoutTarget()->position(), CBox(2640, 180, 1000, 800));
 }
+
+TEST_F(DefaultFloatingPlacementUnit, RestoresFloatingPositionAndSizeAcrossTilingRoundTrip) {
+    m_monitor->m_position       = {100, 50};
+    m_space->m_workArea         = {100, 50, 1600, 900};
+    m_space->m_floatingWorkArea = {100, 50, 1600, 900};
+
+    auto       w1 = makeWindow("app.roundtrip.1");
+    auto       w2 = makeWindow("app.roundtrip.2");
+    const CBox B1{140, 110, 620, 440};
+    const CBox B2{820, 210, 740, 520};
+
+    registerSibling(w1, B1);
+    registerSibling(w2, B2);
+
+    // Tile both windows (w2 keeps the same dimensions as its floating box).
+    m_floating->removeTarget(w1->layoutTarget());
+    m_floating->removeTarget(w2->layoutTarget());
+    w1->layoutTarget()->setWasTiling(true);
+    w2->layoutTarget()->setWasTiling(true);
+    w1->layoutTarget()->setPositionGlobal(CBox{100, 50, 800, 900}, TARGET_UPDATE_NO_CLIENT_CONFIGURE);
+    w2->layoutTarget()->setPositionGlobal(CBox{900, 50, 740, 520}, TARGET_UPDATE_NO_CLIENT_CONFIGURE);
+
+    // Returning to floating restores both windows to their exact pre-tiling boxes.
+    m_floating->movedTarget(w1->layoutTarget());
+    m_floating->movedTarget(w2->layoutTarget());
+    EXPECT_EQ(w1->layoutTarget()->position(), B1);
+    EXPECT_EQ(w2->layoutTarget()->position(), B2);
+
+    // Windows opened directly in tiling still float around their tile midpoint.
+    auto wNew = makeWindow("app.roundtrip.new");
+    wNew->layoutTarget()->setWasTiling(true);
+    wNew->layoutTarget()->rememberFloatingSize({500, 300});
+    wNew->layoutTarget()->setPositionGlobal(CBox{100, 50, 800, 900}, TARGET_UPDATE_NO_CLIENT_CONFIGURE);
+    m_floating->movedTarget(wNew->layoutTarget());
+    EXPECT_EQ(wNew->layoutTarget()->position(), CBox(250, 350, 500, 300));
+}

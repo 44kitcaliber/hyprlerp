@@ -96,6 +96,7 @@ constexpr double         CASCADE_STEP              = 32.0;
 constexpr int            REMEMBER_DEBOUNCE_MS      = 1000;
 constexpr double         EDGE_TILE_MATCH_TOLERANCE = 3.0;
 constexpr double         EDGE_TILE_CORNER_MULT     = 6.0;
+constexpr double         MIN_FLOATING_DIM          = 5.0;
 
 struct SRememberedSizeStore {
     std::optional<Vector2D> read(const std::string& app) const {
@@ -171,6 +172,47 @@ struct SRememberedSizeStore {
 static SRememberedSizeStore& rememberedSizeStore() {
     static SRememberedSizeStore store;
     return store;
+}
+
+static std::map<WP<ITarget>, CBox>& savedFloatingBoxes() {
+    static std::map<WP<ITarget>, CBox> boxes;
+    return boxes;
+}
+
+static void pruneSavedFloatingBoxes() {
+    std::erase_if(savedFloatingBoxes(), [](const auto& kv) { return kv.first.expired(); });
+}
+
+static void saveFloatingBox(const SP<ITarget>& target, const CBox& localBox) {
+    if (!target || localBox.w <= MIN_FLOATING_DIM || localBox.h <= MIN_FLOATING_DIM)
+        return;
+
+    pruneSavedFloatingBoxes();
+    savedFloatingBoxes()[target] = localBox;
+}
+
+static std::optional<CBox> takeSavedFloatingBox(const SP<ITarget>& target) {
+    pruneSavedFloatingBoxes();
+    auto&      boxes = savedFloatingBoxes();
+    const auto IT    = boxes.find(target);
+    if (IT == boxes.end())
+        return std::nullopt;
+
+    const CBox BOX = IT->second;
+    boxes.erase(IT);
+    return BOX;
+}
+
+static Vector2D monitorOriginFor(const SP<CSpace>& space, const SP<ITarget>& target) {
+    if (space && space->workspace()) {
+        if (const auto MON = space->workspace()->m_monitor.lock())
+            return MON->m_position;
+    }
+    if (target && target->window()) {
+        if (const auto MON = target->window()->m_monitor.lock())
+            return MON->m_position;
+    }
+    return {};
 }
 
 CDefaultFloatingAlgorithm::CDefaultFloatingAlgorithm() {
@@ -489,16 +531,20 @@ void CDefaultFloatingAlgorithm::movedTarget(SP<ITarget> target, std::optional<Ve
     CBox wantPos;
 
     if (target->wasTiling()) {
-        // Avoid floating toggles that don't change size, they aren't easily visible to the user
-        if (std::abs(LAST_SIZE.x - CURRENT_SIZE.x) < 5 && std::abs(LAST_SIZE.y - CURRENT_SIZE.y) < 5)
-            LAST_SIZE += Vector2D{10, 10};
+        if (const auto SAVED = takeSavedFloatingBox(target)) {
+            const Vector2D MON_ORIGIN = monitorOriginFor(m_parent ? m_parent->space() : nullptr, target);
+            wantPos                   = CBox{MON_ORIGIN + SAVED->pos(), SAVED->size()};
+        } else {
+            // Avoid floating toggles that don't change size, they aren't easily visible to the user
+            if (std::abs(LAST_SIZE.x - CURRENT_SIZE.x) < 5 && std::abs(LAST_SIZE.y - CURRENT_SIZE.y) < 5)
+                LAST_SIZE += Vector2D{10, 10};
 
-        // calculate new position
-        const auto OLD_CENTER = target->position().middle();
+            // calculate new position
+            const auto OLD_CENTER = target->position().middle();
 
-        // put around the current center
-        wantPos = CBox{OLD_CENTER - LAST_SIZE / 2.F, LAST_SIZE};
-
+            // put around the current center
+            wantPos = CBox{OLD_CENTER - LAST_SIZE / 2.F, LAST_SIZE};
+        }
     } else {
         // calculate new position
         const auto THIS_MON_POS = m_parent->space()->workspace()->m_monitor->m_position;
@@ -548,7 +594,17 @@ CBox CDefaultFloatingAlgorithm::fitBoxInWorkArea(const CBox& box, SP<ITarget> t,
 }
 
 void CDefaultFloatingAlgorithm::removeTarget(SP<ITarget> target) {
-    target->rememberFloatingSize(target->position().size());
+    const CBox POS = target->position();
+    target->rememberFloatingSize(POS.size());
+
+    if (!target->window() || !Fullscreen::controller()->isFullscreen(target->window())) {
+        const Vector2D MON_ORIGIN = monitorOriginFor(m_parent ? m_parent->space() : nullptr, target);
+        CBox           localBox{POS.pos() - MON_ORIGIN, POS.size()};
+        if (const auto IT = m_datas.find(target); IT != m_datas.end() && IT->second.savedLocalBox)
+            localBox = *IT->second.savedLocalBox;
+        saveFloatingBox(target, localBox);
+    }
+
     m_datas.erase(target);
     m_tiledTargets.erase(target);
 
@@ -700,6 +756,7 @@ void CDefaultFloatingAlgorithm::recalculate(eRecalculateReason reason) {
 void CDefaultFloatingAlgorithm::pruneExpiredTargets() {
     std::erase_if(m_datas, [](const auto& kv) { return kv.first.expired(); });
     std::erase_if(m_tiledTargets, [](const auto& kv) { return kv.first.expired(); });
+    pruneSavedFloatingBoxes();
 }
 
 void CDefaultFloatingAlgorithm::damagePreview() {
