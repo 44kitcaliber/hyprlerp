@@ -496,11 +496,11 @@ void IElementRenderer::preDrawSurface(CRenderContext& ctx, WP<CSurfacePassElemen
 }
 
 namespace {
-    constexpr float LIQUID_INPUT_ROI_PAD_LOGICAL = 24.F;
+    constexpr float BLUR_INPUT_ROI_PAD = 72.F;
 
-    // Intersect a full-screen Liquid Glass layer's blur/SDF bounds with its Wayland input region.
-    // Returns false when the clipped damage region is empty and the blur pass can be skipped.
-    bool clipLiquidToInputRegion(const CTexPassElement::SRenderData& data, SRenderModifData& renderModif, const CBox& surfaceBox, CRegion& inverseOpaque, CBox& liquidBox) {
+    // Intersect a live-blurred layer's blur bounds (and Liquid SDF box) with its input region.
+    // Returns false when nothing overlaps the current damage and the blur pass can be skipped.
+    bool clipBlurToInputRegion(const CTexPassElement::SRenderData& data, SRenderModifData& renderModif, const CBox& surfaceBox, CRegion& inverseOpaque, CBox* liquidBox) {
         const auto ls = data.currentLS.lock();
         if (!ls || !ls->m_ruleApplicator->blurInputRegion().valueOrDefault())
             return true;
@@ -511,21 +511,24 @@ namespace {
 
         if (!surface->m_current.input.empty()) {
             CRegion roi = surface->m_current.input;
-            roi.expand(LIQUID_INPUT_ROI_PAD_LOGICAL);
+            roi.expand(BLUR_INPUT_ROI_PAD);
             roi.intersect(0, 0, surface->m_current.size.x, surface->m_current.size.y);
             roi.scale(Vector2D{data.box.width / surface->m_current.size.x, data.box.height / surface->m_current.size.y});
             roi.translate(data.box.pos());
             renderModif.applyToRegion(roi);
 
             inverseOpaque.intersect(roi);
-            CBox roiBox = roi.getExtents().intersection(surfaceBox);
-            if (roiBox.width >= 1.0 && roiBox.height >= 1.0)
-                liquidBox = roiBox;
+            if (liquidBox) {
+                CBox roiBox = roi.getExtents().intersection(surfaceBox);
+                if (roiBox.width >= 1.0 && roiBox.height >= 1.0)
+                    *liquidBox = roiBox;
+            }
         } else if (data.liquidMaskCache && data.liquidMaskCache->valid) {
             // Keep the last clipped box while click-through layers (e.g. Spotlight) fade out.
             CBox cachedBox = data.liquidMaskCache->renderBox.intersection(surfaceBox);
             if (cachedBox.width >= 1.0 && cachedBox.height >= 1.0) {
-                liquidBox = cachedBox;
+                if (liquidBox)
+                    *liquidBox = cachedBox;
                 inverseOpaque.intersect(cachedBox);
             }
         }
@@ -571,15 +574,21 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
 
         element->m_data.damage = texDamage;
 
-        // amazing hack: the surface has an opaque region!
         const auto& surface = element->m_data.surface;
         const auto& box     = element->m_data.box;
         CRegion     inverseOpaque;
-        if (element->m_data.a >= 1.f && surface && std::round(surface->m_current.size.x * m_renderData.pMonitor->m_scale) == box.w &&
-            std::round(surface->m_current.size.y * m_renderData.pMonitor->m_scale) == box.h) {
-            pixman_box32_t surfbox = {0, 0, surface->m_current.size.x * surface->m_current.scale, surface->m_current.size.y * surface->m_current.scale};
-            inverseOpaque          = surface->m_current.opaque;
-            inverseOpaque.invert(&surfbox).intersect(0, 0, surface->m_current.size.x * surface->m_current.scale, surface->m_current.size.y * surface->m_current.scale);
+        if (element->m_data.a >= 1.f && surface && surface->m_current.size.x > 0 && surface->m_current.size.y > 0 && box.width > 0 && box.height > 0) {
+            CBox srcBox = {{}, surface->m_current.size};
+            if (const auto WLSURF = Desktop::View::CWLSurface::fromResource(surface)) {
+                if (const auto WIN = Desktop::View::CWindow::fromView(WLSURF->view()); WIN && WIN->wlSurface() && WIN->wlSurface()->resource() == surface) {
+                    if (const auto CROP = WIN->clientGeometryCrop(); CROP && CROP->width > 0 && CROP->height > 0)
+                        srcBox = *CROP;
+                }
+            }
+            pixman_box32_t pb = {sc<int>(std::floor(srcBox.x)), sc<int>(std::floor(srcBox.y)), sc<int>(std::ceil(srcBox.x + srcBox.width)),
+                                 sc<int>(std::ceil(srcBox.y + srcBox.height))};
+            inverseOpaque     = surface->m_current.opaque;
+            inverseOpaque.invert(&pb).intersect(srcBox);
 
             if (inverseOpaque.empty()) {
                 element->m_data.blur = false;
@@ -587,10 +596,13 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
                 draw(ctx, element, damage);
                 return;
             }
-        } else
-            inverseOpaque = {0, 0, element->m_data.box.width, element->m_data.box.height};
 
-        inverseOpaque.scale(m_renderData.pMonitor->m_scale);
+            if (srcBox.x != 0 || srcBox.y != 0)
+                inverseOpaque.translate(-srcBox.pos());
+            inverseOpaque.scale({box.width / srcBox.width, box.height / srcBox.height});
+        } else
+            inverseOpaque = {0, 0, box.width, box.height};
+
         element->m_data.blockBlurOptimization = element->usesLiveBlur(ctx);
 
         //   vvv TODO: layered blur fbs?
@@ -599,6 +611,12 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
             inverseOpaque.translate(box.pos());
             m_renderData.renderModif.applyToRegion(inverseOpaque);
             inverseOpaque.intersect(element->m_data.damage);
+            if (inverseOpaque.empty()) {
+                element->m_data.blur = false;
+                transformClipRegion();
+                draw(ctx, element, damage);
+                return;
+            }
             auto patternBox = element->m_data.blurPatternBox.value_or(box);
             m_renderData.renderModif.applyToBox(patternBox);
             std::optional<SBlurShape> shape;
@@ -614,17 +632,17 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
             }
             CBox liquidBox;
             CBox liquidSurfaceBox;
+            CBox blurSurfaceBox = box;
+            m_renderData.renderModif.applyToBox(blurSurfaceBox);
             if (element->m_data.liquid) {
-                liquidSurfaceBox = box;
-                m_renderData.renderModif.applyToBox(liquidSurfaceBox);
-                liquidBox = liquidSurfaceBox;
-
-                if (!clipLiquidToInputRegion(element->m_data, m_renderData.renderModif, liquidSurfaceBox, inverseOpaque, liquidBox)) {
-                    element->m_data.blur = false;
-                    transformClipRegion();
-                    draw(ctx, element, damage);
-                    return;
-                }
+                liquidSurfaceBox = blurSurfaceBox;
+                liquidBox        = blurSurfaceBox;
+            }
+            if (!clipBlurToInputRegion(element->m_data, m_renderData.renderModif, blurSurfaceBox, inverseOpaque, element->m_data.liquid ? &liquidBox : nullptr)) {
+                element->m_data.blur = false;
+                transformClipRegion();
+                draw(ctx, element, damage);
+                return;
             }
             const float BLUR_SCALE    = (!element->m_data.liquid && element->m_data.blurMask > 0.F) ? element->m_data.blurMask : element->m_data.blurStrength;
             const float BLUR_STRENGTH = element->m_data.a * std::clamp(BLUR_SCALE, 0.F, 1.F);

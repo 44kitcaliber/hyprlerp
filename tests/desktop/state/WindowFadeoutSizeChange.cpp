@@ -549,10 +549,9 @@ TEST_F(WindowFadeoutSizeChangeUnit, RenderBoxTracksLiveWindowWithMonitorOffsetAn
     EXPECT_DOUBLE_EQ(SCALED_RB.w, 7680.0);
     EXPECT_DOUBLE_EQ(SCALED_RB.h, 4320.0);
 
-    // Pre-blur effect box also tracks live window in monitor-local scaled pixels.
+    // Size-change ghosts sit directly over the live window, which already renders its own blur.
     const auto FX = fadeout->effects();
-    ASSERT_TRUE(FX.preBlur.has_value());
-    EXPECT_EQ(FX.preBlur->box, CBox(200, 100, 1600, 1200));
+    EXPECT_FALSE(FX.preBlur.has_value());
 
     // If weak window reference expires, renderBox() falls back safely to stored m_realPosition/m_realSize.
     fadeout->m_window.reset();

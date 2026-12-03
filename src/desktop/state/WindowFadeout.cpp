@@ -11,6 +11,7 @@
 #include "../../output/Monitor.hpp"
 #include "../../render/Framebuffer.hpp"
 #include "../../render/Renderer.hpp"
+#include "../../render/decorations/DecorationPositioner.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -156,6 +157,8 @@ SP<CWindowFadeout> CWindowFadeout::createForSizeChange(PHLWINDOW window, SP<Rend
         return nullptr;
 
     fadeout->m_window = window;
+    // The live window stays visible underneath during size changes and handles its own blur.
+    fadeout->m_blur = false;
     if (window->isFloating() && Fullscreen::controller()->isFullscreen(window) && !Fullscreen::controller()->isFullscreen(window, Fullscreen::FSMODE_MAXIMIZED))
         fadeout->m_plane = FADEOUT_PLANE_WINDOW_FLOATING;
 
@@ -166,7 +169,14 @@ SP<CWindowFadeout> CWindowFadeout::createForSizeChange(PHLWINDOW window, SP<Rend
     Animation::mgr()->createAnimation(1.F, fadeout->m_alpha, MOVE_CFG, AVARDAMAGE_NONE);
 
     const WP<CWindowFadeout> WEAK = fadeout;
-    fadeout->m_alpha->setUpdateCallback([WEAK](auto) { damageWeakFadeout(WEAK); });
+    fadeout->m_alpha->setUpdateCallback([WEAK](auto) {
+        if (const auto FADEOUT = WEAK.lock()) {
+            if (const auto WIN = FADEOUT->followedWindow(); WIN && g_pDecorationPositioner)
+                g_pHyprRenderer->damageWindow(WIN);
+            else
+                damageFadeoutMonitor(FADEOUT->monitor());
+        }
+    });
 
     fadeout->m_realPosition->setValueAndWarp(sourceBox.pos());
     fadeout->m_realSize->setValueAndWarp(sourceBox.size());

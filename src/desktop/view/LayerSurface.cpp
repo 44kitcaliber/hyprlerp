@@ -182,7 +182,9 @@ bool CLayerSurface::isHiddenByFullscreen(const PHLMONITOR& monitor) const {
 void CLayerSurface::onMap() {
     LOG(Log::DEBUG, "LayerSurface {:x} mapped", rc<uintptr_t>(m_layerSurface.get()));
 
-    m_mapped                = true;
+    m_mapped = true;
+    m_lastCommitDamageBox.reset();
+    m_commitDamageClip.reset();
     m_keyboardInteractivity = m_layerSurface->m_current.keyboardInteractivity;
 
     m_ruleApplicator->propertiesChanged(Desktop::Rule::RULE_PROP_ALL);
@@ -284,6 +286,8 @@ void CLayerSurface::onUnmap() {
     Desktop::fadingOutState()->add(CLayerFadeout::create(m_self.lock(), SNAPSHOT, SOURCEALPHA));
 
     m_mapped = false;
+    m_lastCommitDamageBox.reset();
+    m_commitDamageClip.reset();
     if (m_liquidMaskCache) {
         m_liquidMaskCache->valid = false;
         m_liquidMaskCache->finalFB.reset();
@@ -319,6 +323,53 @@ void CLayerSurface::onUnmap() {
     g_pHyprRenderer->arrangeLayersForMonitor(PMONITOR->m_id);
 }
 
+namespace {
+    constexpr double INPUT_DAMAGE_PAD = 96.0;
+
+    CBox unionBoxes(const CBox& a, const CBox& b) {
+        const double x1 = std::min(a.x, b.x);
+        const double y1 = std::min(a.y, b.y);
+        const double x2 = std::max(a.x + a.width, b.x + b.width);
+        const double y2 = std::max(a.y + a.height, b.y + b.height);
+        return {x1, y1, x2 - x1, y2 - y1};
+    }
+}
+
+std::optional<CBox> CLayerSurface::commitDamageClipBox() const {
+    return m_commitDamageClip;
+}
+
+std::optional<CBox> CLayerSurface::computeInputDamageBox(const CBox& geom) const {
+    if (!m_ruleApplicator || !m_ruleApplicator->blurInputRegion().valueOrDefault())
+        return std::nullopt;
+
+    if (!m_layerSurface || !m_layerSurface->m_surface || geom.width <= 0.0 || geom.height <= 0.0)
+        return std::nullopt;
+
+    const auto& surf = m_layerSurface->m_surface->m_current;
+    if (surf.size.x <= 0 || surf.size.y <= 0 || surf.inputIsInfinite)
+        return std::nullopt;
+
+    if (surf.input.empty())
+        return m_lastCommitDamageBox;
+
+    CRegion roi = surf.input;
+    roi.expand(INPUT_DAMAGE_PAD);
+    roi.intersect(0, 0, surf.size.x, surf.size.y);
+
+    CBox box = roi.getExtents();
+    if (box.width < 1.0 || box.height < 1.0)
+        return m_lastCommitDamageBox;
+
+    box.scale({geom.width / surf.size.x, geom.height / surf.size.y});
+    box.translate(geom.pos());
+    box = box.intersection(geom);
+    if (box.width < 1.0 || box.height < 1.0)
+        return m_lastCommitDamageBox;
+
+    return box;
+}
+
 void CLayerSurface::onCommit() {
     if (!m_layerSurface)
         return;
@@ -344,7 +395,26 @@ void CLayerSurface::onCommit() {
         PMONITOR->m_blurFBDirty = true;
 
     CBox geomFixed = {m_geometry.x, m_geometry.y, m_geometry.width, m_geometry.height};
-    g_pHyprRenderer->damageBox(geomFixed);
+
+    std::optional<CBox> nextGeom;
+    if (m_layerSurface->m_current.committed == 0) {
+        if (m_layerSurface->m_surface->m_current.scale == 1 && PMONITOR->m_scale != 1.f && m_layerSurface->m_surface->m_current.viewport.hasDestination)
+            nextGeom = CBox{m_geometry.pos(), m_layerSurface->m_surface->m_current.viewport.destination};
+        else
+            nextGeom = CBox{m_geometry.pos(), m_layerSurface->m_surface->m_current.size};
+    }
+
+    const auto inputDamage = (nextGeom && *nextGeom == geomFixed) ? computeInputDamageBox(geomFixed) : std::nullopt;
+    if (inputDamage) {
+        const CBox damage     = m_lastCommitDamageBox ? unionBoxes(*m_lastCommitDamageBox, *inputDamage) : *inputDamage;
+        m_commitDamageClip    = damage;
+        m_lastCommitDamageBox = inputDamage;
+        g_pHyprRenderer->damageBox(damage);
+    } else {
+        m_commitDamageClip.reset();
+        m_lastCommitDamageBox.reset();
+        g_pHyprRenderer->damageBox(geomFixed);
+    }
 
     if (m_layerSurface->m_current.committed != 0) {
         if (m_layerSurface->m_current.committed & CLayerShellResource::eCommittedState::STATE_LAYER && m_layerSurface->m_current.layer != m_layer) {
@@ -448,6 +518,7 @@ void CLayerSurface::onCommit() {
     m_keyboardInteractivity = m_layerSurface->m_current.keyboardInteractivity;
 
     g_pHyprRenderer->damageSurface(m_wlSurface->resource(), m_position.x, m_position.y);
+    m_commitDamageClip.reset();
 
     updateSurfaceScaleTransformDetails();
 }

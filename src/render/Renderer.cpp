@@ -3237,6 +3237,9 @@ void IHyprRenderer::damageSurface(SP<CWLSurfaceResource> pSurface, double x, dou
     } else if (const auto SUB = Desktop::View::CSubsurface::fromView(VIEW); SUB) {
         if (const auto OWNER = SUB->windowOwner(); OWNER && OWNER->clientGeometryCrop().has_value())
             clipGlobal = OWNER->getWindowMainSurfaceBox();
+    } else if (const auto LAYER = Desktop::View::CLayerSurface::fromView(VIEW); LAYER && pSurface == LAYER->wlSurface()->resource()) {
+        if (const auto CLIP = LAYER->commitDamageClipBox(); CLIP.has_value())
+            clipGlobal = CLIP;
     }
 
     CRegion damageBox = WLSURF->computeDamage(computeBox);

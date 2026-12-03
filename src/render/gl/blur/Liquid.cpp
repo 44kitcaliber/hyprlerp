@@ -153,11 +153,14 @@ uint64_t Render::GL::liquidMaskBuildCount() {
     return g_liquidMaskBuilds;
 }
 
-static bool matches(const SLiquidMaskCache& cache, const CBox& box, const Vector2D& maskSize, float maxDistance, float alphaThreshold, float coverageAlpha, uint64_t commitRev,
-                    const std::array<float, 4>& liquidKey, bool matchOrigin) {
+static bool matches(const SLiquidMaskCache& cache, const CBox& box, const SLiquidSdfGeometry& geom, float maxDistance, float alphaThreshold, float coverageAlpha,
+                    uint64_t commitRev, const std::array<float, 4>& liquidKey, bool matchOrigin) {
     if (!cache.valid || !cache.finalFB || !cache.finalFB->isAllocated() || cache.commitRevision != commitRev)
         return false;
-    if (std::abs(cache.finalFB->m_size.x - maskSize.x) >= 0.5 || std::abs(cache.finalFB->m_size.y - maskSize.y) >= 0.5)
+    if (cache.finalFB->m_size.x + 0.5 < geom.maskSize.x || cache.finalFB->m_size.y + 0.5 < geom.maskSize.y)
+        return false;
+    if (std::abs((cache.sdfRect.x - cache.renderBox.x) - (geom.sdfRect.x - box.x)) >= 0.01 ||
+        std::abs((cache.sdfRect.y - cache.renderBox.y) - (geom.sdfRect.y - box.y)) >= 0.01)
         return false;
     if (matchOrigin && (std::abs(cache.renderBox.x - box.x) >= 0.01 || std::abs(cache.renderBox.y - box.y) >= 0.01))
         return false;
@@ -210,17 +213,29 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
         return false;
     }
 
-    if (matches(cache, box, geom.maskSize, maxDistance, alphaThreshold, coverageAlpha, commitRev, liquidKey, isSubRect)) {
+    const auto scaledSdfRect = [&geom](const Vector2D& fbSize) {
+        return CBox{geom.sdfRect.x, geom.sdfRect.y, fbSize.x * geom.texelPx, fbSize.y * geom.texelPx};
+    };
+
+    if (matches(cache, box, geom, maxDistance, alphaThreshold, coverageAlpha, commitRev, liquidKey, isSubRect)) {
         cache.renderBox = box;
-        cache.sdfRect   = geom.sdfRect;
+        cache.sdfRect   = scaledSdfRect(cache.finalFB->m_size);
         return true;
     }
 
     if (!cache.finalFB)
         cache.finalFB = g_pHyprRenderer->createFB("liquid-sdf");
-    if (!cache.finalFB || !cache.finalFB->alloc(maskW, maskH, DRM_FORMAT_ABGR16161616F)) {
+    if (!cache.finalFB) {
         cache.valid = false;
         return false;
+    }
+    if (!cache.finalFB->isAllocated() || sc<int>(cache.finalFB->m_size.x) < maskW || sc<int>(cache.finalFB->m_size.y) < maskH ||
+        cache.finalFB->m_drmFormat != DRM_FORMAT_ABGR16161616F) {
+        const auto allocSize = liquidScratchAllocSize(cache.finalFB->isAllocated() ? cache.finalFB->m_size : Vector2D{}, {sc<double>(maskW), sc<double>(maskH)});
+        if (!cache.finalFB->alloc(sc<int>(allocSize.x), sc<int>(allocSize.y), DRM_FORMAT_ABGR16161616F)) {
+            cache.valid = false;
+            return false;
+        }
     }
 
     auto finalGLFB = dynamicPointerCast<CGLFramebuffer>(cache.finalFB);
@@ -304,6 +319,15 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
     }
 
     // sub-texel edge distance
+    const int finalW = sc<int>(finalGLFB->m_size.x);
+    const int finalH = sc<int>(finalGLFB->m_size.y);
+    if (finalW > maskW || finalH > maskH) {
+        finalGLFB->bind();
+        impl.setViewport(0, 0, finalW, finalH);
+        impl.disableScissor();
+        glClearColor(0.0F, 0.0F, 0.0F, 0.0F);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
     bindMaskTarget(finalGLFB);
     impl.setActiveTexture(GL_TEXTURE0);
     auto finalSeedTex = seedFBs[srcIdx]->getTexture();
@@ -340,7 +364,7 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
     horizTex->unbind();
 
     cache.renderBox      = box;
-    cache.sdfRect        = geom.sdfRect;
+    cache.sdfRect        = scaledSdfRect(finalGLFB->m_size);
     cache.liquidKey      = liquidKey;
     cache.maxDistance    = maxDistance;
     cache.alphaThreshold = alphaThreshold;
@@ -549,7 +573,7 @@ void CLiquidBlurMaterial::bindFinish(CRenderContext& ctx, WP<CShader> shader, co
         m_impl.setActiveTexture(GL_TEXTURE0);
         shader->setUniformInt(SHADER_LIQUID_SDF, 1);
 
-        shapeRect = cache->sdfRect;
+        shapeRect = cache->renderBox;
         sizeBox   = cache->renderBox;
     } else {
         const auto& sh = *context.blurContext.shape;

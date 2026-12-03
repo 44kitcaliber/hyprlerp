@@ -85,6 +85,7 @@ namespace Desktop::View {
 
         SP<Render::SLiquidMaskCache>            m_liquidMaskCache;
         uint64_t                                m_commitRevision = 1;
+        std::optional<CBox>                     commitDamageClipBox() const;
 
         CBox                                    m_geometry = {0, 0, 0, 0};
         Vector2D                                m_position;
@@ -99,7 +100,10 @@ namespace Desktop::View {
         MONITORID                               monitorID();
 
       private:
-        bool m_mapped = false;
+        bool                m_mapped = false;
+        std::optional<CBox> m_lastCommitDamageBox;
+        std::optional<CBox> m_commitDamageClip;
+        std::optional<CBox> computeInputDamageBox(const CBox& geom) const;
 
         struct {
             CHyprSignalListener destroy;

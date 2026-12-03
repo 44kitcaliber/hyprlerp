@@ -238,10 +238,15 @@ bool CWindowPresentation::opaque(const Render::SWindowRenderPresentation& presen
     if (m_window.backend().isX11())
         return solitaryResource->m_current.texture->m_opaque;
 
-    // TODO: this is wrong
-    const auto EXTENTS = solitaryResource->m_current.opaque.getExtents();
-    if (EXTENTS.w >= solitaryResource->m_current.bufferSize.x && EXTENTS.h >= solitaryResource->m_current.bufferSize.y)
-        return true;
+    if (solitaryResource->m_current.size.x > 0 && solitaryResource->m_current.size.y > 0) {
+        const CBox     srcBox = m_window.clientGeometryCrop().value_or(CBox{{}, solitaryResource->m_current.size});
+        pixman_box32_t pb     = {sc<int>(std::floor(srcBox.x)), sc<int>(std::floor(srcBox.y)), sc<int>(std::ceil(srcBox.x + srcBox.width)),
+                                 sc<int>(std::ceil(srcBox.y + srcBox.height))};
+        CRegion        inv    = solitaryResource->m_current.opaque;
+        inv.invert(&pb).intersect(srcBox);
+        if (inv.empty())
+            return true;
+    }
 
     return solitaryResource->m_current.texture->m_opaque;
 }
