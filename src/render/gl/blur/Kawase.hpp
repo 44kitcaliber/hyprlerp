@@ -21,6 +21,7 @@ namespace Render::GL {
 
       private:
         float               damageRadius() const;
+        float               damageRadius(const CRenderContext& ctx) const;
 
         CHyprOpenGLImpl&    m_impl;
         UP<IGLBlurMaterial> m_material;

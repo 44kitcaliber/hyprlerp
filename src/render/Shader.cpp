@@ -292,6 +292,7 @@ void CShader::getUniformLocations() {
     m_uniformLocations[SHADER_LIQUID_RIM]                  = getUniform("liquidRim");
     m_uniformLocations[SHADER_LIQUID_SPLAY]                = getUniform("liquidSplay");
     m_uniformLocations[SHADER_LIQUID_UV_SCALE]             = getUniform("liquidUvScale");
+    m_uniformLocations[SHADER_LIQUID_PX_SCALE]             = getUniform("liquidPxScale");
     m_uniformLocations[SHADER_LIQUID_GRAIN]                = getUniform("liquidGrain");
     m_uniformLocations[SHADER_LIQUID_STRENGTH]             = getUniform("liquidStrength");
     m_uniformLocations[SHADER_LIQUID_LIGHT_DIR]            = getUniform("liquidLightDir");

@@ -61,6 +61,15 @@ float CDualKawaseBlurProvider::damageRadius() const {
     return kawaseRadius + m_material->sampleRadius();
 }
 
+float CDualKawaseBlurProvider::damageRadius(const CRenderContext& ctx) const {
+    static auto PBLURSIZE   = CConfigValue<Config::INTEGER>("decoration:blur:size");
+    static auto PBLURPASSES = CConfigValue<Config::INTEGER>("decoration:blur:passes");
+
+    const auto  passes       = m_material->blurPasses(ctx, *PBLURPASSES);
+    const float kawaseRadius = passes > 0 ? dualKawaseDamageRadius(m_material->blurSizeForDamage(ctx, *PBLURSIZE), passes) : 0.F;
+    return kawaseRadius + m_material->sampleRadius(ctx);
+}
+
 SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFramebuffer> source, float strength, const CRegion& originalDamage, const SBlurContext& context) {
     TRACY_GPU_ZONE("RenderBlurFramebufferWithDamage");
     auto&             m_renderData = ctx.m_data;
@@ -79,7 +88,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     static auto                PBLURVIBRANCY         = CConfigValue<Config::FLOAT>("decoration:blur:vibrancy");
     static auto                PBLURVIBRANCYDARKNESS = CConfigValue<Config::FLOAT>("decoration:blur:vibrancy_darkness");
 
-    const auto                 BLUR_PASSES = m_material->blurPasses(*PBLURPASSES);
+    const auto                 BLUR_PASSES = m_material->blurPasses(ctx, *PBLURPASSES);
 
     CRegion                    outputDamage{originalDamage};
 
@@ -91,7 +100,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     m_material->prepareForFrame(ctx, materialContext);
 
     CRegion workingDamage{outputDamage};
-    expandDamage(workingDamage);
+    workingDamage.expand(damageRadius(ctx));
 
     const auto MATERIAL_REQUIREMENTS   = m_material->requirements();
     const bool REQUIRES_PREPARED_INPUT = MATERIAL_REQUIREMENTS.preparedInput;
@@ -109,7 +118,8 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     auto       currentRenderToFB = PMIRRORFB;
     const bool skipCM            = !m_impl.m_cmSupported || !g_pHyprRenderer->workBufferImageDescription(ctx)->needsCM(getDefaultImageDescription());
     const bool skipPrepare       = RAW_BACKDROP && skipCM && !REQUIRES_PREPARED_INPUT;
-    const bool halfResFinish     = RAW_BACKDROP && BLUR_PASSES > 0;
+    // Single-pass blur needs its paired upsample so low-frost refraction doesn't sample raw half-res.
+    const bool halfResFinish = RAW_BACKDROP && BLUR_PASSES >= 2;
 
     // Begin with base color adjustments - global brightness and contrast.
     // Raw-backdrop materials (e.g. Liquid Glass) own their tone/contrast and can skip
@@ -182,7 +192,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
         currentTex->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 
         shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
-        shader->setUniformFloat(SHADER_RADIUS, m_material->blurSize(*PBLURSIZE, strength));
+        shader->setUniformFloat(SHADER_RADIUS, m_material->blurSize(ctx, *PBLURSIZE, strength));
         if (frag == SH_FRAG_BLUR1) {
             shader->setUniformFloat2(SHADER_HALFPIXEL, 0.5f / (m_renderData.pMonitor->m_transformedSize.x / 2.f), 0.5f / (m_renderData.pMonitor->m_transformedSize.y / 2.f));
             shader->setUniformInt(SHADER_PASSES, BLUR_PASSES);

@@ -19,8 +19,11 @@ namespace Render::GL {
     SLiquidSdfGeometry computeLiquidSdfGeometry(const CBox& box, float minStep = 0.F);
     int                liquidJfaInitialStep(float maxDistance, float texelPx);
     float              liquidMaxDistance(float bezelWidth);
-    float              liquidSizeScale(const CBox& box);
-    Vector2D           liquidLightDirection(const CBox& sdfRect, const Vector2D& pointerPx, bool hasPointer);
+    float              liquidSizeScale(const CBox& box, float pxScale = 1.F);
+    float              liquidMonitorScale(const Vector2D& monitorSize, float scale);
+    float              liquidDispersionScale(const Vector2D& monitorSize);
+    float              liquidPixelScale(float scale);
+    Vector2D           liquidLightDirection(const CBox& sdfRect, const Vector2D& pointerPx, bool hasPointer, float pxScale = 1.F);
     int64_t            liquidBlurPasses(float blurRadius);
     float              liquidBlurSize(float blurRadius, int64_t passes, float strength = 1.F);
     int64_t            liquidBlurSizeForDamage(float blurRadius);
@@ -38,9 +41,13 @@ namespace Render::GL {
         eBlurType                 type() const noexcept override;
         SBlurMaterialRequirements requirements() const noexcept override;
         int64_t                   blurPasses(int64_t passes) const override;
+        int64_t                   blurPasses(const CRenderContext& ctx, int64_t passes) const override;
         float                     blurSize(int64_t size, float strength) const override;
+        float                     blurSize(const CRenderContext& ctx, int64_t size, float strength) const override;
         int64_t                   blurSizeForDamage(int64_t size) const override;
+        int64_t                   blurSizeForDamage(const CRenderContext& ctx, int64_t size) const override;
         float                     sampleRadius() const override;
+        float                     sampleRadius(const CRenderContext& ctx) const override;
         void                      prepare(CRenderContext& ctx, const SBlurMaterialContext& context) override;
         void                      bindFinish(CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context) const override;
 

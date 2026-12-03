@@ -31,9 +31,13 @@ namespace Render::GL {
         virtual SBlurMaterialRequirements requirements() const noexcept = 0;
         virtual bool                      isAnimated(CRenderContext& ctx) const noexcept;
         virtual int64_t                   blurPasses(int64_t passes) const;
+        virtual int64_t                   blurPasses(const CRenderContext& ctx, int64_t passes) const;
         virtual float                     blurSize(int64_t size, float strength) const;
+        virtual float                     blurSize(const CRenderContext& ctx, int64_t size, float strength) const;
         virtual int64_t                   blurSizeForDamage(int64_t size) const;
+        virtual int64_t                   blurSizeForDamage(const CRenderContext& ctx, int64_t size) const;
         virtual float                     sampleRadius() const;
+        virtual float                     sampleRadius(const CRenderContext& ctx) const;
         void                              prepareForFrame(CRenderContext& ctx, const SBlurMaterialContext& context);
         virtual void                      prepare(CRenderContext& ctx, const SBlurMaterialContext& context);
         virtual void                      bindFinish(CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context) const;

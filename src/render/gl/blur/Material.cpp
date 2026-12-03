@@ -24,16 +24,32 @@ int64_t IGLBlurMaterial::blurPasses(int64_t passes) const {
     return std::clamp(passes, sc<int64_t>(1), sc<int64_t>(8));
 }
 
+int64_t IGLBlurMaterial::blurPasses(const CRenderContext& /*ctx*/, int64_t passes) const {
+    return blurPasses(passes);
+}
+
 float IGLBlurMaterial::blurSize(int64_t size, float strength) const {
     return sc<float>(size) * strength;
+}
+
+float IGLBlurMaterial::blurSize(const CRenderContext& /*ctx*/, int64_t size, float strength) const {
+    return blurSize(size, strength);
 }
 
 int64_t IGLBlurMaterial::blurSizeForDamage(int64_t size) const {
     return size;
 }
 
+int64_t IGLBlurMaterial::blurSizeForDamage(const CRenderContext& /*ctx*/, int64_t size) const {
+    return blurSizeForDamage(size);
+}
+
 float IGLBlurMaterial::sampleRadius() const {
     return 0.F;
+}
+
+float IGLBlurMaterial::sampleRadius(const CRenderContext& /*ctx*/) const {
+    return sampleRadius();
 }
 
 void IGLBlurMaterial::prepareForFrame(CRenderContext& ctx, const SBlurMaterialContext& context) {

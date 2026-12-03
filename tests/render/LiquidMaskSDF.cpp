@@ -10,7 +10,6 @@
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
 #include <gtest/gtest.h>
-#include <hyprutils/utils/ScopeGuard.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -132,7 +131,7 @@ namespace {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
 
-    void uploadAlpha(SGL& gl, const std::vector<uint8_t>& alpha) {
+    void uploadRgba(SGL& gl, const std::vector<uint8_t>& rgba) {
         glGenTextures(1, &gl.alphaTex);
         glBindTexture(GL_TEXTURE_2D, gl.alphaTex);
         // buildLiquidSdfMask sets these explicitly on the surface texture.
@@ -140,13 +139,78 @@ namespace {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-        std::vector<uint8_t> rgba(sc<size_t>(LAYER_W) * LAYER_H * 4, 0);
-        for (size_t i = 0; i < sc<size_t>(LAYER_W) * LAYER_H; ++i)
-            for (int c = 0; c < 4; ++c)
-                rgba[i * 4 + c] = alpha[i];
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, LAYER_W, LAYER_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
     }
+
+    bool initPipeline(SGL& gl, int maskW, int maskH) {
+        if (!initGL(gl))
+            return false;
+        makeTargets(gl, maskW, maskH);
+
+        const GLuint vs = compile(GL_VERTEX_SHADER, R"(#version 300 es
+layout(location = 0) in vec2 pos;
+void main() {
+    gl_Position = vec4(pos, 0.0, 1.0);
+}
+)");
+        EXPECT_NE(vs, 0u);
+        if (!vs)
+            return false;
+
+        Render::CShaderLoader loader(Render::SHADER_INCLUDES, Render::FRAG_SHADERS);
+        const auto            frags = std::array{Render::SH_FRAG_LIQUIDMASK, Render::SH_FRAG_LIQUIDJFA, Render::SH_FRAG_LIQUIDSDF, Render::SH_FRAG_LIQUIDSMOOTH};
+        for (size_t i = 0; i < frags.size(); ++i) {
+            const auto   name    = std::string{Render::FRAG_SHADERS[frags[i]]};
+            const auto   fs      = compile(GL_FRAGMENT_SHADER, loader.process(name, {}));
+            EXPECT_NE(fs, 0u) << name;
+            const GLuint program = glCreateProgram();
+            glAttachShader(program, vs);
+            glAttachShader(program, fs);
+            glLinkProgram(program);
+            GLint linked = 0;
+            glGetProgramiv(program, GL_LINK_STATUS, &linked);
+            EXPECT_TRUE(linked) << name;
+            glDeleteShader(fs);
+            gl.programs[i] = program;
+        }
+        glDeleteShader(vs);
+
+        const float vertices[] = {-1.F, -1.F, 1.F, -1.F, -1.F, 1.F, 1.F, 1.F};
+        glGenVertexArrays(1, &gl.vao);
+        glBindVertexArray(gl.vao);
+        glGenBuffers(1, &gl.vbo);
+        glBindBuffer(GL_ARRAY_BUFFER, gl.vbo);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
+        return true;
+    }
+
+    struct SSoftwareGLGuard {
+        std::optional<std::string> prevSoftware, prevGallium;
+
+        SSoftwareGLGuard() {
+            auto save = [](const char* k) -> std::optional<std::string> {
+                const char* v = std::getenv(k);
+                return v ? std::optional<std::string>{v} : std::nullopt;
+            };
+            prevSoftware = save("LIBGL_ALWAYS_SOFTWARE");
+            prevGallium  = save("GALLIUM_DRIVER");
+            setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+            setenv("GALLIUM_DRIVER", "llvmpipe", 1);
+        }
+
+        ~SSoftwareGLGuard() {
+            if (prevSoftware)
+                setenv("LIBGL_ALWAYS_SOFTWARE", prevSoftware->c_str(), 1);
+            else
+                unsetenv("LIBGL_ALWAYS_SOFTWARE");
+            if (prevGallium)
+                setenv("GALLIUM_DRIVER", prevGallium->c_str(), 1);
+            else
+                unsetenv("GALLIUM_DRIVER");
+        }
+    };
 
     void pass(SGL& gl, GLuint target, int maskW, int maskH) {
         glBindFramebuffer(GL_FRAMEBUFFER, target);
@@ -166,11 +230,12 @@ namespace {
 
     // The same order and uniforms as buildLiquidSdfMask; returns the final
     // distance texture (r = smoothed distance, g = sharp distance), maskW x maskH.
-    std::vector<float> runPipeline(SGL& gl, const Render::GL::SLiquidSdfGeometry& geom, const std::vector<uint8_t>& alpha) {
+    std::vector<float> runPipelineRgba(SGL& gl, const Render::GL::SLiquidSdfGeometry& geom, const std::vector<uint8_t>& rgba, float alphaThreshold, float coverageAlpha,
+                                       const std::array<float, 4>& liquidKey) {
         const int maskW = sc<int>(geom.maskSize.x);
         const int maskH = sc<int>(geom.maskSize.y);
 
-        uploadAlpha(gl, alpha);
+        uploadRgba(gl, rgba);
         glDisable(GL_BLEND);
         glDisable(GL_SCISSOR_TEST);
 
@@ -183,9 +248,9 @@ namespace {
         glUniform2f(loc(p, "uvOrigin"), 0.F, 0.F);
         glUniform2f(loc(p, "uvPerTexel"), geom.texelPx / LAYER_W, geom.texelPx / LAYER_H);
         glUniform1f(loc(p, "maskPadding"), sc<float>(Render::GL::LIQUID_SDF_PADDING));
-        glUniform1f(loc(p, "alphaThreshold"), THRESH);
-        glUniform1f(loc(p, "coverageAlpha"), COVERAGE_ALPHA);
-        glUniform4f(loc(p, "liquidKey"), 0.F, 0.F, 0.F, 0.F);
+        glUniform1f(loc(p, "alphaThreshold"), alphaThreshold);
+        glUniform1f(loc(p, "coverageAlpha"), coverageAlpha);
+        glUniform4f(loc(p, "liquidKey"), liquidKey[0], liquidKey[1], liquidKey[2], liquidKey[3]);
         pass(gl, gl.fbos[0], maskW, maskH);
 
         // 2. jump flood, halving the step down to 1
@@ -229,6 +294,14 @@ namespace {
         return pixels;
     }
 
+    std::vector<float> runPipeline(SGL& gl, const Render::GL::SLiquidSdfGeometry& geom, const std::vector<uint8_t>& alpha) {
+        std::vector<uint8_t> rgba(sc<size_t>(LAYER_W) * LAYER_H * 4, 0);
+        for (size_t i = 0; i < sc<size_t>(LAYER_W) * LAYER_H; ++i)
+            for (int c = 0; c < 4; ++c)
+                rgba[i * 4 + c] = alpha[i];
+        return runPipelineRgba(gl, geom, rgba, THRESH, COVERAGE_ALPHA, {0.F, 0.F, 0.F, 0.F});
+    }
+
     // layer pixel -> mask texel, and the layer pixel at a texel's centre
     int texelOf(float layerPx, float texelPx) {
         return sc<int>(std::floor(layerPx / texelPx)) + Render::GL::LIQUID_SDF_PADDING;
@@ -270,71 +343,16 @@ namespace {
 }
 
 TEST(LiquidMaskSDF, PanesGapsContentAndCorners) {
-    auto saveEnv = [](const char* key) -> std::optional<std::string> {
-        const char* val = std::getenv(key);
-        return val ? std::optional<std::string>{val} : std::nullopt;
-    };
-    const auto prevSoftware = saveEnv("LIBGL_ALWAYS_SOFTWARE");
-    const auto prevGallium  = saveEnv("GALLIUM_DRIVER");
-    const auto restoreEnv   = Hyprutils::Utils::CScopeGuard([&] {
-        if (prevSoftware)
-            setenv("LIBGL_ALWAYS_SOFTWARE", prevSoftware->c_str(), 1);
-        else
-            unsetenv("LIBGL_ALWAYS_SOFTWARE");
-        if (prevGallium)
-            setenv("GALLIUM_DRIVER", prevGallium->c_str(), 1);
-        else
-            unsetenv("GALLIUM_DRIVER");
-    });
+    SSoftwareGLGuard envGuard;
 
-    setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
-    setenv("GALLIUM_DRIVER", "llvmpipe", 1);
-
-    const auto geom  = Render::GL::computeLiquidSdfGeometry({0.0, 0.0, LAYER_W, LAYER_H});
-    const int  maskW = sc<int>(geom.maskSize.x);
-    const int  maskH = sc<int>(geom.maskSize.y);
+    const auto       geom  = Render::GL::computeLiquidSdfGeometry({0.0, 0.0, LAYER_W, LAYER_H});
+    const int        maskW = sc<int>(geom.maskSize.x);
+    const int        maskH = sc<int>(geom.maskSize.y);
     ASSERT_FLOAT_EQ(geom.texelPx, 1.F);
 
     SGL gl;
-    if (!initGL(gl))
+    if (!initPipeline(gl, maskW, maskH))
         GTEST_SKIP() << "no headless EGL/OpenGL ES 3 context";
-    makeTargets(gl, maskW, maskH);
-
-    const GLuint vs = compile(GL_VERTEX_SHADER, R"(#version 300 es
-layout(location = 0) in vec2 pos;
-void main() {
-    gl_Position = vec4(pos, 0.0, 1.0);
-}
-)");
-    ASSERT_NE(vs, 0u);
-
-    Render::CShaderLoader loader(Render::SHADER_INCLUDES, Render::FRAG_SHADERS);
-    const auto            frags = std::array{Render::SH_FRAG_LIQUIDMASK, Render::SH_FRAG_LIQUIDJFA, Render::SH_FRAG_LIQUIDSDF, Render::SH_FRAG_LIQUIDSMOOTH};
-    for (size_t i = 0; i < frags.size(); ++i) {
-        const auto name   = std::string{Render::FRAG_SHADERS[frags[i]]};
-        const auto source = loader.process(name, {});
-        const auto fs     = compile(GL_FRAGMENT_SHADER, source);
-        ASSERT_NE(fs, 0u) << name;
-        const GLuint program = glCreateProgram();
-        glAttachShader(program, vs);
-        glAttachShader(program, fs);
-        glLinkProgram(program);
-        GLint linked = 0;
-        glGetProgramiv(program, GL_LINK_STATUS, &linked);
-        ASSERT_TRUE(linked) << name;
-        glDeleteShader(fs);
-        gl.programs[i] = program;
-    }
-    glDeleteShader(vs);
-
-    const float vertices[] = {-1.F, -1.F, 1.F, -1.F, -1.F, 1.F, 1.F, 1.F};
-    glGenVertexArrays(1, &gl.vao);
-    glBindVertexArray(gl.vao);
-    glGenBuffers(1, &gl.vbo);
-    glBindBuffer(GL_ARRAY_BUFFER, gl.vbo);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
 
     // A: rounded pane with opaque content inside; B: a pane below it past a
     // 20 px transparent gap; C: a circle; D: a rect further right.
@@ -410,4 +428,65 @@ void main() {
     }
     EXPECT_GT(worstG, 1.0F) << "test is not looking at a crease";
     EXPECT_LT(worstR, worstG * 0.5F) << "smoothed distance still creases across the rounded corner";
+}
+
+TEST(LiquidMaskSDF, WhiteRimOverShapeColorStaysSmooth) {
+    SSoftwareGLGuard envGuard;
+
+    const auto       geom  = Render::GL::computeLiquidSdfGeometry({0.0, 0.0, LAYER_W, LAYER_H}, 1.F);
+    const int        maskW = sc<int>(geom.maskSize.x);
+    const int        maskH = sc<int>(geom.maskSize.y);
+
+    SGL              gl;
+    if (!initPipeline(gl, maskW, maskH))
+        GTEST_SKIP() << "no headless EGL/OpenGL ES 3 context";
+
+    // Anti-aliased shape_color (#3D808080) circle with a top/bottom white rim.
+    constexpr float      kA   = 61.F / 255.F;
+    constexpr float      kCol = 128.F / 255.F;
+    constexpr float      kRGB = kA * kCol;
+    constexpr float      cx = 200.F, cy = 125.F, R = 42.F;
+    std::vector<uint8_t> rgba(sc<size_t>(LAYER_W) * LAYER_H * 4, 0);
+    for (int y = 0; y < LAYER_H; ++y) {
+        for (int x = 0; x < LAYER_W; ++x) {
+            const float dx   = (x + 0.5F) - cx;
+            const float dy   = (y + 0.5F) - cy;
+            const float dist = std::hypot(dx, dy);
+            const float cov  = std::clamp(R + 0.5F - dist, 0.F, 1.F);
+            if (cov <= 0.F)
+                continue;
+            const float  ny      = dist > 1e-4F ? std::abs(dy / dist) : 0.F;
+            const float  rimBand = std::clamp(1.5F - std::abs(dist - (R - 0.5F)), 0.F, 1.F);
+            const float  fgA     = cov * rimBand * 0.42F * ny * ny * ny;
+            const float  outA    = fgA + (cov * kA) * (1.F - fgA);
+            const float  outC    = fgA + (cov * kRGB) * (1.F - fgA);
+            const auto   u8      = [](float v) { return sc<uint8_t>(std::clamp(std::lround(v * 255.F), 0L, 255L)); };
+            const size_t idx     = (sc<size_t>(y) * LAYER_W + x) * 4;
+            rgba[idx + 0]        = u8(outC);
+            rgba[idx + 1]        = u8(outC);
+            rgba[idx + 2]        = u8(outC);
+            rgba[idx + 3]        = u8(outA);
+        }
+    }
+
+    const auto px = runPipelineRgba(gl, geom, rgba, 0.06F, kA, {kRGB, kRGB, kRGB, kA});
+    ASSERT_EQ(glGetError(), GL_NO_ERROR);
+
+    float minR = 1e9F, maxR = -1e9F;
+    float minG = 1e9F, maxG = -1e9F;
+    for (int deg = 0; deg < 360; deg += 5) {
+        const float rad  = sc<float>(deg) * 3.14159265F / 180.F;
+        const int   tx   = texelOf(cx + (R - 6.F) * std::cos(rad), geom.texelPx);
+        const int   ty   = texelOf(cy + (R - 6.F) * std::sin(rad), geom.texelPx);
+        const float expD = R - std::hypot(centreOf(tx, geom.texelPx) - cx, centreOf(ty, geom.texelPx) - cy);
+        const auto* t    = at(px, maskW, tx, ty);
+        EXPECT_NEAR(t[1], expD, 0.45F) << "sharp SDF bulge at deg=" << deg;
+        EXPECT_NEAR(t[0], expD, 0.55F) << "smoothed SDF bulge at deg=" << deg;
+        minR = std::min(minR, t[0] - expD);
+        maxR = std::max(maxR, t[0] - expD);
+        minG = std::min(minG, t[1] - expD);
+        maxG = std::max(maxG, t[1] - expD);
+    }
+    EXPECT_LT(maxG - minG, 0.55F) << "sharp SDF varies across white rim vs pure shape_color";
+    EXPECT_LT(maxR - minR, 0.45F) << "smoothed SDF varies across white rim vs pure shape_color";
 }

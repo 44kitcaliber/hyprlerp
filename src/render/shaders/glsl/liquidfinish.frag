@@ -21,6 +21,7 @@ uniform float     liquidDark;
 uniform float     liquidRim;
 uniform float     liquidSplay;
 uniform float     liquidUvScale;
+uniform float     liquidPxScale;
 uniform float     liquidGrain;
 uniform float     liquidStrength;
 uniform vec2      liquidLightDir;
@@ -67,6 +68,7 @@ vec2 refractedUV(vec2 baseUV, vec2 dp, vec2 dx, vec2 dy, vec2 uvMin, vec2 uvMax)
 
 vec4 liquidEffect() {
     float uvScale = liquidUvScale > 0.0 ? liquidUvScale : 1.0;
+    float pxScale = liquidPxScale > 0.0 ? liquidPxScale : 1.0;
     vec2  baseUV  = v_texcoord * uvScale;
     vec2  dx      = dFdx(baseUV);
     vec2  dy      = dFdy(baseUV);
@@ -108,7 +110,7 @@ vec4 liquidEffect() {
             tS = t;
             g  = sgn * normalize(q);
         } else {
-            float k  = clamp(liquidBezel * 0.4, 4.0, 12.0);
+            float k  = clamp(liquidBezel * 0.4, 4.0 * pxScale, 12.0 * pxScale);
             float h  = clamp(0.5 + 0.5 * (q.x - q.y) / k, 0.0, 1.0);
             float sm = mix(q.y, q.x, h) + k * h * (1.0 - h);
             tS       = max(r - sm, 0.0);
@@ -165,20 +167,21 @@ vec4 liquidEffect() {
     float opposed = pow(max(-lDot, 0.0), mix(4.8, 1.6, sp)) * mix(0.55, 0.78, sp);
     float dirSpec = primary + opposed;
 
-    // Subtle 1px outer silhouette darkening keeps glass edges crisp on bright backdrops without choking speculars.
-    float outerEdge = 1.0 - smoothstep(0.0, 1.1, t);
+    // Subtle outer silhouette darkening keeps glass edges crisp on bright backdrops without choking speculars.
+    float outerEdge = 1.0 - smoothstep(0.0, max(1.1 * pxScale, 0.85), t);
     float sideDark  = outerEdge * (1.0 - clamp(dirSpec, 0.0, 1.0) * 0.75) * mix(0.22, 0.38, liquidDark);
     col            *= 1.0 - sideDark;
 
     float fresnel    = pow(1.0 - clamp(n.z, 0.0, 1.0), mix(2.6, 1.7, sp));
-    float hairline   = smoothstep(0.0, 0.55, t) * (1.0 - smoothstep(0.85, 2.15, t));
-    float splayDecay = mix(2.2, max(bz * 0.42, 6.0), sp);
-    float bevelSplay = exp(-max(t - 0.5, 0.0) / splayDecay) * fresnel;
+    float hairline   = smoothstep(0.0, max(0.55 * pxScale, 0.45), t) * (1.0 - smoothstep(max(0.85 * pxScale, 0.70), max(2.15 * pxScale, 1.55), t));
+    float splayDecay = mix(2.2 * pxScale, max(bz * 0.42, 6.0 * pxScale), sp);
+    float bevelSplay = exp(-max(t - 0.5 * pxScale, 0.0) / splayDecay) * fresnel;
     float rimMask    = hairline * (mix(0.10, 0.22, sp) + dirSpec * 0.68) + bevelSplay * (0.06 + dirSpec * mix(0.08, 0.55, sp));
 
     if (liquidPointer.z > 0.5) {
         float pd = length(gl_FragCoord.xy - liquidPointer.xy);
-        rimMask += exp(-(pd * pd) / (120.0 * 120.0)) * (hairline * 0.26 + bevelSplay * 0.10);
+        float pr = 120.0 * pxScale;
+        rimMask += exp(-(pd * pd) / (pr * pr)) * (hairline * 0.26 + bevelSplay * 0.10);
     }
 
     float rimHeadroom = mix(1.0, 0.65, smoothstep(0.72, 0.98, luma));

@@ -41,15 +41,7 @@ float sampleCover(vec2 texelPos) {
         if (isGray && abs(avg - a * kAvg) <= 1.0 / 255.0)
             return clamp(a / max(liquidKey.a, 1e-4), 0.0, 1.0);
 
-        // Foreground composited over full shape_color.
-        if (a >= liquidKey.a - 0.004 && matchesOverKey(px, liquidKey))
-            return 1.0;
-
-        // Foreground composited over fading shape_color (panel opacity >= 0.45).
-        vec4 fadedKey = 0.45 * liquidKey;
-        if (a >= fadedKey.a && matchesOverKey(px, fadedKey))
-            return clamp(a / max(liquidKey.a, 1e-4), 0.55, 1.0);
-
+        // Gray fg (anti-aliased rim or icon) over shape_color: solve SRC_OVER before interior fallbacks.
         if (isGray) {
             float estFg, keyA;
             if (avg >= a * kAvg - 1.5 / 255.0) {
@@ -62,6 +54,16 @@ float sampleCover(vec2 texelPos) {
             if (keyA >= 2.5 / 255.0 && keyA <= liquidKey.a * (1.0 - estFg) + 0.004)
                 return clamp(keyA / max(liquidKey.a * (1.0 - estFg), 1e-4), 0.0, 1.0);
         }
+
+        // Foreground composited over full shape_color (colored, mid-gray, or opaque fg).
+        if (a >= liquidKey.a - 0.004 && matchesOverKey(px, liquidKey))
+            return 1.0;
+
+        // Foreground composited over fading shape_color (panel opacity >= 0.45).
+        vec4 fadedKey = 0.45 * liquidKey;
+        if (a >= fadedKey.a && matchesOverKey(px, fadedKey))
+            return clamp(a / max(liquidKey.a, 1e-4), 0.55, 1.0);
+
         return 0.0;
     }
 
@@ -103,14 +105,14 @@ void main() {
     float cB  = sampleCover(p + vec2( 0.0,  1.0));
     float cBR = sampleCover(p + vec2( 1.0,  1.0));
 
-    float minN = min(min(min(cTL, cT), min(cTR, cL)), min(min(cR, cBL), min(cB, cBR)));
-    float maxN = max(max(max(cTL, cT), max(cTR, cL)), max(max(cR, cBL), max(cB, cBR)));
+    float min4 = min(min(cT, cB), min(cL, cR));
+    float max4 = max(max(cT, cB), max(cL, cR));
 
-    if (c >= 0.5 && minN >= 0.5) {
+    if (c >= 0.5 && min4 >= 0.5) {
         fragColor = vec4(0.0, 0.0, -1.0, 1.0);
         return;
     }
-    if (c < 0.5 && maxN < 0.5) {
+    if (c < 0.5 && max4 < 0.5) {
         fragColor = vec4(0.0, 0.0, -1.0, 0.0);
         return;
     }

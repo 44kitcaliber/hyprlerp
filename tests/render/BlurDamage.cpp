@@ -364,6 +364,34 @@ TEST(BlurDamage, LiquidSizeScaleAndInteractiveLight) {
     EXPECT_FLOAT_EQ(liquidSizeScale({0, 0, 600, 90}), 0.5F);
     EXPECT_FLOAT_EQ(liquidSizeScale({0, 0, 600, 400}), 1.0F);
     EXPECT_FLOAT_EQ(liquidSizeScale({0, 0, 0, 0}), 1.0F);
+    // Logical 120 px tall bar stays at full scale on 1.0x, 1.5x, and 2.0x displays.
+    EXPECT_FLOAT_EQ(liquidSizeScale({0, 0, 1920, 120}, liquidPixelScale(1.0F)), 1.0F);
+    EXPECT_FLOAT_EQ(liquidSizeScale({0, 0, 3840, 180}, liquidPixelScale(1.5F)), 1.0F);
+    EXPECT_FLOAT_EQ(liquidSizeScale({0, 0, 5120, 240}, liquidPixelScale(2.0F)), 1.0F);
+
+    EXPECT_NEAR(liquidMonitorScale({1280, 720}, 1.0F), std::sqrt((720.F / 2160.F) * (1.0F / 1.5F)), 1e-5F);
+    EXPECT_NEAR(liquidMonitorScale({1920, 1080}, 1.0F), std::sqrt(0.5F * (1.0F / 1.5F)), 1e-5F);
+    EXPECT_NEAR(liquidMonitorScale({1920, 1080}, 1.25F), std::sqrt(0.5F * (1.25F / 1.5F)), 1e-5F);
+    EXPECT_FLOAT_EQ(liquidMonitorScale({1080, 1920}, 1.25F), liquidMonitorScale({1920, 1080}, 1.25F));
+    EXPECT_FLOAT_EQ(liquidMonitorScale({3440, 1440}, 1.0F), liquidMonitorScale({2560, 1440}, 1.0F));
+    EXPECT_FLOAT_EQ(liquidMonitorScale({3840, 2160}, 1.5F), 1.0F);
+    EXPECT_NEAR(liquidMonitorScale({3840, 2160}, 2.0F), std::sqrt(2.0F / 1.5F), 1e-5F);
+    EXPECT_NEAR(liquidMonitorScale({5120, 2880}, 2.0F), std::sqrt((2880.F / 2160.F) * (2.0F / 1.5F)), 1e-5F);
+    EXPECT_FLOAT_EQ(liquidMonitorScale({0, 0}, 1.0F), 1.0F);
+
+    EXPECT_FLOAT_EQ(liquidDispersionScale({1280, 720}), 0.45F);
+    EXPECT_FLOAT_EQ(liquidDispersionScale({1920, 1080}), 0.5F);
+    EXPECT_NEAR(liquidDispersionScale({2560, 1440}), 1440.F / 2160.F, 1e-5F);
+    EXPECT_FLOAT_EQ(liquidDispersionScale({3840, 2160}), 1.0F);
+    EXPECT_NEAR(liquidDispersionScale({5120, 2880}), 2880.F / 2160.F, 1e-5F);
+    EXPECT_FLOAT_EQ(liquidDispersionScale({6016, 3384}), 1.35F);
+    EXPECT_FLOAT_EQ(liquidDispersionScale({0, 0}), 1.0F);
+
+    EXPECT_NEAR(liquidPixelScale(1.0F), 1.0F / 1.5F, 1e-5F);
+    EXPECT_NEAR(liquidPixelScale(1.25F), 1.25F / 1.5F, 1e-5F);
+    EXPECT_FLOAT_EQ(liquidPixelScale(1.5F), 1.0F);
+    EXPECT_NEAR(liquidPixelScale(2.0F), 2.0F / 1.5F, 1e-5F);
+    EXPECT_FLOAT_EQ(liquidPixelScale(0.0F), 1.0F);
 
     const CBox rect      = {100.0, 100.0, 400.0, 300.0};
     const auto ambient   = liquidLightDirection(rect, {0.0, 0.0}, false);

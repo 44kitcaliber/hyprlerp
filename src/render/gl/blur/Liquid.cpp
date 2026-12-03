@@ -5,6 +5,7 @@
 #include "../../Shader.hpp"
 #include "../../ShaderLoader.hpp"
 #include "../GLFramebuffer.hpp"
+#include "../../../state/MonitorState.hpp"
 #include "../../../config/ConfigValue.hpp"
 #include "../../../helpers/Color.hpp"
 #include "../../../managers/input/InputManager.hpp"
@@ -49,14 +50,37 @@ float Render::GL::liquidMaxDistance(float bezelWidth) {
     return std::max(bezelWidth, 1.0F) * 1.25F;
 }
 
-float Render::GL::liquidSizeScale(const CBox& box) {
+float Render::GL::liquidSizeScale(const CBox& box, float pxScale) {
     const float minDim = std::min(sc<float>(box.width), sc<float>(box.height));
     if (minDim <= 0.0F)
         return 1.0F;
-    return std::clamp(minDim / 180.0F, 0.45F, 1.0F);
+    const float refDim = 180.0F * std::clamp(pxScale, 0.5F, 2.5F);
+    return std::clamp(minDim / refDim, 0.45F, 1.0F);
 }
 
-Vector2D Render::GL::liquidLightDirection(const CBox& sdfRect, const Vector2D& pointerPx, bool hasPointer) {
+float Render::GL::liquidMonitorScale(const Vector2D& monitorSize, float scale) {
+    const float shortSide = std::min(sc<float>(monitorSize.x), sc<float>(monitorSize.y));
+    if (shortSide <= 0.0F)
+        return 1.0F;
+    const float resRatio = shortSide / 2160.0F;
+    const float dpiRatio = std::max(scale, 0.5F) / 1.5F;
+    return std::clamp(std::sqrt(resRatio * dpiRatio), 0.40F, 1.50F);
+}
+
+float Render::GL::liquidDispersionScale(const Vector2D& monitorSize) {
+    const float shortSide = std::min(sc<float>(monitorSize.x), sc<float>(monitorSize.y));
+    if (shortSide <= 0.0F)
+        return 1.0F;
+    return std::clamp(shortSide / 2160.0F, 0.45F, 1.35F);
+}
+
+float Render::GL::liquidPixelScale(float scale) {
+    if (scale <= 0.0F)
+        return 1.0F;
+    return std::clamp(scale / 1.5F, 0.65F, 2.0F);
+}
+
+Vector2D Render::GL::liquidLightDirection(const CBox& sdfRect, const Vector2D& pointerPx, bool hasPointer, float pxScale) {
     const Vector2D amb = {LIQUID_AMBIENT_LIGHT, LIQUID_AMBIENT_LIGHT};
 
     if (!hasPointer || sdfRect.width <= 0.0 || sdfRect.height <= 0.0)
@@ -68,7 +92,7 @@ Vector2D Render::GL::liquidLightDirection(const CBox& sdfRect, const Vector2D& p
     if (dist < 1e-3)
         return amb;
 
-    const double   reach  = std::max(std::max(sdfRect.width, sdfRect.height) * 1.25, 400.0);
+    const double   reach  = std::max(std::max(sdfRect.width, sdfRect.height) * 1.25, 400.0 * std::clamp(pxScale, 0.5F, 2.5F));
     const double   weight = 0.22 * std::exp(-dist / reach);
     const Vector2D dir    = {delta.x / dist, delta.y / dist};
 
@@ -328,75 +352,158 @@ SBlurMaterialRequirements CLiquidBlurMaterial::requirements() const noexcept {
     };
 }
 
+namespace {
+    struct SLiquidScales {
+        float monitor    = 1.0F;
+        float dispersion = 1.0F;
+        float pixel      = 1.0F;
+    };
+
+    struct SLiquidConfig {
+        float      blur       = 0.0F;
+        float      tint       = 0.0F;
+        CHyprColor tintColor;
+        CHyprColor shapeColor;
+        float      saturation = 1.0F;
+        float      strength   = 0.0F;
+        float      bezelWidth = 1.0F;
+        float      thickness  = 0.0F;
+        float      dispersion = 0.0F;
+        float      dark       = 0.0F;
+        float      rim        = 0.0F;
+        float      splay      = 0.0F;
+        float      grain      = 0.0F;
+        float      sdfStep    = 0.0F;
+    };
+
+    SLiquidConfig readLiquidConfig() {
+        static auto PBLUR       = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:blur");
+        static auto PTINT       = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:tint");
+        static auto PTINTCOLOR  = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:tint_color");
+        static auto PSHAPECOLOR = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:shape_color");
+        static auto PSATURATION = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:saturation");
+        static auto PSTRENGTH   = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:strength");
+        static auto PBEZEL      = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:bezel_width");
+        static auto PTHICKNESS  = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:thickness");
+        static auto PDISPERSION = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:dispersion");
+        static auto PDARK       = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:dark");
+        static auto PRIM        = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:rim");
+        static auto PSPLAY      = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:splay");
+        static auto PGRAIN      = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:grain");
+        static auto PSDFSTEP    = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:sdf_step");
+
+        return {
+            .blur       = std::max(*PBLUR, 0.0F),
+            .tint       = std::clamp(*PTINT, 0.0F, 1.0F),
+            .tintColor  = CHyprColor(*PTINTCOLOR),
+            .shapeColor = CHyprColor(*PSHAPECOLOR),
+            .saturation = std::clamp(*PSATURATION, 0.0F, 2.0F),
+            .strength   = std::clamp(*PSTRENGTH, 0.0F, 1.0F),
+            .bezelWidth = std::max(*PBEZEL, 0.0F),
+            .thickness  = std::max(*PTHICKNESS, 0.0F),
+            .dispersion = std::clamp(*PDISPERSION, 0.0F, 0.5F),
+            .dark       = *PDARK ? 1.0F : 0.0F,
+            .rim        = std::clamp(*PRIM, 0.0F, 2.0F),
+            .splay      = std::clamp(*PSPLAY, 0.0F, 1.0F),
+            .grain      = std::clamp(*PGRAIN, 0.0F, 0.5F),
+            .sdfStep    = sc<float>(std::clamp<int64_t>(*PSDFSTEP, 0, 4)),
+        };
+    }
+
+    SLiquidScales liquidScalesFor(const CRenderContext& ctx) {
+        const auto& mon = ctx.m_data.pMonitor;
+        if (!mon)
+            return {};
+        return {
+            .monitor    = liquidMonitorScale(mon->m_transformedSize, mon->m_scale),
+            .dispersion = liquidDispersionScale(mon->m_transformedSize),
+            .pixel      = liquidPixelScale(mon->m_scale),
+        };
+    }
+
+    SLiquidScales maxActiveLiquidScales() {
+        const auto& monState = State::monitorState();
+        if (!monState || monState->monitors().empty())
+            return {};
+        SLiquidScales out{0.0F, 0.0F, 1.0F};
+        for (const auto& mon : monState->monitors()) {
+            if (!mon)
+                continue;
+            out.monitor    = std::max(out.monitor, liquidMonitorScale(mon->m_transformedSize, mon->m_scale));
+            out.dispersion = std::max(out.dispersion, liquidDispersionScale(mon->m_transformedSize));
+        }
+        return {out.monitor > 0.0F ? out.monitor : 1.0F, out.dispersion > 0.0F ? out.dispersion : 1.0F, 1.0F};
+    }
+}
+
 int64_t CLiquidBlurMaterial::blurPasses(int64_t /*passes*/) const {
-    static auto PLIQUIDBLUR = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:blur");
-    return liquidBlurPasses(*PLIQUIDBLUR);
+    return liquidBlurPasses(readLiquidConfig().blur * maxActiveLiquidScales().monitor);
+}
+
+int64_t CLiquidBlurMaterial::blurPasses(const CRenderContext& ctx, int64_t /*passes*/) const {
+    return liquidBlurPasses(readLiquidConfig().blur * liquidScalesFor(ctx).monitor);
 }
 
 float CLiquidBlurMaterial::blurSize(int64_t /*size*/, float strength) const {
-    static auto PLIQUIDBLUR = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:blur");
-    const auto  passes      = liquidBlurPasses(*PLIQUIDBLUR);
-    return liquidBlurSize(*PLIQUIDBLUR, passes, strength);
+    const float radius = readLiquidConfig().blur * maxActiveLiquidScales().monitor;
+    return liquidBlurSize(radius, liquidBlurPasses(radius), strength);
+}
+
+float CLiquidBlurMaterial::blurSize(const CRenderContext& ctx, int64_t /*size*/, float strength) const {
+    const float radius = readLiquidConfig().blur * liquidScalesFor(ctx).monitor;
+    return liquidBlurSize(radius, liquidBlurPasses(radius), strength);
 }
 
 int64_t CLiquidBlurMaterial::blurSizeForDamage(int64_t /*size*/) const {
-    static auto PLIQUIDBLUR = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:blur");
-    return liquidBlurSizeForDamage(*PLIQUIDBLUR);
+    return liquidBlurSizeForDamage(readLiquidConfig().blur * maxActiveLiquidScales().monitor);
+}
+
+int64_t CLiquidBlurMaterial::blurSizeForDamage(const CRenderContext& ctx, int64_t /*size*/) const {
+    return liquidBlurSizeForDamage(readLiquidConfig().blur * liquidScalesFor(ctx).monitor);
 }
 
 float CLiquidBlurMaterial::sampleRadius() const {
-    static auto PLIQUIDSTRENGTH   = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:strength");
-    static auto PLIQUIDTHICKNESS  = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:thickness");
-    static auto PLIQUIDDISPERSION = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:dispersion");
-    return liquidSampleRadius(*PLIQUIDSTRENGTH, *PLIQUIDTHICKNESS, *PLIQUIDDISPERSION);
+    const auto cfg    = readLiquidConfig();
+    const auto scales = maxActiveLiquidScales();
+    return liquidSampleRadius(cfg.strength, cfg.thickness * scales.monitor, cfg.dispersion * scales.dispersion);
 }
 
-void CLiquidBlurMaterial::prepare(CRenderContext& /*ctx*/, const SBlurMaterialContext& context) {
+float CLiquidBlurMaterial::sampleRadius(const CRenderContext& ctx) const {
+    const auto cfg    = readLiquidConfig();
+    const auto scales = liquidScalesFor(ctx);
+    return liquidSampleRadius(cfg.strength, cfg.thickness * scales.monitor, cfg.dispersion * scales.dispersion);
+}
+
+void CLiquidBlurMaterial::prepare(CRenderContext& ctx, const SBlurMaterialContext& context) {
     if (!context.blurContext.liquid || !context.blurContext.liquidMaskCache)
         return;
 
-    static auto PLIQUIDSTRENGTH = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:strength");
-    if (*PLIQUIDSTRENGTH <= 0.0F || context.strength <= 0.0F)
+    const auto cfg = readLiquidConfig();
+    if (cfg.strength <= 0.0F || context.strength <= 0.0F)
         return;
 
-    static auto PLIQUIDBEZEL      = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:bezel_width");
-    static auto PLIQUIDSHAPECOLOR = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:shape_color");
-    static auto PLIQUIDSDFSTEP    = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:sdf_step");
-
-    const float                  alphaThreshold = std::clamp(context.blurContext.liquidIgnoreAlpha, 0.0F, 1.0F);
-    const auto                   shapeColor     = CHyprColor(*PLIQUIDSHAPECOLOR);
-    const float                  coverageAlpha  = shapeColor.a > 0.0F ? sc<float>(shapeColor.a) : std::clamp(alphaThreshold * 2.0F, 0.01F, 1.0F);
-    const std::array<float, 4>   liquidKey      = {sc<float>(shapeColor.r * shapeColor.a), sc<float>(shapeColor.g * shapeColor.a), sc<float>(shapeColor.b * shapeColor.a),
-                                                   sc<float>(shapeColor.a)};
-    const float                  sizeScale      = liquidSizeScale(context.blurContext.liquidBox);
-    const float                  effBezel       = std::max(*PLIQUIDBEZEL * sizeScale, 1.0F);
-    const float                  maxDistance    = liquidMaxDistance(effBezel);
-    const float                  minStep        = sc<float>(std::clamp<int64_t>(*PLIQUIDSDFSTEP, 0, 4));
+    const float                alphaThreshold = std::clamp(context.blurContext.liquidIgnoreAlpha, 0.0F, 1.0F);
+    const auto&                shapeColor     = cfg.shapeColor;
+    const float                coverageAlpha  = shapeColor.a > 0.0F ? sc<float>(shapeColor.a) : std::clamp(alphaThreshold * 2.0F, 0.01F, 1.0F);
+    const std::array<float, 4> liquidKey      = {sc<float>(shapeColor.r * shapeColor.a), sc<float>(shapeColor.g * shapeColor.a), sc<float>(shapeColor.b * shapeColor.a),
+                                                 sc<float>(shapeColor.a)};
+    const auto                 scales         = liquidScalesFor(ctx);
+    const float                sizeScale      = liquidSizeScale(context.blurContext.liquidBox, scales.pixel);
+    const float                effBezel       = std::max(cfg.bezelWidth * sizeScale * scales.monitor, 1.0F);
+    const float                maxDistance    = liquidMaxDistance(effBezel);
 
     buildLiquidSdfMask(m_impl, *context.blurContext.liquidMaskCache, context.blurContext.liquidSurfaceTex, context.blurContext.liquidBox, maxDistance, alphaThreshold,
-                       coverageAlpha, context.blurContext.liquidCommitRev, liquidKey, minStep, context.blurContext.liquidSurfaceBox);
+                       coverageAlpha, context.blurContext.liquidCommitRev, liquidKey, cfg.sdfStep, context.blurContext.liquidSurfaceBox);
 }
 
 void CLiquidBlurMaterial::bindFinish(CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context) const {
-    static auto PLIQUIDTINT       = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:tint");
-    static auto PLIQUIDTINTCOLOR  = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:tint_color");
-    static auto PLIQUIDSATURATION = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:saturation");
-    static auto PLIQUIDSTRENGTH   = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:strength");
-    static auto PLIQUIDBEZEL      = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:bezel_width");
-    static auto PLIQUIDTHICKNESS  = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:thickness");
-    static auto PLIQUIDDISPERSION = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:dispersion");
-    static auto PLIQUIDDARK       = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:dark");
-    static auto PLIQUIDRIM        = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:rim");
-    static auto PLIQUIDSPLAY      = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:splay");
-    static auto PLIQUIDGRAIN      = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:grain");
+    const auto cfg = readLiquidConfig();
+    shader->setUniformFloat(SHADER_LIQUID_TINT, cfg.tint);
+    shader->setUniformFloat3(SHADER_LIQUID_TINT_COLOR, sc<float>(cfg.tintColor.r), sc<float>(cfg.tintColor.g), sc<float>(cfg.tintColor.b));
+    shader->setUniformFloat(SHADER_LIQUID_SATURATION, cfg.saturation);
+    shader->setUniformFloat(SHADER_LIQUID_DARK, cfg.dark);
 
-    const auto  tintColor = CHyprColor(*PLIQUIDTINTCOLOR);
-    shader->setUniformFloat(SHADER_LIQUID_TINT, std::clamp(*PLIQUIDTINT, 0.0F, 1.0F));
-    shader->setUniformFloat3(SHADER_LIQUID_TINT_COLOR, sc<float>(tintColor.r), sc<float>(tintColor.g), sc<float>(tintColor.b));
-    shader->setUniformFloat(SHADER_LIQUID_SATURATION, std::clamp(*PLIQUIDSATURATION, 0.0F, 2.0F));
-    shader->setUniformFloat(SHADER_LIQUID_DARK, *PLIQUIDDARK ? 1.0F : 0.0F);
-
-    const float effStrength = std::clamp(*PLIQUIDSTRENGTH, 0.0F, 1.0F) * std::clamp(context.strength, 0.0F, 1.0F);
+    const float effStrength = cfg.strength * std::clamp(context.strength, 0.0F, 1.0F);
     const auto& cache       = context.blurContext.liquidMaskCache;
     const auto  sdfTex =
         (context.blurContext.liquid && effStrength > 0.0F && cache && cache->valid && cache->finalFB && cache->finalFB->isAllocated()) ? cache->finalFB->getTexture() : nullptr;
@@ -422,10 +529,6 @@ void CLiquidBlurMaterial::bindFinish(CRenderContext& ctx, WP<CShader> shader, co
 
         m_impl.setActiveTexture(GL_TEXTURE1);
         sdfTex->bind();
-        sdfTex->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        sdfTex->setTexParameter(GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        sdfTex->setTexParameter(GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        sdfTex->setTexParameter(GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         m_impl.setActiveTexture(GL_TEXTURE0);
         shader->setUniformInt(SHADER_LIQUID_SDF, 1);
 
@@ -440,13 +543,15 @@ void CLiquidBlurMaterial::bindFinish(CRenderContext& ctx, WP<CShader> shader, co
         sizeBox   = sh.box;
     }
 
-    const float sizeScale = liquidSizeScale(sizeBox);
-    shader->setUniformFloat(SHADER_LIQUID_BEZEL, std::max(*PLIQUIDBEZEL * sizeScale, 1.0F));
-    shader->setUniformFloat(SHADER_LIQUID_THICKNESS, std::max(*PLIQUIDTHICKNESS * sizeScale, 0.0F));
-    shader->setUniformFloat(SHADER_LIQUID_DISPERSION, std::clamp(*PLIQUIDDISPERSION, 0.0F, 0.5F));
-    shader->setUniformFloat(SHADER_LIQUID_RIM, std::clamp(*PLIQUIDRIM, 0.0F, 2.0F));
-    shader->setUniformFloat(SHADER_LIQUID_SPLAY, std::clamp(*PLIQUIDSPLAY, 0.0F, 1.0F));
-    shader->setUniformFloat(SHADER_LIQUID_GRAIN, std::clamp(*PLIQUIDGRAIN, 0.0F, 0.5F));
+    const auto  scales    = liquidScalesFor(ctx);
+    const float sizeScale = liquidSizeScale(sizeBox, scales.pixel);
+    shader->setUniformFloat(SHADER_LIQUID_BEZEL, std::max(cfg.bezelWidth * sizeScale * scales.monitor, 1.0F));
+    shader->setUniformFloat(SHADER_LIQUID_THICKNESS, std::max(cfg.thickness * sizeScale * scales.monitor, 0.0F));
+    shader->setUniformFloat(SHADER_LIQUID_DISPERSION, std::clamp(cfg.dispersion * scales.dispersion, 0.0F, 0.5F));
+    shader->setUniformFloat(SHADER_LIQUID_PX_SCALE, scales.pixel);
+    shader->setUniformFloat(SHADER_LIQUID_RIM, cfg.rim);
+    shader->setUniformFloat(SHADER_LIQUID_SPLAY, cfg.splay);
+    shader->setUniformFloat(SHADER_LIQUID_GRAIN, cfg.grain);
     shader->setUniformFloat(SHADER_LIQUID_STRENGTH, effStrength);
 
     Vector2D pointerPx  = {};
@@ -459,7 +564,7 @@ void CLiquidBlurMaterial::bindFinish(CRenderContext& ctx, WP<CShader> shader, co
             hasPointer = true;
         }
     }
-    const auto lightDir = liquidLightDirection(shapeRect, pointerPx, hasPointer);
+    const auto lightDir = liquidLightDirection(shapeRect, pointerPx, hasPointer, scales.pixel);
     shader->setUniformFloat2(SHADER_LIQUID_LIGHT_DIR, sc<float>(lightDir.x), sc<float>(lightDir.y));
     shader->setUniformFloat3(SHADER_LIQUID_POINTER, sc<float>(pointerPx.x), sc<float>(pointerPx.y), hasPointer ? 1.0F : 0.0F);
 }
