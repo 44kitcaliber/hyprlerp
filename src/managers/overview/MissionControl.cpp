@@ -97,17 +97,26 @@ namespace {
         return base;
     }
 
-    // Monitor-local logical bounds including reserved decorations (e.g. hyprdecor titlebars).
+    // Monitor-local bounds of the window plus main-window decorations (e.g. hyprdecor
+    // titlebars), excluding outer borders so hover outlines sit flush on the surface.
     CBox windowVisualBoxLocal(const PHLWINDOW& w, const PHLMONITOR& monitor) {
-        const auto pos  = w->positionAnimation()->value() - monitor->m_position;
-        const auto size = w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
-        const auto ext  = g_pDecorationPositioner ? g_pDecorationPositioner->getWindowDecorationReserved(w) : SBoxExtents{};
-        return {
-            pos.x - ext.topLeft.x,
-            pos.y - ext.topLeft.y,
-            size.x + ext.topLeft.x + ext.bottomRight.x,
-            size.y + ext.topLeft.y + ext.bottomRight.y,
-        };
+        CBox box = w->getWindowMainSurfaceBox();
+        if (g_pDecorationPositioner) {
+            for (const auto& wd : w->presentation().decorations()) {
+                if (!wd || wd->getDecorationType() == DECORATION_BORDER || !(wd->getDecorationFlags() & DECORATION_PART_OF_MAIN_WINDOW))
+                    continue;
+                const CBox deco = g_pDecorationPositioner->getWindowDecorationBox(wd.get());
+                if (deco.w <= 0.0 || deco.h <= 0.0)
+                    continue;
+                const double x1 = std::min(box.x, deco.x);
+                const double y1 = std::min(box.y, deco.y);
+                const double x2 = std::max(box.x + box.w, deco.x + deco.w);
+                const double y2 = std::max(box.y + box.h, deco.y + deco.h);
+                box             = {x1, y1, x2 - x1, y2 - y1};
+            }
+        }
+        box.translate(-monitor->m_position);
+        return box;
     }
 
     void pushRoundedBackdrop(Render::CRenderContext& ctx, const SP<Render::ITexture>& wallTex, const CBox& boxPx, int roundPx, float alpha, const CHyprColor& fallbackColor) {
@@ -546,7 +555,7 @@ void CMissionControl::cleanupAfterClose() {
     m_exposeAppId.clear();
     m_exposeAppLabel.clear();
     if (g_pInputManager)
-        g_pInputManager->simulateMouseMovement();
+        g_pInputManager->refocusPointer();
 }
 
 bool CMissionControl::shouldRender(const PHLMONITOR& monitor) const {
@@ -839,8 +848,15 @@ void CMissionControl::activateCard(size_t idx) {
     if (mon && win->m_workspace && win->m_workspace != mon->m_activeWorkspace)
         mon->changeWorkspace(win->m_workspace, false, true, false);
 
+    // Keep the activated card on top while animating home.
+    if (idx + 1 < m_cards.size())
+        std::rotate(m_cards.begin() + static_cast<std::ptrdiff_t>(idx),
+                    m_cards.begin() + static_cast<std::ptrdiff_t>(idx + 1),
+                    m_cards.end());
+
     m_prevFocus = win;
-    Desktop::focusState()->fullWindowFocus(win, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
+    Desktop::windowState()->raise(win);
+    Desktop::focusState()->fullWindowFocus(win, Desktop::FOCUS_REASON_DISPATCH_FOCUSWINDOW);
     close(false);
 }
 
@@ -929,9 +945,8 @@ SP<Render::ITexture> CMissionControl::findWallpaperTexture(const PHLMONITOR& mon
     return nullptr;
 }
 
-void CMissionControl::renderCardHighlight(Render::CRenderContext& ctx, const PHLWINDOW& w, const SWindowCard& card, const CBox& drawnBox, float cardScale, float monScale,
+void CMissionControl::renderCardHighlight(Render::CRenderContext& ctx, const PHLWINDOW& w, const SWindowCard& card, const CBox& borderPx, float cardScale, float monScale,
                                           double p) {
-    const CBox   borderPx         = drawnBox.copy().scale(monScale).round();
     const int    borderSize       = 2;
     const double roundingBase     = static_cast<double>(w->presentation().rounding()) * static_cast<double>(cardScale);
     const float  roundingPower    = w->presentation().roundingPower();
@@ -949,7 +964,7 @@ void CMissionControl::renderCardHighlight(Render::CRenderContext& ctx, const PHL
     g_pHyprRenderer->addPassElement(ctx, makeUnique<CBorderPassElement>(border));
 
     const int fontPx    = std::max(10, static_cast<int>(std::lround(13.0 * monScale)));
-    const int maxTextPx = std::max(40, static_cast<int>(std::lround((drawnBox.w - 36.0) * monScale)));
+    const int maxTextPx = std::max(40, static_cast<int>(std::lround(borderPx.w - 36.0 * monScale)));
     const auto titleTex = getCachedText(card.title, fontPx, CHyprColor(1.0, 1.0, 1.0, 0.96), maxTextPx);
     if (!titleTex)
         return;
@@ -1004,7 +1019,9 @@ void CMissionControl::renderWindowCard(Render::CRenderContext& ctx, const PHLMON
         drawnH,
     };
 
-    const Vector2D translate = (drawnBox.pos() * monScale) - (fullBox.pos() * monScale) * s;
+    const CBox     fullPx    = fullBox.copy().scale(monScale).round();
+    const Vector2D dstPos    = (drawnBox.pos() * monScale).round();
+    const Vector2D translate = dstPos - (fullPx.pos() * s);
 
     Render::SRenderModifData modif;
     modif.modifs.emplace_back(Render::SRenderModifData::RMOD_TYPE_SCALE, s);
@@ -1024,8 +1041,15 @@ void CMissionControl::renderWindowCard(Render::CRenderContext& ctx, const PHLMON
     }
     g_pHyprRenderer->addPassElement(ctx, makeUnique<CRendererHintsPassElement>(CRendererHintsPassElement::SData{Render::SRenderModifData{}}));
 
-    if (!m_dragging && p > 0.35 && isCardHighlighted(idx))
-        renderCardHighlight(ctx, w, card, drawnBox, s, monScale, p);
+    if (!m_dragging && p > 0.35 && isCardHighlighted(idx)) {
+        // Keep bottom/right inside the opaque crop region to avoid a 1px CSD GL_LINEAR fringe.
+        const double scale    = s;
+        const double edgeBias = 0.5 * std::max(0.0, 1.0 - scale);
+        const double x2       = std::floor(dstPos.x + fullPx.w * scale + edgeBias);
+        const double y2       = std::floor(dstPos.y + fullPx.h * scale + edgeBias);
+        const CBox   borderPx{dstPos.x, dstPos.y, std::max(1.0, x2 - dstPos.x), std::max(1.0, y2 - dstPos.y)};
+        renderCardHighlight(ctx, w, card, borderPx, s, monScale, p);
+    }
 }
 
 void CMissionControl::renderSpaceThumb(Render::CRenderContext& ctx, const PHLMONITOR& monitor, size_t idx, const SP<Render::ITexture>& wallTex, double p, double shelfOffsetY) {

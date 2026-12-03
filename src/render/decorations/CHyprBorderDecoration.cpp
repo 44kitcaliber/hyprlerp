@@ -1,6 +1,7 @@
 #include "CHyprBorderDecoration.hpp"
 #include "../../desktop/view/window/WindowGroupMembership.hpp"
 #include "../../desktop/view/window/WindowPresentation.hpp"
+#include "../../managers/overview/MissionControl.hpp"
 #include "../../Compositor.hpp"
 #include "../../config/ConfigValue.hpp"
 #include "../../desktop/state/FocusState.hpp"
@@ -55,6 +56,13 @@ void CHyprBorderDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR pMonito
     if (doesntWantBorders())
         return;
 
+    float alpha = a;
+    if (g_pMissionControl && g_pMissionControl->shouldRender(pMonitor)) {
+        alpha *= std::clamp(1.F - sc<float>(g_pMissionControl->currentProgress()), 0.F, 1.F);
+        if (alpha <= 0.005F)
+            return;
+    }
+
     if (m_assignedGeometry.width < m_extents.topLeft.x + 1 || m_assignedGeometry.height < m_extents.topLeft.y + 1)
         return;
 
@@ -77,7 +85,7 @@ void CHyprBorderDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR pMonito
     data.round         = ROUNDING;
     data.outerRound    = OUTERROUND;
     data.roundingPower = ROUNDINGPOWER;
-    data.a             = a;
+    data.a             = alpha;
     data.borderSize    = borderSize;
     data.window        = m_window;
 

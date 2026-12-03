@@ -44,8 +44,9 @@ class CMissionControl {
     void        toggle(eMode mode);
 
     // Renderer integration
-    bool shouldRender(const PHLMONITOR& monitor) const;
-    void render(Render::CRenderContext& ctx, const PHLMONITOR& monitor, const Time::steady_tp& now);
+    bool   shouldRender(const PHLMONITOR& monitor) const;
+    double currentProgress() const;
+    void   render(Render::CRenderContext& ctx, const PHLMONITOR& monitor, const Time::steady_tp& now);
 
     // Input integration
     bool handlesInput() const;
@@ -94,7 +95,6 @@ class CMissionControl {
     PHLWORKSPACE          createNextWorkspace(const PHLMONITOR& monitor) const;
 
     // Geometry & hit-testing helpers
-    double                currentProgress() const;
     double                shelfHeightLogical(eMode mode) const;
     double                shelfOffsetLogical(double progress) const;
     double                dockReserveLogical(const PHLMONITOR& monitor) const;
@@ -123,7 +123,7 @@ class CMissionControl {
     SP<Render::ITexture>  getCachedText(const std::string& text, int fontPx, const CHyprColor& color, int maxWidthPx = 0);
     SP<Render::ITexture>  findWallpaperTexture(const PHLMONITOR& monitor) const;
     void                  renderWindowCard(Render::CRenderContext& ctx, const PHLMONITOR& monitor, const Time::steady_tp& now, size_t idx, double rawP, double p);
-    void                  renderCardHighlight(Render::CRenderContext& ctx, const PHLWINDOW& w, const SWindowCard& card, const Hyprutils::Math::CBox& drawnBox, float cardScale,
+    void                  renderCardHighlight(Render::CRenderContext& ctx, const PHLWINDOW& w, const SWindowCard& card, const Hyprutils::Math::CBox& borderPx, float cardScale,
                                               float monScale, double p);
     void                  renderTopShelf(Render::CRenderContext& ctx, const PHLMONITOR& monitor, double p, double shelfOffsetY);
     void                  renderSpaceThumb(Render::CRenderContext& ctx, const PHLMONITOR& monitor, size_t idx, const SP<Render::ITexture>& wallTex, double p, double shelfOffsetY);

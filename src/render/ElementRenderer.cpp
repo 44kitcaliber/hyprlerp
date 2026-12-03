@@ -191,6 +191,14 @@ void IElementRenderer::calculateUVForSurface(CRenderContext& ctx, PHLWINDOW pWin
     }
 }
 
+static CBox transformClipBox(Render::SRenderData& renderData, CBox clip) {
+    if (!clip.empty() && !renderData.renderingTransformedSource && renderData.renderModif.enabled && !renderData.renderModif.modifs.empty()) {
+        renderData.renderModif.applyToBox(clip);
+        clip.round();
+    }
+    return clip;
+}
+
 void IElementRenderer::drawRect(CRenderContext& ctx, WP<CRectPassElement> element, const CRegion& damage) {
     auto& data         = element->m_data;
     auto& m_renderData = ctx.m_data;
@@ -198,11 +206,8 @@ void IElementRenderer::drawRect(CRenderContext& ctx, WP<CRectPassElement> elemen
     if (data.box.w <= 0 || data.box.h <= 0)
         return;
 
-    if (!data.clipBox.empty()) {
-        m_renderData.clipBox = data.clipBox;
-        if (!m_renderData.renderingTransformedSource && m_renderData.renderModif.enabled && !m_renderData.renderModif.modifs.empty())
-            m_renderData.renderModif.applyToBox(m_renderData.clipBox);
-    }
+    if (!data.clipBox.empty())
+        m_renderData.clipBox = transformClipBox(m_renderData, data.clipBox);
 
     data.modifiedBox = data.box;
     m_renderData.renderModif.applyToBox(data.modifiedBox);
@@ -473,10 +478,8 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
 };
 
 void IElementRenderer::preDrawSurface(CRenderContext& ctx, WP<CSurfacePassElement> element, const CRegion& damage) {
-    auto& m_renderData = ctx.m_data;
-    m_renderData.clipBox = m_renderData.renderingTransformedSource ? CBox{} : element->m_data.clipBox;
-    if (!m_renderData.clipBox.empty())
-        m_renderData.renderModif.applyToBox(m_renderData.clipBox);
+    auto& m_renderData   = ctx.m_data;
+    m_renderData.clipBox = m_renderData.renderingTransformedSource ? CBox{} : transformClipBox(m_renderData, element->m_data.clipBox);
     m_renderData.useNearestNeighbor = element->m_data.useNearestNeighbor;
     m_renderData.currentWindow      = element->m_data.pWindow;
 
@@ -533,11 +536,8 @@ namespace {
 
 void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element, const CRegion& damage) {
     auto& m_renderData = ctx.m_data;
-    if (!element->m_data.clipBox.empty()) {
-        m_renderData.clipBox = element->m_data.clipBox;
-        if (!m_renderData.renderingTransformedSource && m_renderData.renderModif.enabled && !m_renderData.renderModif.modifs.empty())
-            m_renderData.renderModif.applyToBox(m_renderData.clipBox);
-    }
+    if (!element->m_data.clipBox.empty())
+        m_renderData.clipBox = transformClipBox(m_renderData, element->m_data.clipBox);
 
     m_renderData.surface = element->m_data.surface;
 

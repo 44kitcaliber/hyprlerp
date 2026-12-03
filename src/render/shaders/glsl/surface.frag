@@ -75,7 +75,8 @@ vec4 sampleSurface(sampler2D s, vec2 uv) {
     vec2 dy        = dFdy(uv);
     vec2 texSize   = vec2(textureSize(s, 0));
     vec2 footprint = (abs(dx) + abs(dy)) * texSize;
-    if (max(footprint.x, footprint.y) > 1.25) {
+    vec2 edgeDist  = min(gl_FragCoord.xy - topLeft, topLeft + fullSize - gl_FragCoord.xy);
+    if (max(footprint.x, footprint.y) > 1.25 && min(edgeDist.x, edgeDist.y) > 1.0) {
         vec2 o1 = dx * 0.35 + dy * 0.12;
         vec2 o2 = -dx * 0.12 + dy * 0.35;
         return (texture(s, uv + o1) + texture(s, uv - o1) + texture(s, uv + o2) + texture(s, uv - o2)) * 0.25;

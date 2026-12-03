@@ -30,7 +30,8 @@ void main() {
         vec2 dy        = dFdy(v_texcoord);
         vec2 texSize   = vec2(textureSize(tex, 0));
         vec2 footprint = (abs(dx) + abs(dy)) * texSize;
-        if (max(footprint.x, footprint.y) > 1.25) {
+        vec2 edgeDist  = min(gl_FragCoord.xy - topLeft, topLeft + fullSize - gl_FragCoord.xy);
+        if (max(footprint.x, footprint.y) > 1.25 && min(edgeDist.x, edgeDist.y) > 1.0) {
             vec2 o1  = dx * 0.35 + dy * 0.12;
             vec2 o2  = -dx * 0.12 + dy * 0.35;
             pixColor = (texture(tex, v_texcoord + o1) + texture(tex, v_texcoord - o1) + texture(tex, v_texcoord + o2) + texture(tex, v_texcoord - o2)) * 0.25;
