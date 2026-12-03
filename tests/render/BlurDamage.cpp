@@ -357,6 +357,10 @@ TEST(BlurDamage, LiquidBezelReachAndSdfGeometry) {
     const auto large = computeLiquidSdfGeometry({0.0, 0.0, 5000.0, 1000.0});
     EXPECT_FLOAT_EQ(large.texelPx, 4.F);
     EXPECT_LE(large.maskSize.x, sc<double>(LIQUID_SDF_MAX_TEXELS));
+
+    EXPECT_EQ(liquidScratchAllocSize({0, 0}, {412, 262}), Vector2D(412, 262));
+    EXPECT_EQ(liquidScratchAllocSize({960, 120}, {440, 730}), Vector2D(960, 730));
+    EXPECT_EQ(liquidScratchAllocSize({960, 730}, {600, 400}), Vector2D(960, 730));
 }
 
 TEST(BlurDamage, LiquidSizeScaleAndInteractiveLight) {

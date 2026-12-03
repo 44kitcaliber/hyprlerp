@@ -260,7 +260,8 @@ namespace Render::GL {
         EGLDeviceEXT                              m_eglDevice  = nullptr;
 
         std::map<PHLMONITORREF, SP<IFramebuffer>> m_monitorBGFBs;
-        std::array<SP<IFramebuffer>, 3>           m_liquidScratchFBs;
+        std::array<SP<GL::CGLFramebuffer>, 3>     m_liquidScratchFBs;
+        GLuint                                    m_liquidLinearSampler = 0;
 
         struct {
             PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC glEGLImageTargetRenderbufferStorageOES = nullptr;

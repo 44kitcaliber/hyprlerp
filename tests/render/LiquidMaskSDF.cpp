@@ -113,17 +113,21 @@ namespace {
         return shader;
     }
 
-    // seed ping-pong = targets 0/1, distance ping-pong = targets 2/3
-    void makeTargets(SGL& gl, int maskW, int maskH) {
+    // seed ping-pong = targets 0/1, distance = target 2, smooth scratch = target 3
+    void makeTargets(SGL& gl, int maskW, int maskH, int scratchW = 0, int scratchH = 0) {
+        const int sw = scratchW > 0 ? scratchW : maskW;
+        const int sh = scratchH > 0 ? scratchH : maskH;
         glGenTextures(4, gl.texs);
         glGenFramebuffers(4, gl.fbos);
         for (int i = 0; i < 4; ++i) {
+            const int tw = (i == 2) ? maskW : sw;
+            const int th = (i == 2) ? maskH : sh;
             glBindTexture(GL_TEXTURE_2D, gl.texs[i]);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, maskW, maskH, 0, GL_RGBA, GL_FLOAT, nullptr);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, tw, th, 0, GL_RGBA, GL_FLOAT, nullptr);
             glBindFramebuffer(GL_FRAMEBUFFER, gl.fbos[i]);
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gl.texs[i], 0);
             EXPECT_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), GL_FRAMEBUFFER_COMPLETE);
@@ -142,10 +146,10 @@ namespace {
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, LAYER_W, LAYER_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
     }
 
-    bool initPipeline(SGL& gl, int maskW, int maskH) {
+    bool initPipeline(SGL& gl, int maskW, int maskH, int scratchW = 0, int scratchH = 0) {
         if (!initGL(gl))
             return false;
-        makeTargets(gl, maskW, maskH);
+        makeTargets(gl, maskW, maskH, scratchW, scratchH);
 
         const GLuint vs = compile(GL_VERTEX_SHADER, R"(#version 300 es
 layout(location = 0) in vec2 pos;
@@ -489,4 +493,35 @@ TEST(LiquidMaskSDF, WhiteRimOverShapeColorStaysSmooth) {
     }
     EXPECT_LT(maxG - minG, 0.55F) << "sharp SDF varies across white rim vs pure shape_color";
     EXPECT_LT(maxR - minR, 0.45F) << "smoothed SDF varies across white rim vs pure shape_color";
+}
+
+TEST(LiquidMaskSDF, OversizedScratchBuffersMatchExactSize) {
+    SSoftwareGLGuard envGuard;
+
+    const auto       geom  = Render::GL::computeLiquidSdfGeometry({0.0, 0.0, LAYER_W, LAYER_H}, 1.F);
+    const int        maskW = sc<int>(geom.maskSize.x);
+    const int        maskH = sc<int>(geom.maskSize.y);
+
+    SShapes          shapes;
+    shapes.roundRect(20, 20, 220, 140, 28, 108);
+    shapes.circle(320, 70, 50, 108);
+
+    std::vector<float> exactPx, oversizedPx;
+    {
+        SGL gl;
+        if (!initPipeline(gl, maskW, maskH))
+            GTEST_SKIP() << "no headless EGL/OpenGL ES 3 context";
+        exactPx = runPipeline(gl, geom, shapes.alpha);
+        ASSERT_EQ(glGetError(), GL_NO_ERROR);
+    }
+    {
+        SGL gl;
+        ASSERT_TRUE(initPipeline(gl, maskW, maskH, maskW + 128, maskH + 96));
+        oversizedPx = runPipeline(gl, geom, shapes.alpha);
+        ASSERT_EQ(glGetError(), GL_NO_ERROR);
+    }
+
+    ASSERT_EQ(exactPx.size(), oversizedPx.size());
+    for (size_t i = 0; i < exactPx.size(); ++i)
+        EXPECT_FLOAT_EQ(exactPx[i], oversizedPx[i]) << "mismatch at float index " << i;
 }

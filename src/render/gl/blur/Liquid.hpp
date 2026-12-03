@@ -17,6 +17,7 @@ namespace Render::GL {
     };
 
     SLiquidSdfGeometry computeLiquidSdfGeometry(const CBox& box, float minStep = 0.F);
+    Vector2D           liquidScratchAllocSize(const Vector2D& currentSize, const Vector2D& neededSize);
     int                liquidJfaInitialStep(float maxDistance, float texelPx);
     float              liquidMaxDistance(float bezelWidth);
     float              liquidSizeScale(const CBox& box, float pxScale = 1.F);

@@ -461,6 +461,11 @@ CHyprOpenGLImpl::CHyprOpenGLImpl() : m_drmFD(g_pCompositor->m_drmRenderNode.fd >
 CHyprOpenGLImpl::~CHyprOpenGLImpl() {
     m_monitorBGFBs.clear();
     m_liquidScratchFBs = {};
+    if (m_liquidLinearSampler && m_eglDisplay && m_eglContext != EGL_NO_CONTEXT) {
+        makeEGLCurrent();
+        glDeleteSamplers(1, &m_liquidLinearSampler);
+        m_liquidLinearSampler = 0;
+    }
 
     if (m_eglDisplay && m_eglContext != EGL_NO_CONTEXT)
         eglDestroyContext(m_eglDisplay, m_eglContext);
