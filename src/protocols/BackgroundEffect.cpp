@@ -56,6 +56,10 @@ void CBackgroundEffect::setResource(SP<CExtBackgroundEffectSurfaceV1> resource) 
             return;
         }
 
+        if (!m_dirty && hlSurface->m_hasBackgroundEffect)
+            return;
+
+        m_dirty                          = false;
         hlSurface->m_hasBackgroundEffect = true;
         hlSurface->m_blurRegion          = m_blurRegion;
         auto box                         = hlSurface->getSurfaceBoxGlobal();
@@ -71,6 +75,7 @@ void CBackgroundEffect::setResource(SP<CExtBackgroundEffectSurfaceV1> resource) 
 }
 
 void CBackgroundEffect::markPending() {
+    m_dirty = true;
     if (m_surface)
         m_surface->m_pending.updated.bits.backgroundEffect = true;
 }

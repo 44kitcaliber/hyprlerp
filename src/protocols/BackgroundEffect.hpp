@@ -21,6 +21,7 @@ class CBackgroundEffect {
     SP<CExtBackgroundEffectSurfaceV1> m_resource;
     WP<CWLSurfaceResource>            m_surface;
     CRegion                           m_blurRegion;
+    bool                              m_dirty = false;
 
     void                              destroy();
     void                              markPending();

@@ -1894,7 +1894,7 @@ void CHyprOpenGLImpl::renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITex
     const bool  HAS_PROTO_BLUR_REG = PSURFACE && PSURFACE->m_hasBackgroundEffect && !PSURFACE->m_blurRegion.empty();
     const auto  NEEDS_STENCIL      = data.discardMode != 0 && (!data.blockBlurOptimization || (data.discardMode & DISCARD_ALPHA));
     // Use single-pass shader blur blending unless ext-background-effect-v1 clips blur separately.
-    const bool  SHADERBLEND        = *PBLEND || data.forceBlurBlend || (!HAS_PROTO_BLUR_REG && !data.blockBlurOptimization);
+    const bool  SHADERBLEND        = !HAS_PROTO_BLUR_REG && (*PBLEND || data.forceBlurBlend || !data.blockBlurOptimization);
     const float EFF_BLUR_ALPHA     = (*PBLURIGNOREOPACITY ? data.blurA : data.a * data.blurA) * data.overallA;
     bool        wroteStencil       = false;
     if (!SHADERBLEND && data.blurredBG) {
@@ -1949,44 +1949,54 @@ void CHyprOpenGLImpl::renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITex
 
         // handle ext-background-effect-v1 blur region if specified
         CRegion blurClipRegion = data.clipRegion;
+        bool    skipBlurPass   = false;
         if (HAS_PROTO_BLUR_REG) {
-            CRegion protocolBlur = PSURFACE->m_blurRegion.copy();
-            protocolBlur.intersect(CBox{0, 0, box.width, box.height});
-            protocolBlur.scale(m_renderData.pMonitor->m_scale);
+            CRegion        protocolBlur = PSURFACE->m_blurRegion.copy();
+            const Vector2D SURF_SIZE    = PSURFACE->resource() ? PSURFACE->resource()->m_current.size : Vector2D{};
+            if (SURF_SIZE.x > 0 && SURF_SIZE.y > 0) {
+                protocolBlur.intersect(CBox{0, 0, SURF_SIZE.x, SURF_SIZE.y});
+                protocolBlur.scale(Vector2D{box.width / SURF_SIZE.x, box.height / SURF_SIZE.y});
+            } else {
+                protocolBlur.scale(m_renderData.pMonitor->m_scale);
+                protocolBlur.intersect(CBox{0, 0, box.width, box.height});
+            }
             protocolBlur.translate(box.pos());
             m_renderData.renderModif.applyToRegion(protocolBlur);
             if (blurClipRegion.empty())
                 blurClipRegion = protocolBlur;
             else
                 blurClipRegion.intersect(protocolBlur);
+            skipBlurPass = blurClipRegion.empty();
         }
 
-        bool renderModif = ctx.m_data.renderModif.enabled;
-        if (!data.blockBlurOptimization)
-            ctx.m_data.renderModif.enabled = false;
+        if (!skipBlurPass) {
+            bool renderModif = ctx.m_data.renderModif.enabled;
+            if (!data.blockBlurOptimization)
+                ctx.m_data.renderModif.enabled = false;
 
-        renderTextureInternal(ctx, data.blurredBG, box,
-                              STextureRenderData{
-                                  .damage         = data.damage,
-                                  .a              = EFF_BLUR_ALPHA,
-                                  .round          = data.round,
-                                  .roundingPower  = data.roundingPower,
-                                  .roundingBox    = data.roundingBox,
-                                  .discardActive  = false,
-                                  .allowCustomUV  = true,
-                                  .noAA           = false,
-                                  .wrapX          = data.wrapX,
-                                  .wrapY          = data.wrapY,
-                                  .discardMode    = data.discardMode,
-                                  .discardOpacity = data.discardOpacity,
-                                  .clipRegion     = blurClipRegion,
-                                  .currentLS      = data.currentLS,
+            renderTextureInternal(ctx, data.blurredBG, box,
+                                  STextureRenderData{
+                                      .damage         = data.damage,
+                                      .a              = EFF_BLUR_ALPHA,
+                                      .round          = data.round,
+                                      .roundingPower  = data.roundingPower,
+                                      .roundingBox    = data.roundingBox,
+                                      .discardActive  = false,
+                                      .allowCustomUV  = true,
+                                      .noAA           = false,
+                                      .wrapX          = data.wrapX,
+                                      .wrapY          = data.wrapY,
+                                      .discardMode    = data.discardMode,
+                                      .discardOpacity = data.discardOpacity,
+                                      .clipRegion     = blurClipRegion,
+                                      .currentLS      = data.currentLS,
 
-                                  .primarySurfaceUVTopLeft     = monitorSpaceBox.pos() / m_renderData.pMonitor->m_transformedSize,
-                                  .primarySurfaceUVBottomRight = (monitorSpaceBox.pos() + monitorSpaceBox.size()) / m_renderData.pMonitor->m_transformedSize,
-                              });
+                                      .primarySurfaceUVTopLeft     = monitorSpaceBox.pos() / m_renderData.pMonitor->m_transformedSize,
+                                      .primarySurfaceUVBottomRight = (monitorSpaceBox.pos() + monitorSpaceBox.size()) / m_renderData.pMonitor->m_transformedSize,
+                                  });
 
-        ctx.m_data.renderModif.enabled = renderModif;
+            ctx.m_data.renderModif.enabled = renderModif;
+        }
 
         if (NEEDS_STENCIL)
             setCapStatus(GL_STENCIL_TEST, false);
