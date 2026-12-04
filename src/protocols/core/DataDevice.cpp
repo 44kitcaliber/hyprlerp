@@ -814,7 +814,11 @@ void CWLDataDeviceProtocol::updateDrag() {
     m_dnd.focusedDevice->sendDataOffer(offer);
     if (const auto WL = offer->getWayland(); WL)
         WL->sendData();
-    m_dnd.focusedDevice->sendEnter(wl_display_next_serial(g_pCompositor->m_wlDisplay), surface, surface->m_current.size / 2.F, offer);
+    // Enter at the real pointer position: a client that gets no motion before the drop (e.g. the
+    // target changed because an overlay closed, not because the pointer moved) uses these coords.
+    const auto ORIGIN = dndSurfaceOrigin(surface);
+    const auto LOCAL  = ORIGIN.has_value() ? m_dnd.touchPos.value_or(g_pInputManager->getMouseCoordsInternal()) - *ORIGIN : surface->m_current.size / 2.F;
+    m_dnd.focusedDevice->sendEnter(wl_display_next_serial(g_pCompositor->m_wlDisplay), surface, LOCAL, offer);
 }
 
 void CWLDataDeviceProtocol::cleanupDndState() {
