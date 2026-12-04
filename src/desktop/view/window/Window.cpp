@@ -56,6 +56,7 @@
 #include "../../../protocols/core/Subcompositor.hpp"
 #include "../../../protocols/ContentType.hpp"
 #include "../../../protocols/LayerShell.hpp"
+#include "../../../protocols/SessionManagement.hpp"
 #include "../../../helpers/Color.hpp"
 #include "../../../helpers/math/Expression.hpp"
 #include "../../../render/Framebuffer.hpp"
@@ -1633,6 +1634,32 @@ void CWindow::mapWindow() {
         requestedClientFSMode = Fullscreen::FSMODE_FULLSCREEN;
     MONITORID requestedFSMonitor = PENDING_CLIENT_FS.monitor.value_or(MONITOR_INVALID);
 
+    if (const auto SESSION_RESTORE = PROTO::sessionManagement ? PROTO::sessionManagement->takeMapRestore(m_self.lock()) : std::nullopt) {
+        const auto& ST = SESSION_RESTORE->state;
+        if (SESSION_RESTORE->reason == XDG_SESSION_MANAGER_V1_REASON_RECOVER || SESSION_RESTORE->reason == XDG_SESSION_MANAGER_V1_REASON_SESSION_RESTORE) {
+            if (!ST.monitorName.empty()) {
+                if (const auto RESTORED_MON = State::monitorState()->query().name(ST.monitorName).run()) {
+                    m_monitor   = RESTORED_MON;
+                    PMONITOR    = RESTORED_MON;
+                    m_workspace = PMONITOR->m_activeSpecialWorkspace ? PMONITOR->m_activeSpecialWorkspace : PMONITOR->m_activeWorkspace;
+                    PWORKSPACE  = m_workspace;
+                }
+            }
+            if (!ST.workspaceName.empty() && !requestedWorkspaceTarget && requestedWorkspace.empty()) {
+                requestedWorkspace = ST.workspaceName;
+                workspaceSilent    = true;
+            }
+        }
+        if (ST.hasFloating)
+            m_target->setFloatingInitial(ST.floating);
+        if (ST.pinned && ST.floating)
+            m_state |= WINDOW_STATE_PINNED;
+        if (ST.fullscreen)
+            requestedInternalFSMode = Fullscreen::FSMODE_FULLSCREEN;
+        else if (ST.maximized)
+            requestedInternalFSMode = Fullscreen::FSMODE_MAXIMIZED;
+    }
+
     auto      setStaticProps = [&]() {
         SFullscreenRequestSuppression fullscreenSuppression;
         m_requestSuppression = {};
@@ -2012,6 +2039,9 @@ void CWindow::unmapWindow() {
         return;
     }
 
+    if (PROTO::sessionManagement)
+        PROTO::sessionManagement->recordWindowState(m_self.lock());
+
     m_unmapping = true;
     abortSizeChangeAnimation();
 
@@ -2164,13 +2194,20 @@ void CWindow::commitWindow(bool initialCommit) {
         // try to calculate static rules already for any floats
         m_ruleApplicator->readStaticRules(true);
 
-        const Vector2D predSize = !m_ruleApplicator->static_.floating.value_or(false) // no float rule
-                && !m_target->floating()                                              // not floating
-                && !m_backend->parent()                                               // no parents
-                && !suggestsFloat(true)                                               // should not be floated
-            ?
-            g_layoutManager->predictSizeForNewTiledTarget().value_or(Vector2D{}) :
-            Vector2D{};
+        const auto SESSION_RESTORE = PROTO::sessionManagement ? PROTO::sessionManagement->consumeInitialRestore(m_self.lock()) : std::nullopt;
+        const bool RESTORE_FLOAT   = SESSION_RESTORE && SESSION_RESTORE->state.hasFloating && SESSION_RESTORE->state.floating;
+
+        Vector2D   predSize;
+        if (RESTORE_FLOAT && SESSION_RESTORE->state.hasFloatingBox && !SESSION_RESTORE->state.maximized && !SESSION_RESTORE->state.fullscreen) {
+            predSize = SESSION_RESTORE->state.floatingBox.size();
+        } else if (!m_ruleApplicator->static_.floating.value_or(false) // no float rule
+                   && !RESTORE_FLOAT                                   // not restored floating
+                   && !m_target->floating()                            // not floating
+                   && !m_backend->parent()                             // no parents
+                   && !suggestsFloat(true)                             // should not be floated
+        ) {
+            predSize = g_layoutManager->predictSizeForNewTiledTarget().value_or(Vector2D{});
+        }
 
         LOG(Log::DEBUG, "Layout predicts size {} for {}", predSize, m_self.lock());
 

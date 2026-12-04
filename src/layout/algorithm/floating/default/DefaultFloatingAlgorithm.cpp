@@ -18,6 +18,7 @@
 #include "../../../../managers/fullscreen/FullscreenController.hpp"
 #include "../../../../managers/fullscreen/handler/FullscreenHandler.hpp"
 #include "../../../../output/Monitor.hpp"
+#include "../../../../protocols/SessionManagement.hpp"
 #include "../../../../render/Renderer.hpp"
 #include "../../../../state/MonitorState.hpp"
 
@@ -280,6 +281,8 @@ void CDefaultFloatingAlgorithm::recordTargetSize(const PHLWINDOW& window) {
 
     const auto IT = m_datas.find(TARGET);
     rememberedSizeStore().record(window->metadata().initialAppID(), IT != m_datas.end() && IT->second.fullSize ? *IT->second.fullSize : TARGET->position().size());
+    if (PROTO::sessionManagement)
+        PROTO::sessionManagement->recordWindowState(window);
 }
 
 std::optional<CBox> CDefaultFloatingAlgorithm::placeNewTarget(SP<ITarget> target, const std::optional<Vector2D>& desiredSize, bool hasClientPos, bool posOverridden) {
@@ -420,6 +423,12 @@ void CDefaultFloatingAlgorithm::newTarget(SP<ITarget> target) {
 
         // set this here so that expressions can use it. This could be wrong of course.
         WINDOW->sizeAnimation()->setValueAndWarp(DESIRED_GEOM ? DESIRED_GEOM->size : DEFAULT_SIZE);
+
+        if (const auto SESSION_BOX = PROTO::sessionManagement ? PROTO::sessionManagement->takeFloatingBoxRestore(WINDOW) : std::nullopt) {
+            windowGeometry = fitBoxInWorkArea(CBox{SESSION_BOX->pos() + MONITOR_POS, SESSION_BOX->size()}, target, true);
+            posOverridden  = true;
+            WINDOW->sizeAnimation()->setValueAndWarp(windowGeometry.size());
+        }
 
         if (WINDOW->m_ruleApplicator->static_.size) {
             const auto COMPUTED = WINDOW->calculateExpression(*WINDOW->m_ruleApplicator->static_.size);

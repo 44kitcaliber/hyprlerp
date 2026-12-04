@@ -55,6 +55,7 @@
 #include "../protocols/ImageCopyCapture.hpp"
 #include "../protocols/BackgroundEffect.hpp"
 #include "../protocols/LerpBlur.hpp"
+#include "../protocols/SessionManagement.hpp"
 #include "../protocols/core/Seat.hpp"
 #include "../protocols/core/DataDevice.hpp"
 #include "../protocols/core/Compositor.hpp"
@@ -225,6 +226,7 @@ CProtocolManager::CProtocolManager() {
     PROTO::xdgForeignImporter  = makeUnique<CXDGForeignImporterProtocolV2>(&zxdg_importer_v2_interface, 1, "XDGForeignImporter");
     PROTO::backgroundEffect    = makeUnique<CBackgroundEffectProtocol>(&ext_background_effect_manager_v1_interface, 1, "BackgroundEffect");
     PROTO::lerpBlur            = makeUnique<CLerpBlurProtocol>(&lerp_blur_manager_v1_interface, 1, "LerpBlur");
+    PROTO::sessionManagement   = makeUnique<CXDGSessionManagementProtocol>(&xdg_session_manager_v1_interface, 1, "XDGSessionManagement");
 
     if (*PENABLECT)
         PROTO::commitTiming = makeUnique<CCommitTimingProtocol>(&wp_commit_timing_manager_v1_interface, 1, "CommitTiming");
@@ -342,6 +344,7 @@ CProtocolManager::~CProtocolManager() {
     PROTO::imageCaptureSource.reset();
     PROTO::backgroundEffect.reset();
     PROTO::lerpBlur.reset();
+    PROTO::sessionManagement.reset();
 
     for (auto& [_, lease] : PROTO::lease) {
         lease.reset();
@@ -400,6 +403,7 @@ bool CProtocolManager::isGlobalPrivileged(const wl_global* global) {
         PROTO::xdgForeignImporter->getGlobal(),
         PROTO::backgroundEffect->getGlobal(),
         PROTO::lerpBlur->getGlobal(),
+        PROTO::sessionManagement->getGlobal(),
         PROTO::sync     ? PROTO::sync->getGlobal()      : nullptr,
         PROTO::mesaDRM  ? PROTO::mesaDRM->getGlobal()   : nullptr,
         PROTO::linuxDma ? PROTO::linuxDma->getGlobal()  : nullptr,
