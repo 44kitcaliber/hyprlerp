@@ -120,8 +120,8 @@ eFullscreenRequestResult IFullscreenHandler::requestFullscreen(const SFullscreen
     if (!SKIP_WORKSPACE_FS_EFFECTS) {
         setNoMembersAboveFullscreen();
 
-        Animation::Workspace::setFullscreenFadeAnimation(WORKSPACE,
-                                                         request.mode != FSMODE_NONE ? Animation::Workspace::ANIMATION_TYPE_IN : Animation::Workspace::ANIMATION_TYPE_OUT);
+        Animation::Workspace::setFullscreenFadeAnimation(
+            WORKSPACE, Fullscreen::controller()->hasFullscreen(WORKSPACE) ? Animation::Workspace::ANIMATION_TYPE_IN : Animation::Workspace::ANIMATION_TYPE_OUT);
     } else if (Fullscreen::controller()->hasFullscreen(WORKSPACE)) {
         WINDOW->updateFullscreenInputState();
         *WINDOW->presentation().alpha(Desktop::View::WINDOW_ALPHA_FULLSCREEN) = WINDOW->isBlockedByFullscreen() ? 0.F : 1.F;

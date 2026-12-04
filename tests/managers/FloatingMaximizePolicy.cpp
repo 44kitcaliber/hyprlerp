@@ -3,12 +3,14 @@
 
 #define private   public
 #define protected public
+#include <desktop/view/LayerSurface.hpp>
 #include <desktop/view/window/Window.hpp>
 #include <layout/algorithm/Algorithm.hpp>
 #include <layout/algorithm/ModeAlgorithm.hpp>
 #include <layout/space/Space.hpp>
 #include <managers/fullscreen/FullscreenController.hpp>
 #include <managers/fullscreen/handler/FullscreenHandler.hpp>
+#include <state/MonitorState.hpp>
 #undef protected
 #undef private
 
@@ -21,6 +23,7 @@
 #include <config/shared/monitor/MonitorRuleManager.hpp>
 #include <config/shared/workspace/WorkspaceRuleManager.hpp>
 #include <desktop/state/FocusState.hpp>
+#include <desktop/state/LayerState.hpp>
 #include <desktop/state/WindowState.hpp>
 #include <desktop/view/window/WindowBackend.hpp>
 #include <desktop/view/window/WindowFullscreenPolicy.hpp>
@@ -39,6 +42,7 @@
 #include <protocols/IdleInhibit.hpp>
 #include <protocols/IdleNotify.hpp>
 #include <protocols/InputMethodV2.hpp>
+#include <protocols/LayerShell.hpp>
 #include <protocols/PresentationTime.hpp>
 #include <protocols/SessionLock.hpp>
 #include <protocols/TextInputV1.hpp>
@@ -54,6 +58,8 @@
 #include <workspace/RegularWorkspace.hpp>
 #include <workspace/filter/WorkspaceFilter.hpp>
 
+#include <sys/socket.h>
+#include <unistd.h>
 #include <vector>
 
 using namespace Desktop::View;
@@ -588,3 +594,69 @@ TEST_F(FloatingMaximizePolicyUnit, WorkspaceFilterHLFullscreenStateRespectsFloat
     wMax->m_minimized = true;
     EXPECT_EQ(dataSource.fullscreenState(*m_workspace), -1);
 }
+
+TEST_F(FloatingMaximizePolicyUnit, ExitingFullscreenToFloatingMaximizedRestoresTopLayers) {
+    int fds[2] = {-1, -1};
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds), 0);
+    wl_client* client = wl_client_create(m_display.get(), fds[0]);
+    if (!client) {
+        close(fds[0]);
+        close(fds[1]);
+        FAIL() << "wl_client_create failed";
+    }
+
+    auto prevLayerState   = std::move(Desktop::layerState());
+    auto prevMonitorState = std::move(State::monitorState());
+    Desktop::layerState() = makeUnique<Desktop::CLayerState>();
+    State::monitorState() = makeUnique<State::CMonitorStateTracker>();
+    m_monitor->m_name     = "fs-policy-mon";
+    State::monitorState()->m_realMonitors.emplace_back(m_monitor);
+    State::monitorState()->m_monitors.emplace_back(m_monitor);
+    Desktop::focusState()->rawMonitorFocus(m_monitor);
+
+    auto surfWire = makeShared<CWlSurface>(client, 6, 0);
+    auto surf     = makeShared<CWLSurfaceResource>(surfWire);
+    surf->m_self  = surf;
+    surfWire->setOnDestroy([](CWlSurface*) {});
+
+    auto layerWire = makeShared<CZwlrLayerSurfaceV1>(client, 4, 0);
+    layerWire->setOnDestroy([](CZwlrLayerSurfaceV1*) {});
+    auto layerRes             = makeShared<CLayerShellResource>(layerWire, surf, "lerp-bar-strip", m_monitor, ZWLR_LAYER_SHELL_V1_LAYER_TOP);
+    layerRes->m_current.layer = ZWLR_LAYER_SHELL_V1_LAYER_TOP;
+    auto layer                = CLayerSurface::create(layerRes);
+    layer->m_mapped           = true;
+    layerRes->m_mapped        = true;
+    layer->alpha()[LS_ALPHA_FADE]->setValueAndWarp(1.F);
+
+    EXPECT_EQ(layer->m_monitor.lock(), m_monitor);
+    EXPECT_EQ(layer->m_layer, ZWLR_LAYER_SHELL_V1_LAYER_TOP);
+
+    auto w = makeWindow(true);
+    Fullscreen::controller()->setFullscreenMode(w, FSMODE_MAXIMIZED);
+    EXPECT_EQ(Fullscreen::controller()->getFullscreenModes(w).internal, FSMODE_MAXIMIZED);
+    EXPECT_FLOAT_EQ(layer->alpha()[LS_ALPHA_FADE]->goal(), 1.F);
+
+    Fullscreen::controller()->setFullscreenMode(w, std::nullopt, FSMODE_FULLSCREEN);
+    EXPECT_EQ(Fullscreen::controller()->getFullscreenModes(w).internal, FSMODE_FULLSCREEN);
+    EXPECT_FLOAT_EQ(layer->alpha()[LS_ALPHA_FADE]->goal(), 0.F);
+
+    Fullscreen::controller()->setFullscreenMode(w, std::nullopt, FSMODE_NONE);
+    EXPECT_EQ(Fullscreen::controller()->getFullscreenModes(w).internal, FSMODE_MAXIMIZED);
+    EXPECT_FLOAT_EQ(layer->alpha()[LS_ALPHA_FADE]->goal(), 1.F);
+
+    layer->m_mapped    = false;
+    layerRes->m_mapped = false;
+    m_monitor->m_layerSurfaceLayers[ZWLR_LAYER_SHELL_V1_LAYER_TOP].clear();
+    Desktop::layerState()->clear();
+    layer.reset();
+    layerRes.reset();
+    surf.reset();
+    layerWire.reset();
+    surfWire.reset();
+    wl_client_destroy(client);
+    close(fds[1]);
+
+    State::monitorState() = std::move(prevMonitorState);
+    Desktop::layerState() = std::move(prevLayerState);
+}
+
