@@ -12,6 +12,7 @@
 #include "../devices/IKeyboard.hpp"
 #include "../desktop/view/LayerSurface.hpp"
 #include "../desktop/view/window/Window.hpp"
+#include "../desktop/view/WLSurface.hpp"
 #include "../managers/input/InputManager.hpp"
 #include "../state/MonitorState.hpp"
 #include "devices/IHID.hpp"
@@ -350,6 +351,29 @@ void CSeatManager::sendKeyboardMods(uint32_t depressed, uint32_t latched, uint32
     }
 }
 
+// Debug-only description of a surface: pointer, client pid, and owning view.
+static std::string describeSurfaceForLog(SP<CWLSurfaceResource> surf) {
+    if (!surf)
+        return "null";
+
+    pid_t pid = 0;
+    if (surf->getResource() && surf->getResource()->client())
+        wl_client_get_credentials(surf->getResource()->client(), &pid, nullptr, nullptr);
+
+    std::string owner = "no view";
+    if (const auto HLSURF = Desktop::View::CWLSurface::fromResource(surf); HLSURF && HLSURF->view()) {
+        if (const auto WINDOW = Desktop::View::CWindow::fromView(HLSURF->view()); WINDOW)
+            owner = std::format("window {} \"{}\"", WINDOW->metadata().appID(), WINDOW->metadata().title());
+        else if (const auto LS = Desktop::View::CLayerSurface::fromView(HLSURF->view()); LS)
+            owner = std::format("layer \"{}\"", LS->m_namespace);
+        else
+            owner = "other view";
+    } else if (g_pInputManager->m_relay.popupFromSurface(surf))
+        owner = "IME popup";
+
+    return std::format("{:x} (pid {}, {})", rc<uintptr_t>(surf.get()), pid, owner);
+}
+
 void CSeatManager::setPointerFocus(SP<CWLSurfaceResource> surf, const Vector2D& local) {
     const bool dndActive = PROTO::data && PROTO::data->dndActive();
 
@@ -359,7 +383,8 @@ void CSeatManager::setPointerFocus(SP<CWLSurfaceResource> surf, const Vector2D& 
     if (dndActive && surf) {
         if (m_state.dndPointerFocus == surf)
             return;
-        LOG(Log::DEBUG, "[seatmgr] Refusing pointer focus during an active dnd, but setting dndPointerFocus");
+        LOG(Log::DEBUG, "[seatmgr] Refusing pointer focus during an active dnd, but setting dndPointerFocus: {} -> {}", describeSurfaceForLog(m_state.dndPointerFocus.lock()),
+            describeSurfaceForLog(surf));
         m_state.dndPointerFocus = surf;
         m_events.dndPointerFocusChange.emit();
         return;

@@ -762,8 +762,10 @@ void CWLDataDeviceProtocol::updateDrag() {
     if (!dndActive())
         return;
 
-    if (m_dnd.focusedDevice)
+    if (m_dnd.focusedDevice) {
+        LOG(Log::DEBUG, "updateDrag: leaving previous dnd target");
         m_dnd.focusedDevice->sendLeave();
+    }
 
     m_dnd.focusedDevice.reset();
     if (m_dnd.currentOffer) {

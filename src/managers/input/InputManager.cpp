@@ -246,6 +246,9 @@ void CInputManager::sendMotionEventsToFocused() {
         }
     }
 
+    if (PROTO::data->dndActive())
+        LOG(Log::DEBUG, "[input] sendMotionEventsToFocused during dnd");
+
     g_pSeatManager->setPointerFocus(surface, local);
 }
 
