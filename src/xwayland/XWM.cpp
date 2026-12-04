@@ -493,11 +493,27 @@ void CXWM::handleClientMessage(xcb_client_message_event_t* e) {
 
         xcb_client_message_data_t* data     = &e->data;
         const bool                 ACCEPTED = data->data32[1] & 1;
+        const auto                 SOURCE   = m_dndDataOffers.at(0)->getSource();
 
-        if (ACCEPTED)
-            m_dndDataOffers.at(0)->getSource()->accepted("");
+        if (ACCEPTED) {
+            const auto MIMES = SOURCE->mimes();
+            SOURCE->accepted(!MIMES.empty() ? MIMES.front() : "");
 
-        LOG(Log::DEBUG, "[xwm] XdndStatus: accepted: {}");
+            const xcb_atom_t                  ACTION_ATOM = data->data32[4];
+            wl_data_device_manager_dnd_action action      = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+            if (ACTION_ATOM == HYPRATOMS["XdndActionMove"])
+                action = WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
+            else if (ACTION_ATOM == HYPRATOMS["XdndActionAsk"])
+                action = WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK;
+            else if (ACTION_ATOM == 0)
+                action = WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
+            SOURCE->sendDndAction(action);
+        } else {
+            SOURCE->accepted("");
+            SOURCE->sendDndAction(WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE);
+        }
+
+        LOG(Log::DEBUG, "[xwm] XdndStatus: accepted: {}", ACCEPTED);
     } else if (e->type == HYPRATOMS["XdndFinished"]) {
         if (m_dndDataOffers.empty() || !m_dndDataOffers.at(0)->getSource()) {
             LOG(Log::TRACE, "[xwm] Rejecting XdndFinished message: nothing to get");
@@ -755,7 +771,9 @@ void CXWM::handleSelectionRequest(xcb_selection_request_event_t* e) {
         return;
     }
 
-    if (!g_pSeatManager->m_state.keyboardFocusResource || g_pSeatManager->m_state.keyboardFocusResource->client() != g_pXWayland->m_server->m_xwaylandClient) {
+    const bool DND_ACTIVE = sel == &m_dndSelection && !m_dndDataOffers.empty();
+    if (!DND_ACTIVE &&
+        (!g_pSeatManager->m_state.keyboardFocusResource || g_pSeatManager->m_state.keyboardFocusResource->client() != g_pXWayland->m_server->m_xwaylandClient)) {
         LOG(Log::TRACE, "[xwm] Ignoring clipboard access: xwayland not in focus");
         selectionSendNotify(e, false);
         return;
@@ -766,6 +784,8 @@ void CXWM::handleSelectionRequest(xcb_selection_request_event_t* e) {
         std::vector<std::string> mimes;
         if (sel == &m_clipboard && g_pSeatManager->m_selection.currentSelection)
             mimes = g_pSeatManager->m_selection.currentSelection->mimes();
+        else if (sel == &m_primarySelection && g_pSeatManager->m_selection.currentPrimarySelection)
+            mimes = g_pSeatManager->m_selection.currentPrimarySelection->mimes();
         else if (sel == &m_dndSelection && !m_dndDataOffers.empty() && m_dndDataOffers.at(0)->m_source)
             mimes = m_dndDataOffers.at(0)->m_source->mimes();
 
