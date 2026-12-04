@@ -283,6 +283,7 @@ customStdenv.mkDerivation (finalAttrs: {
       install hyprland_gtests -t $out/bin
       install hyprpm/hyprpm_gtests -t $out/bin
       install hyprtester/child-window -t $out/bin
+      install hyprtester/appmenu -t $out/bin
     ''}
   '';
 
