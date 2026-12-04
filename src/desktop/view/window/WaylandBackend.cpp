@@ -360,6 +360,12 @@ void CWaylandBackend::setTiled(bool tiled) {
         RESOURCE->m_toplevel->setTiled(tiled);
 }
 
+void CWaylandBackend::setTiledEdges(uint8_t edges) {
+    const auto RESOURCE = m_resource.lock();
+    if (RESOURCE && RESOURCE->m_toplevel)
+        RESOURCE->m_toplevel->setTiledEdges(edges);
+}
+
 void CWaylandBackend::setResizing(bool resizing) {
     const auto RESOURCE = m_resource.lock();
     if (RESOURCE && RESOURCE->m_toplevel)

@@ -384,23 +384,28 @@ uint32_t CXDGToplevelResource::setMaximized(bool maximized) {
 }
 
 uint32_t CXDGToplevelResource::setTiled(bool tiled) {
+    return setTiledEdges(tiled ? Desktop::View::TILED_EDGE_ALL : Desktop::View::TILED_EDGE_NONE);
+}
+
+uint32_t CXDGToplevelResource::setTiledEdges(uint8_t edges) {
     if (m_resource->version() < 2)
         return m_owner->m_scheduledSerial;
 
-    static constexpr std::array TILED_STATES = {
-        XDG_TOPLEVEL_STATE_TILED_LEFT,
-        XDG_TOPLEVEL_STATE_TILED_RIGHT,
-        XDG_TOPLEVEL_STATE_TILED_TOP,
-        XDG_TOPLEVEL_STATE_TILED_BOTTOM,
-    };
+    static constexpr std::array<std::pair<uint8_t, xdgToplevelState>, 4> TILED_STATES = {{
+        {Desktop::View::TILED_EDGE_LEFT, XDG_TOPLEVEL_STATE_TILED_LEFT},
+        {Desktop::View::TILED_EDGE_RIGHT, XDG_TOPLEVEL_STATE_TILED_RIGHT},
+        {Desktop::View::TILED_EDGE_TOP, XDG_TOPLEVEL_STATE_TILED_TOP},
+        {Desktop::View::TILED_EDGE_BOTTOM, XDG_TOPLEVEL_STATE_TILED_BOTTOM},
+    }};
 
     bool changed = false;
-    for (const auto STATE : TILED_STATES) {
+    for (const auto& [BIT, STATE] : TILED_STATES) {
+        const bool WANT      = (edges & BIT) != 0;
         const bool HAS_STATE = std::ranges::find(m_pendingApply.states, STATE) != m_pendingApply.states.end();
-        if (tiled && !HAS_STATE) {
+        if (WANT && !HAS_STATE) {
             m_pendingApply.states.push_back(STATE);
             changed = true;
-        } else if (!tiled && HAS_STATE) {
+        } else if (!WANT && HAS_STATE) {
             std::erase(m_pendingApply.states, STATE);
             changed = true;
         }

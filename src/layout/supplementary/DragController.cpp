@@ -633,8 +633,10 @@ void CDragStateController::mouseMoveInternal(const Vector2D& mousePos, bool bypa
         DRAGGINGTARGET->assignToSpace(WS->space());
 
         if (const auto ALGO = floatingAlgoOf(DRAGGINGTARGET);
-            ALGO && m_dragMode == MBIND_MOVE && !m_draggingTiled && m_dragThresholdReached && DRAGGINGTARGET->space() != OLD_SPACE)
+            ALGO && m_dragMode == MBIND_MOVE && !m_draggingTiled && m_dragThresholdReached && DRAGGINGTARGET->space() != OLD_SPACE) {
+            ALGO->dragBegan(DRAGGINGTARGET, mousePos);
             ALGO->dragMoved(DRAGGINGTARGET, mousePos);
+        }
     }
 
     DRAGGINGTARGET->damageEntire();

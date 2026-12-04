@@ -41,7 +41,8 @@ namespace Layout::Floating {
       private:
         struct SEdgeZoneResult {
             std::optional<CBox> box;
-            bool                maximize = false;
+            bool                maximize   = false;
+            uint8_t             tiledEdges = 0;
         };
 
         struct SWindowData {

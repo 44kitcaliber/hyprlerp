@@ -39,6 +39,7 @@ namespace Desktop::View {
         void                   setFullscreen(bool fullscreen) override;
         void                   setMaximized(bool maximized) override;
         void                   setTiled(bool tiled) override;
+        void                   setTiledEdges(uint8_t edges) override;
         void                   setResizing(bool resizing) override;
         bool                   setSuspended(bool suspended) override;
         void                   setMinimized(bool minimized) override;

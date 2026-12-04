@@ -880,20 +880,28 @@ CDefaultFloatingAlgorithm::SEdgeZoneResult CDefaultFloatingAlgorithm::evaluateEd
 
     SEdgeZoneResult result;
     if (LEFT_EDGE) {
-        if (pointer.y <= MON.y + CORNER)
-            result.box = CBox{AREA.x, AREA.y, HW, HH};
-        else if (pointer.y >= MON.y + MON.h - CORNER)
-            result.box = CBox{AREA.x, AREA.y + HH, HW, AREA.h - HH};
-        else
-            result.box = CBox{AREA.x, AREA.y, HW, AREA.h};
+        if (pointer.y <= MON.y + CORNER) {
+            result.box        = CBox{AREA.x, AREA.y, HW, HH};
+            result.tiledEdges = Desktop::View::TILED_EDGE_LEFT | Desktop::View::TILED_EDGE_TOP;
+        } else if (pointer.y >= MON.y + MON.h - CORNER) {
+            result.box        = CBox{AREA.x, AREA.y + HH, HW, AREA.h - HH};
+            result.tiledEdges = Desktop::View::TILED_EDGE_LEFT | Desktop::View::TILED_EDGE_BOTTOM;
+        } else {
+            result.box        = CBox{AREA.x, AREA.y, HW, AREA.h};
+            result.tiledEdges = Desktop::View::TILED_EDGE_LEFT | Desktop::View::TILED_EDGE_TOP | Desktop::View::TILED_EDGE_BOTTOM;
+        }
     } else if (RIGHT_EDGE) {
-        if (pointer.y <= MON.y + CORNER)
-            result.box = CBox{AREA.x + HW, AREA.y, AREA.w - HW, HH};
-        else if (pointer.y >= MON.y + MON.h - CORNER)
-            result.box = CBox{AREA.x + HW, AREA.y + HH, AREA.w - HW, AREA.h - HH};
-        else
-            result.box = CBox{AREA.x + HW, AREA.y, AREA.w - HW, AREA.h};
-    } else if (pointer.y <= MON.y + THR) {
+        if (pointer.y <= MON.y + CORNER) {
+            result.box        = CBox{AREA.x + HW, AREA.y, AREA.w - HW, HH};
+            result.tiledEdges = Desktop::View::TILED_EDGE_RIGHT | Desktop::View::TILED_EDGE_TOP;
+        } else if (pointer.y >= MON.y + MON.h - CORNER) {
+            result.box        = CBox{AREA.x + HW, AREA.y + HH, AREA.w - HW, AREA.h - HH};
+            result.tiledEdges = Desktop::View::TILED_EDGE_RIGHT | Desktop::View::TILED_EDGE_BOTTOM;
+        } else {
+            result.box        = CBox{AREA.x + HW, AREA.y, AREA.w - HW, AREA.h};
+            result.tiledEdges = Desktop::View::TILED_EDGE_RIGHT | Desktop::View::TILED_EDGE_TOP | Desktop::View::TILED_EDGE_BOTTOM;
+        }
+    } else if (pointer.y <= MON.y + THR && !State::monitorState()->query().relativeTo(monitor).inDirection(Math::DIRECTION_UP).run()) {
         if ((target->window()->m_state & Desktop::View::WINDOW_STATE_PINNED) && !*PALLOWPINFULLSCREEN)
             return {};
 
@@ -923,6 +931,8 @@ void CDefaultFloatingAlgorithm::dragBegan(SP<ITarget> target, const Vector2D& po
     if (const auto IT = m_tiledTargets.find(target); IT != m_tiledTargets.end()) {
         const SEdgeTileData RECORD = IT->second;
         m_tiledTargets.erase(IT);
+        if (const auto WIN = target->window())
+            WIN->backend().setTiledEdges(Desktop::View::TILED_EDGE_NONE);
 
         const CBox POS      = target->position();
         const auto PRE_SIZE = RECORD.preTileBox.size();
@@ -957,6 +967,7 @@ void CDefaultFloatingAlgorithm::dragEnded(SP<ITarget> target, const Vector2D& po
 
     if (ZONE.maximize) {
         m_tiledTargets.erase(target);
+        target->window()->backend().setTiledEdges(Desktop::View::TILED_EDGE_NONE);
         setTargetGeom(PRE_DRAG_BOX, target);
         Fullscreen::controller()->setFullscreenMode(target->window(), Fullscreen::FSMODE_MAXIMIZED, std::nullopt, std::nullopt);
         return;
@@ -964,6 +975,7 @@ void CDefaultFloatingAlgorithm::dragEnded(SP<ITarget> target, const Vector2D& po
 
     initAreaIfUnset();
     setTargetGeom(*ZONE.box, target);
+    target->window()->backend().setTiledEdges(ZONE.tiledEdges);
 
     const CBox TILED_BOX = target->position();
     const CBox AREA      = m_parent->space()->workArea(true);

@@ -19,6 +19,15 @@ namespace Desktop::View {
     class CWindow;
     class IPopupBackend;
 
+    enum eTiledEdge : uint8_t {
+        TILED_EDGE_NONE   = 0,
+        TILED_EDGE_LEFT   = 1 << 0,
+        TILED_EDGE_RIGHT  = 1 << 1,
+        TILED_EDGE_TOP    = 1 << 2,
+        TILED_EDGE_BOTTOM = 1 << 3,
+        TILED_EDGE_ALL    = TILED_EDGE_LEFT | TILED_EDGE_RIGHT | TILED_EDGE_TOP | TILED_EDGE_BOTTOM,
+    };
+
     enum class eBackendType : uint8_t {
         WINDOW_BACKEND_WAYLAND = 0,
         WINDOW_BACKEND_X11,
@@ -131,6 +140,9 @@ namespace Desktop::View {
         virtual void                   setFullscreen(bool fullscreen)                                                     = 0;
         virtual void                   setMaximized(bool maximized)                                                       = 0;
         virtual void                   setTiled(bool tiled)                                                               = 0;
+        virtual void                   setTiledEdges(uint8_t edges) {
+            setTiled(edges != TILED_EDGE_NONE);
+        }
         virtual void                   setResizing(bool resizing)                                                         = 0;
         virtual bool                   setSuspended(bool suspended)                                                       = 0;
         virtual void                   setMinimized(bool minimized)                                                       = 0;
