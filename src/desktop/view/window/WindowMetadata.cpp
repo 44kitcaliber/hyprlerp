@@ -28,6 +28,10 @@ uint64_t CWindowMetadata::stableID() const {
     return m_stableID;
 }
 
+const std::optional<SWindowAppMenu>& CWindowMetadata::appMenu() const {
+    return m_appMenu;
+}
+
 void CWindowMetadata::initializeOnFirstMap(const std::string& title, const std::string& appID) {
     m_title        = title;
     m_initialTitle = m_title;
@@ -47,5 +51,13 @@ bool CWindowMetadata::updateAppID(const std::string& appID) {
         return false;
 
     m_appID = appID;
+    return true;
+}
+
+bool CWindowMetadata::updateAppMenu(const std::optional<SWindowAppMenu>& appMenu) {
+    if (m_appMenu == appMenu)
+        return false;
+
+    m_appMenu = appMenu;
     return true;
 }
