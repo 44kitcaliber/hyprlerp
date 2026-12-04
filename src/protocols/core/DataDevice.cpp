@@ -660,6 +660,40 @@ void CWLDataDeviceProtocol::onDndPointerFocus() {
     updateDrag();
 }
 
+static constexpr auto DND_IDLE_MOTION_INTERVAL = std::chrono::milliseconds(100);
+
+void CWLDataDeviceProtocol::sendDndMotionAtPointer() {
+    if (!m_dnd.focusedDevice || !g_pSeatManager->m_state.dndPointerFocus)
+        return;
+
+    const auto origin = dndSurfaceOrigin(g_pSeatManager->m_state.dndPointerFocus.lock());
+    if (!origin.has_value())
+        return;
+
+    m_dnd.focusedDevice->sendMotion(Time::millis(Time::steadyNow()), m_dnd.touchPos.value_or(g_pInputManager->getMouseCoordsInternal()) - *origin);
+}
+
+void CWLDataDeviceProtocol::armDndIdleMotion() {
+    if (!g_pEventLoopManager)
+        return;
+
+    if (!m_dndIdleMotionTimer) {
+        m_dndIdleMotionTimer = makeShared<CEventLoopTimer>(
+            std::nullopt,
+            [this](SP<CEventLoopTimer> self, void* data) {
+                if (!dndActive())
+                    return;
+
+                sendDndMotionAtPointer();
+                self->updateTimeout(DND_IDLE_MOTION_INTERVAL);
+            },
+            nullptr);
+        g_pEventLoopManager->addTimer(m_dndIdleMotionTimer);
+    }
+
+    m_dndIdleMotionTimer->updateTimeout(DND_IDLE_MOTION_INTERVAL);
+}
+
 void CWLDataDeviceProtocol::initiateDrag(WP<CWLDataSourceResource> currentSource, SP<CWLSurfaceResource> dragSurface, SP<CWLSurfaceResource> origin) {
 
     if (m_dnd.currentSource) {
@@ -727,6 +761,7 @@ void CWLDataDeviceProtocol::initiateDrag(WP<CWLDataSourceResource> currentSource
             m_dnd.focusedDevice->sendMotion(Time::millis(Time::steadyNow()), pos - *origin);
             LOG(Log::DEBUG, "Drag motion {}", pos - *origin);
         }
+        armDndIdleMotion();
     });
 
     m_dnd.touchMove = Event::bus()->m_events.input.touch.motion.listen([this](ITouch::SMotionEvent e, Event::SCallbackInfo&) {
@@ -817,9 +852,13 @@ void CWLDataDeviceProtocol::updateDrag() {
     const auto ORIGIN = dndSurfaceOrigin(surface);
     const auto LOCAL  = ORIGIN.has_value() ? m_dnd.touchPos.value_or(g_pInputManager->getMouseCoordsInternal()) - *ORIGIN : surface->m_current.size / 2.F;
     m_dnd.focusedDevice->sendEnter(wl_display_next_serial(g_pCompositor->m_wlDisplay), surface, LOCAL, offer);
+    armDndIdleMotion();
 }
 
 void CWLDataDeviceProtocol::cleanupDndState() {
+    if (m_dndIdleMotionTimer)
+        m_dndIdleMotionTimer->updateTimeout(std::nullopt);
+
     if (m_dnd.overriddenCursor)
         Pointer::Cursor::overrideController->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_DND);
 
