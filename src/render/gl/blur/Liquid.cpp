@@ -154,8 +154,8 @@ uint64_t Render::GL::liquidMaskBuildCount() {
 }
 
 static bool matches(const SLiquidMaskCache& cache, const CBox& box, const SLiquidSdfGeometry& geom, float maxDistance, float alphaThreshold, float coverageAlpha,
-                    uint64_t commitRev, const std::array<float, 4>& liquidKey, bool matchOrigin) {
-    if (!cache.valid || !cache.finalFB || !cache.finalFB->isAllocated() || cache.commitRevision != commitRev)
+                    uint64_t commitRev, const std::array<float, 4>& liquidKey, bool matchOrigin, bool matchCommit = true) {
+    if (!cache.valid || !cache.finalFB || !cache.finalFB->isAllocated() || (matchCommit && cache.commitRevision != commitRev))
         return false;
     if (cache.finalFB->m_size.x + 0.5 < geom.maskSize.x || cache.finalFB->m_size.y + 0.5 < geom.maskSize.y)
         return false;
@@ -217,10 +217,41 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
         return CBox{geom.sdfRect.x, geom.sdfRect.y, fbSize.x * geom.texelPx, fbSize.y * geom.texelPx};
     };
 
-    if (matches(cache, box, geom, maxDistance, alphaThreshold, coverageAlpha, commitRev, liquidKey, isSubRect)) {
+    if (matches(cache, box, geom, maxDistance, alphaThreshold, coverageAlpha, commitRev, liquidKey, isSubRect, true)) {
         cache.renderBox = box;
         cache.sdfRect   = scaledSdfRect(cache.finalFB->m_size);
         return true;
+    }
+
+    const int  initStep   = liquidJfaInitialStep(maxDistance, geom.texelPx);
+    const CBox maskBounds = {0.0, 0.0, sc<double>(maskW), sc<double>(maskH)};
+    bool       usePartial = false;
+    CRegion    seedRegion, sdfRegion, finalRegion;
+
+    if (!cache.fullDamage && !cache.pendingDamage.empty() && cache.pendingSurfaceSize.x > 0 && cache.pendingSurfaceSize.y > 0 &&
+        matches(cache, box, geom, maxDistance, alphaThreshold, coverageAlpha, commitRev, liquidKey, true, false)) {
+        CRegion dirtyMask = cache.pendingDamage.copy();
+        dirtyMask.scale({texBox.width / cache.pendingSurfaceSize.x, texBox.height / cache.pendingSurfaceSize.y});
+        dirtyMask.translate(texBox.pos() - geom.sdfRect.pos());
+        dirtyMask.scale(1.0 / geom.texelPx);
+        dirtyMask.expand(2.0);
+        dirtyMask.intersect(maskBounds);
+
+        if (dirtyMask.empty()) {
+            cache.commitRevision = commitRev;
+            cache.pendingDamage.clear();
+            return true;
+        }
+
+        const int jfaReach  = initStep * 2;
+        const int smoothPad = 4;
+        finalRegion         = dirtyMask.copy().expand(jfaReach + smoothPad).intersect(maskBounds);
+        sdfRegion           = finalRegion.copy().expand(smoothPad).intersect(maskBounds);
+        seedRegion          = sdfRegion.copy().expand(jfaReach).intersect(maskBounds);
+
+        double seedArea = 0.0;
+        seedRegion.forEachRect([&](const auto& r) { seedArea += sc<double>(r.x2 - r.x1) * sc<double>(r.y2 - r.y1); });
+        usePartial = seedArea > 0.0 && seedArea < 0.70 * sc<double>(maskW) * sc<double>(maskH);
     }
 
     if (!cache.finalFB)
@@ -236,6 +267,8 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
             cache.valid = false;
             return false;
         }
+        cache.lastMaskW = 0;
+        cache.lastMaskH = 0;
     }
 
     auto finalGLFB = dynamicPointerCast<CGLFramebuffer>(cache.finalFB);
@@ -274,11 +307,23 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
         impl.disableScissor();
     };
 
-    auto drawQuad = [](WP<CShader> shader) {
+    auto drawQuad = [&](WP<CShader> shader, const CRegion* clip) {
         glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        if (clip) {
+            clip->forEachRect([&](const auto& r) {
+                impl.setRawScissor(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
+                glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+            });
+        } else {
+            impl.disableScissor();
+            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        }
         glBindVertexArray(0);
     };
+
+    const CRegion* seedClip  = usePartial ? &seedRegion : nullptr;
+    const CRegion* sdfClip   = usePartial ? &sdfRegion : nullptr;
+    const CRegion* finalClip = usePartial ? &finalRegion : nullptr;
 
     // seed outside texels and record sub-texel coverage (sampler object avoids mutating surfaceTex)
     bindMaskTarget(seedFBs[0]);
@@ -295,7 +340,7 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
     maskShader->setUniformFloat(SHADER_LIQUID_ALPHA_THRESHOLD, std::clamp(alphaThreshold, 0.0F, 1.0F));
     maskShader->setUniformFloat(SHADER_LIQUID_COVERAGE_ALPHA, coverageAlpha);
     maskShader->setUniformFloat4(SHADER_LIQUID_KEY, liquidKey[0], liquidKey[1], liquidKey[2], liquidKey[3]);
-    drawQuad(maskShader);
+    drawQuad(maskShader, seedClip);
     glBindSampler(0, 0);
     surfaceTex->unbind();
 
@@ -306,29 +351,21 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
     jfaShader->setUniformInt(SHADER_LIQUID_SEED_TEX, 0);
     jfaShader->setUniformInt2(SHADER_LIQUID_MASK_SIZE, maskW, maskH);
 
-    for (int jumpStep = liquidJfaInitialStep(maxDistance, geom.texelPx); jumpStep >= 1; jumpStep /= 2) {
+    for (int jumpStep = initStep; jumpStep >= 1; jumpStep /= 2) {
         const int dstIdx = 1 - srcIdx;
         bindMaskTarget(seedFBs[dstIdx]);
         impl.setActiveTexture(GL_TEXTURE0);
         auto srcTex = seedFBs[srcIdx]->getTexture();
         srcTex->bind();
         jfaShader->setUniformInt(SHADER_LIQUID_JUMP_STEP, jumpStep);
-        drawQuad(jfaShader);
+        drawQuad(jfaShader, seedClip);
         srcTex->unbind();
         srcIdx = dstIdx;
     }
 
-    // sub-texel edge distance
-    const int finalW = sc<int>(finalGLFB->m_size.x);
-    const int finalH = sc<int>(finalGLFB->m_size.y);
-    if (finalW > maskW || finalH > maskH) {
-        finalGLFB->bind();
-        impl.setViewport(0, 0, finalW, finalH);
-        impl.disableScissor();
-        glClearColor(0.0F, 0.0F, 0.0F, 0.0F);
-        glClear(GL_COLOR_BUFFER_BIT);
-    }
-    bindMaskTarget(finalGLFB);
+    // Write raw SDF to the spare JFA scratch buffer so partial updates never disturb untouched pixels in finalGLFB.
+    const auto& sdfFB = seedFBs[1 - srcIdx];
+    bindMaskTarget(sdfFB);
     impl.setActiveTexture(GL_TEXTURE0);
     auto finalSeedTex = seedFBs[srcIdx]->getTexture();
     finalSeedTex->bind();
@@ -338,7 +375,7 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
     sdfShader->setUniformInt(SHADER_LIQUID_SEED_TEX, 0);
     sdfShader->setUniformFloat(SHADER_LIQUID_TEXEL_SCALE, geom.texelPx);
     sdfShader->setUniformFloat(SHADER_LIQUID_MAX_DISTANCE, maxDistance);
-    drawQuad(sdfShader);
+    drawQuad(sdfShader, sdfClip);
     finalSeedTex->unbind();
 
     // separable gaussian on .r, .g stays sharp
@@ -349,19 +386,30 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
 
     bindMaskTarget(smoothFB);
     impl.setActiveTexture(GL_TEXTURE0);
-    auto distTex = finalGLFB->getTexture();
+    auto distTex = sdfFB->getTexture();
     distTex->bind();
     smoothShader->setUniformInt2(SHADER_LIQUID_DIRECTION, 1, 0);
-    drawQuad(smoothShader);
+    drawQuad(smoothShader, sdfClip);
     distTex->unbind();
+
+    const int finalW = sc<int>(finalGLFB->m_size.x);
+    const int finalH = sc<int>(finalGLFB->m_size.y);
+    if (!usePartial && (finalW > maskW || finalH > maskH) && (cache.lastMaskW == 0 || maskW < cache.lastMaskW || maskH < cache.lastMaskH)) {
+        finalGLFB->bind();
+        impl.setViewport(0, 0, finalW, finalH);
+        impl.disableScissor();
+        glClearColor(0.0F, 0.0F, 0.0F, 0.0F);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
 
     bindMaskTarget(finalGLFB);
     impl.setActiveTexture(GL_TEXTURE0);
     auto horizTex = smoothFB->getTexture();
     horizTex->bind();
     smoothShader->setUniformInt2(SHADER_LIQUID_DIRECTION, 0, 1);
-    drawQuad(smoothShader);
+    drawQuad(smoothShader, finalClip);
     horizTex->unbind();
+    impl.disableScissor();
 
     cache.renderBox      = box;
     cache.sdfRect        = scaledSdfRect(finalGLFB->m_size);
@@ -370,7 +418,11 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
     cache.alphaThreshold = alphaThreshold;
     cache.coverageAlpha  = coverageAlpha;
     cache.commitRevision = commitRev;
-    cache.valid          = true;
+    cache.lastMaskW      = maskW;
+    cache.lastMaskH      = maskH;
+    cache.pendingDamage.clear();
+    cache.fullDamage = false;
+    cache.valid      = true;
 
     g_liquidMaskBuilds++;
     return true;
@@ -538,6 +590,10 @@ void CLiquidBlurMaterial::prepare(CRenderContext& ctx, const SBlurMaterialContex
 }
 
 void CLiquidBlurMaterial::bindFinish(CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context) const {
+    bindFinishToUnit(ctx, shader, context, 1);
+}
+
+void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context, int sdfTexUnit) const {
     const auto cfg = readLiquidConfig();
     shader->setUniformFloat(SHADER_LIQUID_TINT, cfg.tint);
     shader->setUniformFloat3(SHADER_LIQUID_TINT_COLOR, sc<float>(cfg.tintColor.r), sc<float>(cfg.tintColor.g), sc<float>(cfg.tintColor.b));
@@ -568,10 +624,10 @@ void CLiquidBlurMaterial::bindFinish(CRenderContext& ctx, WP<CShader> shader, co
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_EXTENT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat(SHADER_LIQUID_SHAPE_RADIUS, 0.0F);
 
-        m_impl.setActiveTexture(GL_TEXTURE1);
+        m_impl.setActiveTexture(GL_TEXTURE0 + sdfTexUnit);
         sdfTex->bind();
         m_impl.setActiveTexture(GL_TEXTURE0);
-        shader->setUniformInt(SHADER_LIQUID_SDF, 1);
+        shader->setUniformInt(SHADER_LIQUID_SDF, sdfTexUnit);
 
         shapeRect = cache->renderBox;
         sizeBox   = cache->renderBox;

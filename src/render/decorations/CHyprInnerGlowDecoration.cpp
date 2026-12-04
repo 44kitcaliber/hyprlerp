@@ -2,6 +2,7 @@
 #include "../../desktop/view/window/WindowPresentation.hpp"
 
 #include <algorithm>
+#include "../BackdropHash.hpp"
 
 #include "../../config/ConfigValue.hpp"
 #include "../../Compositor.hpp"
@@ -105,6 +106,40 @@ void CHyprInnerGlowDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR pMon
     data.a            = a;
     data.presentation = presentation;
     g_pHyprRenderer->addPassElement(ctx, makeUnique<CInnerGlowPassElement>(data));
+}
+
+bool CHyprInnerGlowDecoration::peekBackdropFingerprint(PHLMONITOR pMonitor, float a, const Render::SWindowRenderPresentation& presentation, CBox& outPhysBox,
+                                                       uint64_t& outHash) const {
+    static auto PGLOW     = CConfigValue<Config::INTEGER>("decoration:glow:enabled");
+    static auto PGLOWSIZE = CConfigValue<Config::INTEGER>("decoration:glow:range");
+    if (!*PGLOW || !pMonitor)
+        return false;
+
+    const auto PWINDOW = m_window.lock();
+    if (!validMapped(PWINDOW) || !PWINDOW->m_ruleApplicator->decorate().valueOrDefault() || PWINDOW->m_ruleApplicator->noGlow().valueOrDefault())
+        return false;
+
+    CBox windowBox = {m_lastWindowPos.x, m_lastWindowPos.y, m_lastWindowSize.x, m_lastWindowSize.y};
+    windowBox.translate(-pMonitor->m_position + presentation.workspaceOffset + presentation.floatingOffset);
+    windowBox.scale(pMonitor->m_scale).round();
+    if (windowBox.width < 1 || windowBox.height < 1)
+        return false;
+
+    outPhysBox = windowBox;
+
+    const auto ROUNDING      = PWINDOW->presentation().rounding() > 0 ? PWINDOW->presentation().rounding() - 1 : PWINDOW->presentation().rounding();
+    const auto ROUNDINGPOWER = PWINDOW->presentation().roundingPower();
+
+    namespace BH = Render::BackdropHash;
+    uint64_t h   = 0x474c4f57ULL;
+    BH::mixBox(h, windowBox);
+    BH::mix(h, sc<uint64_t>(ROUNDING));
+    BH::mixFloat(h, ROUNDINGPOWER);
+    BH::mix(h, sc<uint64_t>(*PGLOWSIZE));
+    BH::mixFloat(h, a);
+    BH::mixAnimatedGradient(h, m_gradient.renderState());
+    outHash = h;
+    return true;
 }
 
 void CHyprInnerGlowDecoration::render(Render::CRenderContext& ctx, PHLMONITOR pMonitor, float const& a, const Render::SWindowRenderPresentation& presentation) {

@@ -87,6 +87,8 @@ namespace Render {
             bool applyFinalShader     = false;
         } m_gl;
 
+        uint64_t            m_backdropHash = 0;
+
       private:
         bool                m_active = false;
         SP<CSceneResources> m_sceneResources;

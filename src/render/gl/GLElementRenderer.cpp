@@ -125,6 +125,10 @@ void CGLElementRenderer::draw(CRenderContext& ctx, WP<CTexPassElement> element, 
                                      .primarySurfaceUVTopLeft     = ctx.m_data.primarySurfaceUVTopLeft,
                                      .primarySurfaceUVBottomRight = ctx.m_data.primarySurfaceUVBottomRight,
                                      .motionBlur                  = m_data.motionBlur,
+                                     .liquidDirect                = m_data.liquidDirect,
+                                     .liquidDirectStrength        = m_data.liquidDirectStrength,
+                                     .liquidMaskCache             = m_data.liquidMaskCache,
+                                     .liquidDirectShape           = m_data.liquidDirectShape,
                                  });
 };
 

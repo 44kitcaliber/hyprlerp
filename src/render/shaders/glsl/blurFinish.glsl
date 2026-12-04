@@ -23,16 +23,20 @@ vec4 blurFinish(vec4 pixColor, vec2 v_texcoord, float noise, float brightness
 ) {
     float brightnessMultiplier = min(1.0, brightness);
 
-    // noise
-    float noiseHash   = hash(v_texcoord);
-    float noiseAmount = noiseHash - 0.5;
 #if USE_CM
-    // Preserve the configured SDR strength while adding noise in source-linear light.
-    float sdrNoise    = noiseAmount * noise * brightnessMultiplier;
-    float linearNoise = sign(sdrNoise) * toLinearRGB(vec3(abs(sdrNoise)), sourceTF).r * (SDR_MAX_LUMINANCE - SDR_MIN_LUMINANCE) /
-        max(srcTFRange.y - srcTFRange.x, 0.001);
+    float linearNoise = 0.0;
+    if (noise > 0.0) {
+        float noiseAmount = hash(v_texcoord) - 0.5;
+        // Preserve the configured SDR strength while adding noise in source-linear light.
+        float sdrNoise = noiseAmount * noise * brightnessMultiplier;
+        linearNoise    = sign(sdrNoise) * toLinearRGB(vec3(abs(sdrNoise)), sourceTF).r * (SDR_MAX_LUMINANCE - SDR_MIN_LUMINANCE) /
+            max(srcTFRange.y - srcTFRange.x, 0.001);
+    }
 #else
-    pixColor.rgb += noiseAmount * noise * pixColor.a;
+    if (noise > 0.0) {
+        float noiseAmount = hash(v_texcoord) - 0.5;
+        pixColor.rgb += noiseAmount * noise * pixColor.a;
+    }
 #endif
 
     // brightness

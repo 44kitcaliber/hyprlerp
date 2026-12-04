@@ -72,7 +72,12 @@ namespace Render {
         float                alphaThreshold = 0.06F;
         float                coverageAlpha  = 1.F;
         uint64_t             commitRevision = 0;
+        int                  lastMaskW      = 0;
+        int                  lastMaskH      = 0;
         bool                 valid          = false;
+        CRegion              pendingDamage;
+        Vector2D             pendingSurfaceSize;
+        bool                 fullDamage = true;
     };
 
     struct SBlurContext {
@@ -88,6 +93,8 @@ namespace Render {
         CBox                              liquidSurfaceBox;
         float                             liquidIgnoreAlpha = 0.06F;
         uint64_t                          liquidCommitRev   = 0;
+        bool                              skipFinish        = false;
+        bool*                             skippedFinishOut  = nullptr;
     };
 
     // "Jaki kurwa provident????"

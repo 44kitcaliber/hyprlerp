@@ -667,6 +667,9 @@ void CWLSurfaceResource::commitState(SSurfaceState& state) {
 
     auto lastTexture = m_current.texture;
     m_current.updateFrom(state);
+    if (state.updated.bits.buffer || state.updated.bits.damage || state.updated.bits.viewport || state.updated.bits.scale || state.updated.bits.transform ||
+        state.updated.bits.offset)
+        m_commitSerial++;
 
     if (m_current.buffer) {
         if (m_current.buffer->isSynchronous())

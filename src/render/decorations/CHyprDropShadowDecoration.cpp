@@ -2,6 +2,7 @@
 #include "../../desktop/view/window/WindowPresentation.hpp"
 
 #include <algorithm>
+#include "../BackdropHash.hpp"
 #include "../../Compositor.hpp"
 #include "../../config/ConfigValue.hpp"
 #include "../../desktop/state/FocusState.hpp"
@@ -161,6 +162,66 @@ bool CHyprDropShadowDecoration::canRender(PHLMONITOR pMonitor) {
     if (PWINDOW->m_ruleApplicator->noShadow().valueOrDefault())
         return false;
 
+    return true;
+}
+
+bool CHyprDropShadowDecoration::peekBackdropFingerprint(PHLMONITOR pMonitor, float a, const Render::SWindowRenderPresentation& presentation, CBox& outPhysBox,
+                                                        uint64_t& outHash) const {
+    static auto PSHADOWS      = CConfigValue<Config::INTEGER>("decoration:shadow:enabled");
+    static auto PSHADOWSIZE   = CConfigValue<Config::INTEGER>("decoration:shadow:range");
+    static auto PSHADOWSCALE  = CConfigValue<Config::FLOAT>("decoration:shadow:scale");
+    static auto PSHADOWOFFSET = CConfigValue<Config::VEC2>("decoration:shadow:offset");
+    static auto PSHADOWPOWER  = CConfigValue<Config::INTEGER>("decoration:shadow:render_power");
+    static auto PSHADOWSHARP  = CConfigValue<Config::INTEGER>("decoration:shadow:sharp");
+
+    if (*PSHADOWS != 1 || !pMonitor)
+        return false;
+
+    const auto PWINDOW = m_window.lock();
+    if (!validMapped(PWINDOW) || !PWINDOW->m_ruleApplicator->decorate().valueOrDefault() || PWINDOW->m_ruleApplicator->noShadow().valueOrDefault())
+        return false;
+
+    const auto GRADIENT  = m_gradient.renderState();
+    auto       hasAlpha  = [](const auto& c) { return c.a > 0.001f; };
+    const bool anyActive = std::any_of(GRADIENT.current.m_colors.begin(), GRADIENT.current.m_colors.end(), hasAlpha) ||
+        (GRADIENT.transitioning && std::any_of(GRADIENT.previous.m_colors.begin(), GRADIENT.previous.m_colors.end(), hasAlpha));
+    if (!anyActive)
+        return false;
+
+    const auto  BORDERSIZE       = PWINDOW->presentation().borderSize();
+    const auto  ROUNDINGBASE     = PWINDOW->presentation().rounding();
+    const auto  ROUNDINGPOWER    = PWINDOW->presentation().roundingPower();
+    const auto  CORRECTIONOFFSET = (BORDERSIZE * (M_SQRT2 - 1) * std::max(2.0 - ROUNDINGPOWER, 0.0));
+    const float ROUNDING         = ROUNDINGBASE > 0 ? (ROUNDINGBASE + BORDERSIZE) - CORRECTIONOFFSET : 0;
+
+    CBox fullBox = g_pDecorationPositioner->getBoxWithIncludedDecos(PWINDOW);
+    fullBox.translate(-pMonitor->m_position + presentation.workspaceOffset);
+    fullBox.x -= *PSHADOWSIZE;
+    fullBox.y -= *PSHADOWSIZE;
+    fullBox.w += 2 * *PSHADOWSIZE;
+    fullBox.h += 2 * *PSHADOWSIZE;
+
+    const float SHADOWSCALE = std::clamp(*PSHADOWSCALE, 0.f, 1.f);
+    fullBox.scaleFromCenter(SHADOWSCALE).translate({(*PSHADOWOFFSET).x, (*PSHADOWOFFSET).y});
+    fullBox.translate(presentation.floatingOffset);
+
+    if (fullBox.width < 1 || fullBox.height < 1)
+        return false;
+
+    fullBox.scale(pMonitor->m_scale).round();
+    outPhysBox = fullBox;
+
+    namespace BH = Render::BackdropHash;
+    uint64_t h   = 0x534841444f57ULL;
+    BH::mixBox(h, fullBox);
+    BH::mixFloat(h, ROUNDING);
+    BH::mixFloat(h, ROUNDINGPOWER);
+    BH::mix(h, sc<uint64_t>(*PSHADOWSIZE));
+    BH::mix(h, sc<uint64_t>(*PSHADOWPOWER));
+    BH::mix(h, sc<uint64_t>(*PSHADOWSHARP));
+    BH::mixFloat(h, a);
+    BH::mixAnimatedGradient(h, GRADIENT);
+    outHash = h;
     return true;
 }
 

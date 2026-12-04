@@ -130,6 +130,9 @@ class CWLSurfaceResource {
     void                                   sortSubsurfaces();
     bool                                   hasVisibleSubsurface();
     bool                                   isTearing();
+    uint64_t                               commitSerial() const {
+        return m_commitSerial;
+    }
 
     // returns a pair: found surface (null if not found) and surface local coords.
     // localCoords param is relative to 0,0 of this surface
@@ -140,6 +143,7 @@ class CWLSurfaceResource {
     wl_client*                         m_client        = nullptr;
     std::optional<wl_output_transform> m_lastTransform = std::nullopt;
     std::optional<int>                 m_lastScale     = std::nullopt;
+    uint64_t                           m_commitSerial  = 0;
 
     void                               destroy();
     void                               releaseBuffers(bool onlyCurrent = true);

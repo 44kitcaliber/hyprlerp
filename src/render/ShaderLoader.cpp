@@ -82,6 +82,7 @@ std::string CShaderLoader::getDefines(const SShaderVariant& variant) {
         {"USE_ALT_TONEMAP", SH_FEAT_ALT_TONEMAP},
         {"USE_BLUR_PROPORTIONAL", SH_FEAT_BLUR_PROPORTIONAL},
         {"USE_BLUR_MASK", SH_FEAT_BLUR_MASK},
+        {"USE_LIQUID_FINISH", SH_FEAT_LIQUID_FINISH},
     });
 
     std::string           res;

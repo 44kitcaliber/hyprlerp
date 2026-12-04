@@ -21,10 +21,12 @@ CRegion CRectPassElement::opaqueRegion(Render::CRenderContext& ctx) {
     if (m_data.color.a < 1.F)
         return CRegion{};
 
-    CRegion rg = boundingBox(ctx)->expand(-m_data.round);
+    const float  scale        = ctx.m_data.pMonitor && ctx.m_data.pMonitor->m_scale > 0.F ? ctx.m_data.pMonitor->m_scale : 1.F;
+    const double logicalRound = m_data.round > 0 ? std::ceil(m_data.round / scale) : 0.0;
+    CRegion      rg           = boundingBox(ctx)->expand(-logicalRound);
 
     if (!m_data.clipBox.empty())
-        rg.intersect(m_data.clipBox);
+        rg.intersect(m_data.clipBox.copy().scale(1.F / scale).round());
 
     return rg;
 }

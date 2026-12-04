@@ -13,10 +13,157 @@
 #include "../../protocols/core/Compositor.hpp"
 #include "../../state/MonitorState.hpp"
 #include "RectPassElement.hpp"
+#include "SurfacePassElement.hpp"
+#include "ClearPassElement.hpp"
+#include "TexPassElement.hpp"
+#include "BorderPassElement.hpp"
+#include "ShadowPassElement.hpp"
+#include "InnerGlowPassElement.hpp"
+#include "RendererHintsPassElement.hpp"
 #include "BackdropScopePassElement.hpp"
+#include "../BackdropHash.hpp"
+#include "../decorations/CHyprDropShadowDecoration.hpp"
+#include "../decorations/CHyprInnerGlowDecoration.hpp"
 #include "macros.hpp"
+#include <cmath>
 
 using namespace Render;
+
+namespace {
+    namespace BH = Render::BackdropHash;
+
+    CRegion elementLiveBlurRegion(IPassElement* el, CRenderContext& ctx) {
+        if (el->type() == EK_SURFACE)
+            return static_cast<CSurfacePassElement*>(el)->liveBlurRegion(ctx);
+        const auto BB = el->boundingBox(ctx);
+        return BB ? CRegion{*BB} : CRegion{};
+    }
+
+    bool hasActiveRenderModif(const SRenderModifData& modif) {
+        return modif.enabled && !modif.modifs.empty();
+    }
+
+    bool mixBackdropElement(uint64_t& h, IPassElement* el, CRenderContext& ctx, const PHLMONITOR& pMonitor, const CBox& queryBox, uint64_t selfBackdropHash) {
+        const auto type = el->type();
+        switch (type) {
+            case EK_BORDER: {
+                const auto* border = static_cast<const CBorderPassElement*>(el);
+                const CBox  physBB = border->m_data.box.copy().expand(std::ceil(border->m_data.borderSize * pMonitor->m_scale) + 2.0);
+                if (physBB.intersection(queryBox).empty())
+                    return true;
+                BH::mix(h, sc<uint64_t>(EK_BORDER));
+                BH::mixBox(h, border->m_data.box);
+                BH::mix(h, sc<uint64_t>(border->m_data.borderSize));
+                BH::mix(h, sc<uint64_t>(border->m_data.round));
+                BH::mix(h, sc<uint64_t>(border->m_data.outerRound));
+                BH::mixFloat(h, border->m_data.roundingPower);
+                BH::mixFloat(h, border->m_data.a);
+                BH::mixGradient(h, border->m_data.grad1);
+                if (border->m_data.hasGrad2) {
+                    BH::mix(h, 1ULL);
+                    BH::mixFloat(h, border->m_data.lerp);
+                    BH::mixGradient(h, border->m_data.grad2);
+                }
+                return true;
+            }
+            case EK_SHADOW:
+            case EK_INNER_GLOW: {
+                CBox     physBB;
+                uint64_t decoHash = 0;
+                bool     visible  = false;
+                if (type == EK_SHADOW) {
+                    const auto* shadow = static_cast<const CShadowPassElement*>(el);
+                    if (const auto deco = shadow->m_data.deco.lock())
+                        visible = deco->peekBackdropFingerprint(pMonitor, shadow->m_data.a, shadow->m_data.presentation, physBB, decoHash);
+                } else {
+                    const auto* glow = static_cast<const CInnerGlowPassElement*>(el);
+                    if (const auto deco = glow->m_data.deco.lock())
+                        visible = deco->peekBackdropFingerprint(pMonitor, glow->m_data.a, glow->m_data.presentation, physBB, decoHash);
+                }
+                if (!visible || physBB.intersection(queryBox).empty())
+                    return true;
+                BH::mix(h, sc<uint64_t>(type));
+                BH::mix(h, decoHash);
+                return true;
+            }
+            case EK_CLEAR: {
+                const auto* clr = static_cast<const CClearPassElement*>(el);
+                BH::mix(h, sc<uint64_t>(EK_CLEAR));
+                BH::mixColor(h, clr->m_data.color);
+                return true;
+            }
+            default: break;
+        }
+
+        const auto bb = el->boundingBox(ctx);
+        if (!bb)
+            return false;
+        if (bb->copy().scale(pMonitor->m_scale).intersection(queryBox).empty())
+            return true;
+
+        BH::mix(h, sc<uint64_t>(type));
+        switch (type) {
+            case EK_RECT: {
+                const auto* rect = static_cast<const CRectPassElement*>(el);
+                BH::mixBox(h, rect->m_data.box);
+                BH::mixBox(h, rect->m_data.clipBox);
+                BH::mixColor(h, rect->m_data.color);
+                BH::mix(h, sc<uint64_t>(rect->m_data.round));
+                BH::mix(h, rect->m_data.blur ? 1ULL : 0ULL);
+                if (rect->m_data.blur) {
+                    if (selfBackdropHash == 0)
+                        return false;
+                    BH::mix(h, selfBackdropHash);
+                }
+                return true;
+            }
+            case EK_TEXTURE: {
+                const auto* tex = static_cast<const CTexPassElement*>(el);
+                BH::mix(h, reinterpret_cast<uintptr_t>(tex->m_data.tex.get()));
+                if (tex->m_data.surface)
+                    BH::mix(h, tex->m_data.surface->commitSerial());
+                BH::mixBox(h, tex->m_data.box);
+                BH::mixBox(h, tex->m_data.clipBox);
+                BH::mixFloat(h, tex->m_data.a);
+                BH::mixFloat(h, tex->m_data.overallA);
+                BH::mix(h, sc<uint64_t>(tex->m_data.round));
+                BH::mix(h, tex->m_data.blur ? 1ULL : 0ULL);
+                if (tex->m_data.blur) {
+                    if (selfBackdropHash == 0)
+                        return false;
+                    BH::mix(h, selfBackdropHash);
+                }
+                return true;
+            }
+            case EK_SURFACE: {
+                auto*       surf = static_cast<CSurfacePassElement*>(el);
+                const auto& d    = surf->m_data;
+                BH::mix(h, reinterpret_cast<uintptr_t>(d.surface.get()));
+                BH::mix(h, reinterpret_cast<uintptr_t>(d.texture.get()));
+                if (d.surface)
+                    BH::mix(h, d.surface->commitSerial());
+                BH::mixBox(h, surf->getTexBox());
+                BH::mixBox(h, d.clipBox);
+                BH::mixFloat(h, d.alpha);
+                BH::mixFloat(h, d.fadeAlpha);
+                if (auto ps = Desktop::View::CWLSurface::fromResource(d.surface)) {
+                    BH::mixFloat(h, ps->m_alphaModifier);
+                    BH::mixFloat(h, ps->m_overallOpacity);
+                }
+                BH::mix(h, sc<uint64_t>(d.rounding));
+                BH::mix(h, (d.blur ? 1ULL : 0ULL) | (d.liquid ? 2ULL : 0ULL));
+                BH::mixFloat(h, d.blurMask);
+                if (surf->needsLiveBlurCached) {
+                    if (selfBackdropHash == 0)
+                        return false;
+                    BH::mix(h, selfBackdropHash);
+                }
+                return true;
+            }
+            default: return false;
+        }
+    }
+}
 
 bool CRenderPass::empty() const {
     return false;
@@ -102,10 +249,9 @@ void CRenderPass::simplify(CRenderContext& ctx, bool willBlur, const CRegion& li
             if (!el2.element->needsLiveBlurCached)
                 continue;
 
-            const auto BB = el2.element->boundingBox(ctx);
-            RASSERT(BB, "No bounding box for an element with live blur is illegal");
-
-            m_totalLiveBlurRegion.add(BB->copy().scale(pMonitor->m_scale));
+            auto blurReg = elementLiveBlurRegion(el2.element.get(), ctx);
+            if (!blurReg.empty())
+                m_totalLiveBlurRegion.add(blurReg.scale(pMonitor->m_scale));
         }
     }
 }
@@ -118,13 +264,41 @@ void CRenderPass::clear() {
 }
 
 void CRenderPass::planBackdropScopes(CRenderContext& ctx) {
-    CBackdropScopePlanner planner;
-    const CBox            bounds = {{}, ctx.m_data.pMonitor->m_transformedSize};
+    struct SScopeTrack {
+        bool    hadDrawBeforeBlur = false;
+        int     blurCount         = 0;
+        CRegion pendingBlur;
+    };
+
+    CBackdropScopePlanner    planner;
+    std::vector<SScopeTrack> tracks;
+    const CBox               bounds = {{}, ctx.m_data.pMonitor->m_transformedSize};
 
     for (auto& el : m_passElements) {
         if (el.element->type() != EK_BACKDROP_SCOPE) {
-            if (!el.discard && el.element->needsLiveBlurCached)
-                planner.addLiveBlur(el.elementDamage);
+            if (el.discard || el.elementDamage.empty())
+                continue;
+
+            if (el.element->needsLiveBlurCached) {
+                auto reg = elementLiveBlurRegion(el.element.get(), ctx);
+                if (!reg.empty()) {
+                    reg.scale(ctx.m_data.pMonitor->m_scale);
+                    reg.intersect(el.elementDamage);
+                    if (!reg.empty() && !tracks.empty()) {
+                        auto& top = tracks.back();
+                        top.blurCount++;
+                        top.pendingBlur.add(reg);
+                        if (top.hadDrawBeforeBlur || top.blurCount > 1) {
+                            planner.addLiveBlur(top.pendingBlur);
+                            top.pendingBlur.clear();
+                        }
+                    }
+                }
+            } else if (!tracks.empty()) {
+                const auto type = el.element->type();
+                if (type != EK_HINTS && type != EK_PRE_BLUR)
+                    tracks.back().hadDrawBeforeBlur = true;
+            }
             continue;
         }
 
@@ -132,10 +306,13 @@ void CRenderPass::planBackdropScopes(CRenderContext& ctx) {
         const auto scope  = marker->scope();
         RASSERT(scope, "Backdrop scope marker has no scope");
 
-        if (marker->action() == CBackdropScopePassElement::eAction::BEGIN)
+        if (marker->action() == CBackdropScopePassElement::eAction::BEGIN) {
             planner.begin(scope);
-        else
+            tracks.emplace_back();
+        } else {
             planner.end(scope, bounds);
+            tracks.pop_back();
+        }
     }
 
     RASSERT(planner.empty(), "Unclosed backdrop scope marker");
@@ -153,10 +330,13 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
         el.element->needsPrecomputeBlurCached = el.element->needsPrecomputeBlur(ctx);
 
         if (el.element->needsLiveBlurCached) {
-            willBlur      = true;
-            const auto BB = el.element->boundingBox(ctx);
-            RASSERT(BB, "No bounding box for an element with live blur is illegal");
-            blurRegion.add(*BB);
+            auto blurReg = elementLiveBlurRegion(el.element.get(), ctx);
+            if (!blurReg.empty()) {
+                willBlur = true;
+                blurRegion.add(blurReg);
+            } else {
+                el.element->needsLiveBlurCached = false;
+            }
         }
 
         if (el.element->needsPrecomputeBlurCached)
@@ -243,14 +423,70 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
     CRegion    animatedBlurDamage;
     bool       usesPrecomputedBlur = false;
 
-    for (auto& el : m_passElements) {
+    std::vector<uint64_t> backdropHashes(m_passElements.size(), 0);
+    if (willBlur && !ctx.readOnlyEffects() && ctx.m_mode == RENDER_MODE_NORMAL && !hasActiveRenderModif(ctx.m_data.renderModif) && pMonitor) {
+        const auto mon               = pMonitor.lock();
+        const CBox monBounds         = {{}, mon->m_transformedSize};
+        bool       activeRenderModif = false;
+
+        for (size_t i = 0; i < m_passElements.size(); ++i) {
+            const auto& el = m_passElements[i];
+            if (el.element->type() == EK_HINTS) {
+                const auto* hints = static_cast<const CRendererHintsPassElement*>(el.element.get());
+                if (hints->m_data.renderModif.has_value())
+                    activeRenderModif = hasActiveRenderModif(*hints->m_data.renderModif);
+                continue;
+            }
+            if (activeRenderModif || el.discard || !el.element->needsLiveBlurCached || el.elementDamage.empty())
+                continue;
+
+            CRegion queryReg = elementLiveBlurRegion(el.element.get(), ctx);
+            if (queryReg.empty())
+                continue;
+            queryReg.scale(mon->m_scale);
+            g_pHyprRenderer->expandBlurDamage(queryReg);
+            queryReg.intersect(monBounds);
+            if (queryReg.empty())
+                continue;
+            const CBox queryBox = queryReg.getExtents();
+
+            uint64_t h                = BH::SEED;
+            bool     cacheable        = true;
+            bool     belowRenderModif = false;
+            for (size_t j = 0; j < i; ++j) {
+                const auto& below = m_passElements[j];
+                if (below.discard)
+                    continue;
+                const auto btype = below.element->type();
+                if (btype == EK_HINTS) {
+                    const auto* hints = static_cast<const CRendererHintsPassElement*>(below.element.get());
+                    if (hints->m_data.renderModif.has_value())
+                        belowRenderModif = hasActiveRenderModif(*hints->m_data.renderModif);
+                    continue;
+                }
+                if (btype == EK_BACKDROP_SCOPE || btype == EK_PRE_BLUR)
+                    continue;
+                if (belowRenderModif || !mixBackdropElement(h, below.element.get(), ctx, mon, queryBox, backdropHashes[j])) {
+                    cacheable = false;
+                    break;
+                }
+            }
+            if (cacheable)
+                backdropHashes[i] = h ? h : 1ULL;
+        }
+    }
+
+    for (size_t i = 0; i < m_passElements.size(); ++i) {
+        auto& el = m_passElements[i];
         if (el.discard) {
             el.element->discard(ctx);
             continue;
         }
 
-        ctx.m_data.damage = el.elementDamage;
+        ctx.m_data.damage  = el.elementDamage;
+        ctx.m_backdropHash = backdropHashes[i];
         g_pHyprRenderer->draw(ctx, el.element, el.elementDamage);
+        ctx.m_backdropHash = 0;
 
         if (!providerIsAnimated || (!el.element->needsLiveBlurCached && !el.element->needsPrecomputeBlurCached))
             continue;

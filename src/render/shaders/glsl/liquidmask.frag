@@ -96,15 +96,10 @@ void main() {
         return;
     }
 
-    float cTL = sampleCover(p + vec2(-1.0, -1.0));
-    float cT  = sampleCover(p + vec2( 0.0, -1.0));
-    float cTR = sampleCover(p + vec2( 1.0, -1.0));
-    float cL  = sampleCover(p + vec2(-1.0,  0.0));
-    float cR  = sampleCover(p + vec2( 1.0,  0.0));
-    float cBL = sampleCover(p + vec2(-1.0,  1.0));
-    float cB  = sampleCover(p + vec2( 0.0,  1.0));
-    float cBR = sampleCover(p + vec2( 1.0,  1.0));
-
+    float cT   = sampleCover(p + vec2( 0.0, -1.0));
+    float cL   = sampleCover(p + vec2(-1.0,  0.0));
+    float cR   = sampleCover(p + vec2( 1.0,  0.0));
+    float cB   = sampleCover(p + vec2( 0.0,  1.0));
     float min4 = min(min(cT, cB), min(cL, cR));
     float max4 = max(max(cT, cB), max(cL, cR));
 
@@ -116,6 +111,11 @@ void main() {
         fragColor = vec4(0.0, 0.0, -1.0, 0.0);
         return;
     }
+
+    float cTL = sampleCover(p + vec2(-1.0, -1.0));
+    float cTR = sampleCover(p + vec2( 1.0, -1.0));
+    float cBL = sampleCover(p + vec2(-1.0,  1.0));
+    float cBR = sampleCover(p + vec2( 1.0,  1.0));
 
     vec2 gIn = vec2(
         (cTR + 2.0 * cR + cBR) - (cTL + 2.0 * cL + cBL),

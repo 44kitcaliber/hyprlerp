@@ -80,6 +80,9 @@ class CTexPassElement : public IPassElement {
         SP<Render::SLiquidMaskCache>      liquidMaskCache;
         float                             liquidIgnoreAlpha = 0.06F;
         uint64_t                          liquidCommitRev   = 0;
+        bool                              liquidDirect      = false;
+        float                             liquidDirectStrength = 1.F;
+        std::optional<Render::SBlurShape> liquidDirectShape;
         Render::SWindowRenderPresentation workspacePresentation;
     };
 

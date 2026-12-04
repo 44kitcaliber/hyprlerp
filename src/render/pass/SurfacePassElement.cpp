@@ -1,6 +1,7 @@
 #include "SurfacePassElement.hpp"
 #include "../OpenGL.hpp"
 #include "../../desktop/view/WLSurface.hpp"
+#include "../../desktop/view/LayerSurface.hpp"
 #include "../../desktop/view/window/Window.hpp"
 #include "../../protocols/core/Compositor.hpp"
 #include "../../protocols/DRMSyncobj.hpp"
@@ -126,6 +127,9 @@ CBox CSurfacePassElement::getTexBox() {
 }
 
 bool CSurfacePassElement::needsLiveBlur(Render::CRenderContext& ctx) {
+    if (!m_data.popup && m_data.surfaceCounter > 0 && !m_data.subsurfaceBlur)
+        return false;
+
     auto        PSURFACE = Desktop::View::CWLSurface::fromResource(m_data.surface);
 
     const float ALPHA = m_data.alpha * m_data.fadeAlpha * (PSURFACE ? PSURFACE->m_alphaModifier * PSURFACE->m_overallOpacity : 1.F);
@@ -137,12 +141,16 @@ bool CSurfacePassElement::needsLiveBlur(Render::CRenderContext& ctx) {
     if (m_data.popup)
         return BLUR;
 
-    const bool NEWOPTIM = g_pHyprRenderer->shouldUseNewBlurOptimizations(ctx, m_data.pLS, m_data.pWindow);
+    const bool NEWOPTIM   = g_pHyprRenderer->shouldUseNewBlurOptimizations(ctx, m_data.pLS, m_data.pWindow);
+    const bool FORCE_LIVE = m_data.blockBlurOptimization || m_data.liquid || m_data.blurMask > 0.F || m_data.blurVariant.has_value() || m_data.blurStrength < 0.999F;
 
-    return BLUR && (m_data.blockBlurOptimization || !NEWOPTIM);
+    return BLUR && (FORCE_LIVE || !NEWOPTIM);
 }
 
 bool CSurfacePassElement::needsPrecomputeBlur(Render::CRenderContext& ctx) {
+    if (!m_data.popup && m_data.surfaceCounter > 0 && !m_data.subsurfaceBlur)
+        return false;
+
     auto        PSURFACE = Desktop::View::CWLSurface::fromResource(m_data.surface);
 
     const float ALPHA = m_data.alpha * m_data.fadeAlpha * (PSURFACE ? PSURFACE->m_alphaModifier * PSURFACE->m_overallOpacity : 1.F);
@@ -154,13 +162,63 @@ bool CSurfacePassElement::needsPrecomputeBlur(Render::CRenderContext& ctx) {
     if (m_data.popup)
         return false;
 
-    const bool NEWOPTIM = g_pHyprRenderer->shouldUseNewBlurOptimizations(ctx, m_data.pLS, m_data.pWindow);
+    const bool NEWOPTIM   = g_pHyprRenderer->shouldUseNewBlurOptimizations(ctx, m_data.pLS, m_data.pWindow);
+    const bool FORCE_LIVE = m_data.blockBlurOptimization || m_data.liquid || m_data.blurMask > 0.F || m_data.blurVariant.has_value() || m_data.blurStrength < 0.999F;
 
-    return BLUR && NEWOPTIM && !m_data.blockBlurOptimization;
+    return BLUR && NEWOPTIM && !FORCE_LIVE;
 }
 
 std::optional<CBox> CSurfacePassElement::boundingBox(Render::CRenderContext& ctx) {
     return getTexBox();
+}
+
+CRegion CSurfacePassElement::liveBlurRegion(Render::CRenderContext& ctx) {
+    const CBox TEX_BOX = getTexBox();
+    if (TEX_BOX.width < 1.0 || TEX_BOX.height < 1.0)
+        return {};
+
+    // Clip blur_input_region layers to their padded input region so hidden/click-through areas don't break occlusion.
+    if (m_data.pLS && m_data.pLS->m_ruleApplicator->blurInputRegion().valueOrDefault() && m_data.surface && !m_data.surface->m_current.inputIsInfinite &&
+        m_data.surface->m_current.size.x > 0 && m_data.surface->m_current.size.y > 0) {
+        if (!m_data.surface->m_current.input.empty()) {
+            CRegion roi = m_data.surface->m_current.input;
+            roi.expand(72.0);
+            roi.intersect(0, 0, m_data.surface->m_current.size.x, m_data.surface->m_current.size.y);
+            roi.scale(TEX_BOX.size() / m_data.surface->m_current.size);
+            roi.translate(TEX_BOX.pos());
+            roi.intersect(TEX_BOX);
+            return roi;
+        }
+        if (m_data.liquidMaskCache && m_data.liquidMaskCache->valid && m_data.pMonitor && m_data.pMonitor->m_scale > 0.F) {
+            CBox cached = m_data.liquidMaskCache->renderBox.copy().scale(1.0 / m_data.pMonitor->m_scale).intersection(TEX_BOX);
+            return (cached.width >= 1.0 && cached.height >= 1.0) ? CRegion{cached} : CRegion{};
+        }
+        return {};
+    }
+
+    auto        PSURFACE = Desktop::View::CWLSurface::fromResource(m_data.surface);
+    const float ALPHA    = m_data.alpha * m_data.fadeAlpha * (PSURFACE ? PSURFACE->m_alphaModifier * PSURFACE->m_overallOpacity : 1.F);
+    if (m_data.blurMask <= 0.F && ALPHA >= 1.F && m_data.surface && m_data.surface->m_current.size.x > 0 && m_data.surface->m_current.size.y > 0) {
+        CBox srcBox = {{}, m_data.surface->m_current.size};
+        if (m_data.mainSurface && m_data.pWindow) {
+            if (const auto CROP = m_data.pWindow->clientGeometryCrop(); CROP && CROP->width > 0 && CROP->height > 0)
+                srcBox = *CROP;
+        }
+        pixman_box32_t pb  = {sc<int>(std::floor(srcBox.x)), sc<int>(std::floor(srcBox.y)), sc<int>(std::ceil(srcBox.x + srcBox.width)),
+                              sc<int>(std::ceil(srcBox.y + srcBox.height))};
+        CRegion        inv = m_data.surface->m_current.opaque;
+        inv.invert(&pb).intersect(srcBox);
+        if (inv.empty())
+            return {};
+        if (srcBox.x != 0 || srcBox.y != 0)
+            inv.translate(-srcBox.pos());
+        inv.scale(TEX_BOX.size() / srcBox.size());
+        inv.translate(TEX_BOX.pos());
+        inv.intersect(TEX_BOX);
+        return inv;
+    }
+
+    return CRegion{TEX_BOX};
 }
 
 CRegion CSurfacePassElement::opaqueRegion(Render::CRenderContext& ctx) {
@@ -171,23 +229,25 @@ CRegion CSurfacePassElement::opaqueRegion(Render::CRenderContext& ctx) {
     if (ALPHA < 1.F)
         return {};
 
+    const float  SCALE         = m_data.pMonitor && m_data.pMonitor->m_scale > 0.F ? m_data.pMonitor->m_scale : 1.F;
+    const double LOGICAL_ROUND = (!m_data.dontRound && m_data.rounding > 0) ? std::ceil(m_data.rounding / SCALE) : 0.0;
+    const auto   TEX_BOX       = getTexBox();
+
     if (m_data.surface && m_data.mainSurface && m_data.pWindow) {
-        if (const auto CROP = m_data.pWindow->clientGeometryCrop(); CROP.has_value()) {
-            CRegion    opaqueSurf = m_data.surface->m_current.opaque.copy().intersect(*CROP).translate(-CROP->pos());
-            const auto TEX_BOX    = getTexBox();
+        if (const auto CROP = m_data.pWindow->clientGeometryCrop(); CROP.has_value() && CROP->width > 0 && CROP->height > 0) {
+            CRegion opaqueSurf = m_data.surface->m_current.opaque.copy().intersect(*CROP).translate(-CROP->pos());
             opaqueSurf.scale(TEX_BOX.size() / CROP->size());
-            return opaqueSurf.translate(m_data.pos + m_data.localPos - m_data.pMonitor->m_position).expand(-m_data.rounding);
+            return opaqueSurf.translate(TEX_BOX.pos()).expand(-LOGICAL_ROUND);
         }
     }
 
-    if (m_data.surface && m_data.surface->m_current.size == Vector2D{m_data.w, m_data.h}) {
-        CRegion    opaqueSurf = m_data.surface->m_current.opaque.copy().intersect(CBox{{}, {m_data.w, m_data.h}});
-        const auto texBox     = getTexBox();
-        opaqueSurf.scale(texBox.size() / Vector2D{m_data.w, m_data.h});
-        return opaqueSurf.translate(m_data.pos + m_data.localPos - m_data.pMonitor->m_position).expand(-m_data.rounding);
+    if (m_data.surface && m_data.surface->m_current.size.x > 0 && m_data.surface->m_current.size.y > 0) {
+        CRegion opaqueSurf = m_data.surface->m_current.opaque.copy().intersect(CBox{{}, m_data.surface->m_current.size});
+        opaqueSurf.scale(TEX_BOX.size() / m_data.surface->m_current.size);
+        return opaqueSurf.translate(TEX_BOX.pos()).expand(-LOGICAL_ROUND);
     }
 
-    return m_data.texture && m_data.texture->m_opaque ? boundingBox(ctx)->expand(-m_data.rounding) : CRegion{};
+    return m_data.texture && m_data.texture->m_opaque ? CRegion{TEX_BOX}.expand(-LOGICAL_ROUND) : CRegion{};
 }
 
 CRegion CSurfacePassElement::visibleRegion(Render::CRenderContext& ctx, bool& cancel) {

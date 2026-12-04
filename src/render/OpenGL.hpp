@@ -179,7 +179,12 @@ namespace Render::GL {
             Vector2D               primarySurfaceUVTopLeft     = Vector2D(-1, -1);
             Vector2D               primarySurfaceUVBottomRight = Vector2D(-1, -1);
 
-            SMotionBlurData        motionBlur;
+            SMotionBlurData           motionBlur;
+
+            bool                      liquidDirect         = false;
+            float                     liquidDirectStrength = 1.F;
+            SP<SLiquidMaskCache>      liquidMaskCache;
+            std::optional<SBlurShape> liquidDirectShape;
         };
 
         struct SBorderRenderData {
@@ -223,6 +228,7 @@ namespace Render::GL {
         bool                                      blendEnabled() const;
 
         void                                      disableScissor();
+        void                                      setRawScissor(int x, int y, int w, int h);
         void                                      scissor(CRenderContext& ctx, const CBox&, bool transform = true);
         void                                      scissor(CRenderContext& ctx, const pixman_box32*, bool transform = true);
         void                                      scissor(CRenderContext& ctx, const int x, const int y, const int w, const int h, bool transform = true);

@@ -51,6 +51,7 @@ namespace Render::GL {
         float                     sampleRadius(const CRenderContext& ctx) const override;
         void                      prepare(CRenderContext& ctx, const SBlurMaterialContext& context) override;
         void                      bindFinish(CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context) const override;
+        void                      bindFinishToUnit(CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context, int sdfTexUnit) const;
 
       private:
         CHyprOpenGLImpl& m_impl;

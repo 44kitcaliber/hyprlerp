@@ -424,42 +424,18 @@ void CHyprGLRenderer::preRender(PHLMONITOR pMonitor) {
     // Resource changes can invalidate the blur framebuffer, so resolve them before checking its state.
     (void)pMonitor->resources();
 
-    if (!*PBLURNEWOPTIMIZE || !pMonitor->m_blurFBDirty || !*PBLUR)
+    if (!*PBLURNEWOPTIMIZE || !pMonitor->m_blurFBDirty || !*PBLUR || blurProviderRequiresLiveBlur())
         return;
 
     if (!pMonitor->m_solitaryClient.expired())
         return;
-
-    auto windowShouldBeBlurred = [](PHLWINDOW pWindow) -> bool {
-        if (!pWindow || pWindow->m_ruleApplicator->noBlur().valueOrDefault())
-            return false;
-
-        if (pWindow->wlSurface()->small() && !pWindow->wlSurface()->m_fillIgnoreSmall)
-            return true;
-
-        const auto  PSURFACE   = pWindow->wlSurface()->resource();
-        const auto  PWORKSPACE = pWindow->m_workspace;
-        const float A          = pWindow->presentation().alphaValue(Desktop::View::WINDOW_ALPHA_FADE) * pWindow->presentation().alphaValue(Desktop::View::WINDOW_ALPHA_FULLSCREEN) *
-            pWindow->presentation().alphaValue(Desktop::View::WINDOW_ALPHA_LAYOUT) * pWindow->presentation().alphaValue(Desktop::View::WINDOW_ALPHA_ACTIVE) *
-            PWORKSPACE->m_alpha->value();
-
-        if (A < 1.F)
-            return true;
-
-        pixman_box32_t surfbox = {0, 0, PSURFACE->m_current.size.x, PSURFACE->m_current.size.y};
-        CRegion        inverseOpaque;
-        CRegion        opaqueRegion{PSURFACE->m_current.opaque};
-        inverseOpaque.set(opaqueRegion).invert(&surfbox).intersect(0, 0, PSURFACE->m_current.size.x, PSURFACE->m_current.size.y);
-        return !inverseOpaque.empty();
-    };
 
     bool hasWindows = false;
     for (const auto& w : Desktop::windowState()->windows()) {
         const auto& XRAY_RULE           = w->m_ruleApplicator->xray();
         const bool  XRAY                = XRAY_RULE.hasValue() ? XRAY_RULE.valueOrDefault() : *PBLURXRAY;
         const bool  ON_ACTIVE_WORKSPACE = w->m_workspace && (w->m_workspace == pMonitor->m_activeWorkspace || w->m_workspace == pMonitor->m_activeSpecialWorkspace);
-        if (!ON_ACTIVE_WORKSPACE || !w->mapped() || !w->acceptsInput() || !w->alphaNonZero() || ((w->isFloating() || w->onSpecialWorkspace()) && !XRAY) ||
-            !windowShouldBeBlurred(w))
+        if (!ON_ACTIVE_WORKSPACE || !w->mapped() || !w->acceptsInput() || !w->alphaNonZero() || ((w->isFloating() || w->onSpecialWorkspace()) && !XRAY) || !w->shouldBlur())
             continue;
 
         hasWindows = true;
@@ -467,16 +443,11 @@ void CHyprGLRenderer::preRender(PHLMONITOR pMonitor) {
     }
 
     if (!hasWindows) {
-        for (const auto& m : State::monitorState()->monitors()) {
-            for (const auto& layer : m->m_layerSurfaceLayers) {
-                if (std::ranges::any_of(layer, [](const auto& ls) { return ls->m_layerSurface && ls->m_ruleApplicator->xray().valueOrDefault() == 1; })) {
-                    hasWindows = true;
-                    break;
-                }
-            }
-
-            if (hasWindows)
+        for (const auto& layer : pMonitor->m_layerSurfaceLayers) {
+            if (std::ranges::any_of(layer, [](const auto& ls) { return ls->m_layerSurface && ls->m_ruleApplicator->xray().valueOrDefault() == 1; })) {
+                hasWindows = true;
                 break;
+            }
         }
     }
 

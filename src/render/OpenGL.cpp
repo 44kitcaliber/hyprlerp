@@ -62,6 +62,7 @@
 #include "Texture.hpp"
 #include "gl/GLFramebuffer.hpp"
 #include "gl/GLTexture.hpp"
+#include "gl/blur/Liquid.hpp"
 
 using namespace Hyprutils::OS;
 using namespace NColorManagement;
@@ -155,7 +156,7 @@ static int openRenderNode(int drmFd) {
 }
 
 static ShaderFeatureFlags globalFeatures(CRenderContext& ctx) {
-    return ctx.m_data.pMonitor && ctx.m_data.pMonitor->needsUnmodifiedCopy() && ctx.m_data.currentFB->getMirrorTexture() ? SH_FEAT_MIRROR : 0;
+    return ctx.m_data.pMonitor && ctx.m_data.pMonitor->needsUnmodifiedCopy() && ctx.m_data.currentFB->getMirrorTexture() ? SH_FEAT_MIRROR : SH_FEAT_UNKNOWN;
 }
 
 void CHyprOpenGLImpl::initEGL(bool gbm) {
@@ -1069,30 +1070,38 @@ void CHyprOpenGLImpl::disableScissor() {
     setCapStatus(GL_SCISSOR_TEST, false);
 }
 
+static CBox s_lastScissorBox = {};
+
+void CHyprOpenGLImpl::setRawScissor(int x, int y, int w, int h) {
+    const CBox box = {sc<double>(x), sc<double>(y), sc<double>(w), sc<double>(h)};
+    if (box != s_lastScissorBox) {
+        GLCALL(glScissor(x, y, w, h));
+        s_lastScissorBox = box;
+    }
+    setCapStatus(GL_SCISSOR_TEST, true);
+}
+
 void CHyprOpenGLImpl::scissor(CRenderContext& ctx, const CBox& originalBox, bool transform) {
     auto& m_renderData = ctx.m_data;
     RASSERT(m_renderData.pMonitor, "Tried to scissor without begin()!");
-
-    // only call glScissor if the box has changed
-    static CBox m_lastScissorBox = {};
 
     if (transform) {
         CBox       box = originalBox;
         const auto TR  = Math::wlTransformToHyprutils(Math::invertTransform(m_renderData.pMonitor->m_transform));
         box.transform(TR, m_renderData.pMonitor->m_transformedSize.x, m_renderData.pMonitor->m_transformedSize.y);
 
-        if (box != m_lastScissorBox) {
+        if (box != s_lastScissorBox) {
             GLCALL(glScissor(box.x, box.y, box.width, box.height));
-            m_lastScissorBox = box;
+            s_lastScissorBox = box;
         }
 
         setCapStatus(GL_SCISSOR_TEST, true);
         return;
     }
 
-    if (originalBox != m_lastScissorBox) {
+    if (originalBox != s_lastScissorBox) {
         GLCALL(glScissor(originalBox.x, originalBox.y, originalBox.width, originalBox.height));
-        m_lastScissorBox = originalBox;
+        s_lastScissorBox = originalBox;
     }
 
     setCapStatus(GL_SCISSOR_TEST, true);
@@ -1189,7 +1198,7 @@ void CHyprOpenGLImpl::renderRectWithDamageInternal(CRenderContext& ctx, const CB
 
     const auto& glMatrix = g_pHyprRenderer->projectBoxToTarget(ctx, newBox);
 
-    auto        shader = useShader(getShaderVariant(SH_FRAG_QUAD, (data.round > 0 ? SH_FEAT_ROUNDING : 0) | globalFeatures(ctx)));
+    auto        shader = useShader(getShaderVariant(SH_FRAG_QUAD, (data.round > 0 ? SH_FEAT_ROUNDING : SH_FEAT_UNKNOWN) | globalFeatures(ctx)));
     shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
 
     // premultiply the color as well as we don't work with straight alpha
@@ -1472,6 +1481,9 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
     if (data.discardActive)
         shaderFeatures |= SH_FEAT_DISCARD;
 
+    if (data.liquidDirect && (shaderFeatures & SH_FEAT_BLUR) && !(shaderFeatures & (SH_FEAT_BLUR_MATTE | SH_FEAT_BLUR_MASK | SH_FEAT_MOTION_BLUR)))
+        shaderFeatures |= SH_FEAT_LIQUID_FINISH;
+
     const bool EXPLICIT_SCENE = ctx.sceneResources() && ctx.sceneResources()->bufferDescription().has_value();
     const bool skipCM         = !*PENABLECM || !m_cmSupported           /* CM unsupported or disabled */
         || (!EXPLICIT_SCENE && ctx.m_data.pMonitor->doesNoShaderCM())   /* monitor-only optimization */
@@ -1529,7 +1541,8 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         shader->setUniformFloat4(SHADER_LIQUID_KEY, 0.F, 0.F, 0.F, 0.F);
 
     if (shaderFeatures & SH_FEAT_BLUR) {
-        const auto BLURUV = resolveBlurUV(newBox, data.blurredBG->m_size);
+        const auto BLUR_UV_REF = (shaderFeatures & SH_FEAT_LIQUID_FINISH) ? ctx.m_data.pMonitor->m_transformedSize : data.blurredBG->m_size;
+        const auto BLURUV      = resolveBlurUV(newBox, BLUR_UV_REF);
 
         shader->setUniformInt(SHADER_BLURRED_BG, 1);
         shader->setUniformFloat(SHADER_BLUR_ALPHA, data.blurA);
@@ -1538,6 +1551,16 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
 
         setActiveTexture(GL_TEXTURE0 + 1);
         data.blurredBG->bind();
+    }
+
+    if (shaderFeatures & SH_FEAT_LIQUID_FINISH) {
+        shader->setUniformFloat(SHADER_LIQUID_UV_SCALE, 1.0F);
+        SBlurContext bctx;
+        bctx.liquid          = true;
+        bctx.liquidMaskCache = data.liquidMaskCache;
+        bctx.shape           = data.liquidDirectShape;
+        const SBlurMaterialContext mctx{.blurContext = bctx, .outputDamage = ctx.m_data.damage, .strength = data.liquidDirectStrength};
+        CLiquidBlurMaterial(*this).bindFinishToUnit(ctx, shader, mctx, 2);
     }
 
     if (shaderFeatures & SH_FEAT_BLUR_MATTE) {
@@ -1864,17 +1887,29 @@ void CHyprOpenGLImpl::renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITex
 
     TRACY_GPU_ZONE("RenderTextureWithBlur");
 
-    static auto PPROPORTIONAL = CConfigValue<Config::INTEGER>("decoration:blur:proportional");
-    static auto PBLEND        = CConfigValue<Config::INTEGER>("render:use_shader_blur_blend");
-    const auto  NEEDS_STENCIL = data.discardMode != 0 && (!data.blockBlurOptimization || (data.discardMode & DISCARD_ALPHA));
-    const bool  SHADERBLEND   = *PBLEND || data.forceBlurBlend;
+    static auto PPROPORTIONAL      = CConfigValue<Config::INTEGER>("decoration:blur:proportional");
+    static auto PBLURIGNOREOPACITY = CConfigValue<Config::INTEGER>("decoration:blur:ignore_opacity");
+    static auto PBLEND             = CConfigValue<Config::INTEGER>("render:use_shader_blur_blend");
+    auto        PSURFACE           = Desktop::View::CWLSurface::fromResource(data.surface);
+    const bool  HAS_PROTO_BLUR_REG = PSURFACE && PSURFACE->m_hasBackgroundEffect && !PSURFACE->m_blurRegion.empty();
+    const auto  NEEDS_STENCIL      = data.discardMode != 0 && (!data.blockBlurOptimization || (data.discardMode & DISCARD_ALPHA));
+    // Use single-pass shader blur blending unless ext-background-effect-v1 clips blur separately.
+    const bool  SHADERBLEND        = *PBLEND || data.forceBlurBlend || (!HAS_PROTO_BLUR_REG && !data.blockBlurOptimization);
+    const float EFF_BLUR_ALPHA     = (*PBLURIGNOREOPACITY ? data.blurA : data.a * data.blurA) * data.overallA;
+    bool        wroteStencil       = false;
     if (!SHADERBLEND && data.blurredBG) {
 
         if (NEEDS_STENCIL) {
-            disableScissor(); // allow the entire window and stencil to render
+            CBox stencilBox = box;
+            ctx.m_data.renderModif.applyToBox(stencilBox);
+            stencilBox.expand(2.0).round();
+            if (data.damage && !data.damage->empty())
+                stencilBox = stencilBox.intersection(data.damage->copy().getExtents());
+            scissor(ctx, stencilBox, ctx.m_data.transformDamage);
             glStencilMask(0xFF);
             glClearStencil(0);
             glClear(GL_STENCIL_BUFFER_BIT);
+            wroteStencil = true;
 
             setCapStatus(GL_STENCIL_TEST, true);
 
@@ -1910,14 +1945,11 @@ void CHyprOpenGLImpl::renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITex
         }
 
         // stencil done. Render everything.
-        const CBox  monitorSpaceBox = box;
-
-        static auto PBLURIGNOREOPACITY = CConfigValue<Config::INTEGER>("decoration:blur:ignore_opacity");
+        const CBox monitorSpaceBox = box;
 
         // handle ext-background-effect-v1 blur region if specified
         CRegion blurClipRegion = data.clipRegion;
-        auto    PSURFACE       = Desktop::View::CWLSurface::fromResource(data.surface);
-        if (PSURFACE && PSURFACE->m_hasBackgroundEffect && !PSURFACE->m_blurRegion.empty()) {
+        if (HAS_PROTO_BLUR_REG) {
             CRegion protocolBlur = PSURFACE->m_blurRegion.copy();
             protocolBlur.intersect(CBox{0, 0, box.width, box.height});
             protocolBlur.scale(m_renderData.pMonitor->m_scale);
@@ -1936,7 +1968,7 @@ void CHyprOpenGLImpl::renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITex
         renderTextureInternal(ctx, data.blurredBG, box,
                               STextureRenderData{
                                   .damage         = data.damage,
-                                  .a              = (*PBLURIGNOREOPACITY ? data.blurA : data.a * data.blurA) * data.overallA,
+                                  .a              = EFF_BLUR_ALPHA,
                                   .round          = data.round,
                                   .roundingPower  = data.roundingPower,
                                   .roundingBox    = data.roundingBox,
@@ -1964,6 +1996,8 @@ void CHyprOpenGLImpl::renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITex
     renderTextureInternal(ctx, tex, box,
                           STextureRenderData{
                               .blur             = SHADERBLEND,
+                              .forceBlurBlend   = SHADERBLEND,
+                              .blurA            = EFF_BLUR_ALPHA,
                               .blurredBG        = data.blurredBG,
                               .blurAlphaMatte   = data.blurAlphaMatte,
                               .damage           = data.damage,
@@ -1989,8 +2023,16 @@ void CHyprOpenGLImpl::renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITex
                               .primarySurfaceUVBottomRight = ctx.m_data.primarySurfaceUVBottomRight,
                           });
 
-    GLFB(ctx.m_data.currentFB)->invalidate({GL_DEPTH_STENCIL_ATTACHMENT});
+    if (wroteStencil)
+        GLFB(ctx.m_data.currentFB)->invalidate({GL_DEPTH_STENCIL_ATTACHMENT});
     disableScissor();
+}
+
+static CRegion clippedDamage(const CRenderContext& ctx, const CBox& box) {
+    CRegion reg = ctx.m_data.damage.copy().intersect(box);
+    if (ctx.m_data.clipBox.width != 0 && ctx.m_data.clipBox.height != 0)
+        reg.intersect(ctx.m_data.clipBox);
+    return reg;
 }
 
 static SShaderVariant getDecoVariant(CRenderContext& ctx) {
@@ -2046,6 +2088,11 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
     float       round            = scaledRound + (scaledRound == 0 ? 0 : scaledBorderSize);
     const float scaledOuterRound = data.outerRound == -1 ? -1.f : (data.outerRound * modifScale);
 
+    CRegion borderRegion = clippedDamage(ctx, newBox);
+    borderRegion.subtract(innerBox.copy().expand(-scaledBorderSize - round));
+    if (borderRegion.empty())
+        return;
+
     const auto& glMatrix = g_pHyprRenderer->projectBoxToTarget(ctx, newBox);
 
     const auto  BLEND = m_blend;
@@ -2080,20 +2127,10 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
 
     glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
-    // calculate the border's region, which we need to render over. No need to run the shader on
-    // things outside there
-    CRegion borderRegion = ctx.m_data.damage.copy().intersect(newBox);
-    borderRegion.subtract(innerBox.copy().expand(-scaledBorderSize - round));
-
-    if (ctx.m_data.clipBox.width != 0 && ctx.m_data.clipBox.height != 0)
-        borderRegion.intersect(ctx.m_data.clipBox);
-
-    if (!borderRegion.empty()) {
-        borderRegion.forEachRect([this, &ctx](const auto& RECT) {
-            scissor(ctx, &RECT, ctx.m_data.transformDamage);
-            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-        });
-    }
+    borderRegion.forEachRect([this, &ctx](const auto& RECT) {
+        scissor(ctx, &RECT, ctx.m_data.transformDamage);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    });
 
     glBindVertexArray(0);
 
@@ -2132,6 +2169,11 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
     float       round            = scaledRound + (scaledRound == 0 ? 0 : scaledBorderSize);
     const float scaledOuterRound = data.outerRound == -1 ? -1.f : (data.outerRound * modifScale);
 
+    CRegion borderRegion = clippedDamage(ctx, newBox);
+    borderRegion.subtract(innerBox.copy().expand(-scaledBorderSize - round));
+    if (borderRegion.empty())
+        return;
+
     const auto& glMatrix = g_pHyprRenderer->projectBoxToTarget(ctx, newBox);
 
     const auto  BLEND = m_blend;
@@ -2169,20 +2211,10 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
 
     glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
-    // calculate the border's region, which we need to render over. No need to run the shader on
-    // things outside there
-    CRegion borderRegion = ctx.m_data.damage.copy().intersect(newBox);
-    borderRegion.subtract(innerBox.copy().expand(-scaledBorderSize - round));
-
-    if (ctx.m_data.clipBox.width != 0 && ctx.m_data.clipBox.height != 0)
-        borderRegion.intersect(ctx.m_data.clipBox);
-
-    if (!borderRegion.empty()) {
-        borderRegion.forEachRect([this, &ctx](const auto& RECT) {
-            scissor(ctx, &RECT, ctx.m_data.transformDamage);
-            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-        });
-    }
+    borderRegion.forEachRect([this, &ctx](const auto& RECT) {
+        scissor(ctx, &RECT, ctx.m_data.transformDamage);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    });
 
     glBindVertexArray(0);
     blend(BLEND);
@@ -2207,6 +2239,33 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
     CBox newBox = box;
     ctx.m_data.renderModif.applyToBox(newBox);
 
+    CRegion drawRegion = clippedDamage(ctx, newBox);
+
+    bool     hasCutout = false;
+    Vector2D cutoutTopLeft, cutoutBottomRight;
+    float    cutoutRadius = 0.F;
+    if (ctx.m_data.currentWindow) {
+        if (const auto PWINDOW = ctx.m_data.currentWindow.lock()) {
+            if (const auto WINDOWBOX = PWINDOW->surfaceLogicalBox(); WINDOWBOX.has_value()) {
+                CBox scaledWindowBox = WINDOWBOX.value();
+                scaledWindowBox.translate(presentation.workspaceOffset + presentation.floatingOffset);
+                scaledWindowBox.translate(-m_renderData.pMonitor->m_position);
+                scaledWindowBox.scale(m_renderData.pMonitor->m_scale).round();
+                m_renderData.renderModif.applyToBox(scaledWindowBox);
+
+                cutoutTopLeft     = scaledWindowBox.pos() - newBox.pos();
+                cutoutBottomRight = cutoutTopLeft + scaledWindowBox.size();
+                cutoutRadius      = std::max(0.F, sc<float>(PWINDOW->presentation().rounding() * m_renderData.pMonitor->m_scale));
+                cutoutRadius      = std::round(cutoutRadius * m_renderData.renderModif.combinedScale());
+                hasCutout         = true;
+
+                drawRegion.subtract(scaledWindowBox.copy().expand(-sc<int>(std::round(cutoutRadius))));
+            }
+        }
+    }
+    if (drawRegion.empty())
+        return;
+
     static auto PSHADOWPOWER = CConfigValue<Config::INTEGER>("decoration:shadow:render_power");
 
     const auto  SHADOWPOWER = std::clamp(sc<int>(*PSHADOWPOWER), 1, 4);
@@ -2217,7 +2276,7 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
 
     const auto TF      = m_renderData.currentFB->imageDescription()->value().transferFunction;
     const bool needsCM = TF != CM_TRANSFER_FUNCTION_EXT_LINEAR;
-    auto       shader  = useShader(getShaderVariant(SH_FRAG_SHADOW, (needsCM ? SH_FEAT_CM : 0) | globalFeatures(ctx), TF));
+    auto       shader  = useShader(getShaderVariant(SH_FRAG_SHADOW, (needsCM ? SH_FEAT_CM : SH_FEAT_UNKNOWN) | globalFeatures(ctx), TF));
 
     shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
 
@@ -2255,51 +2314,16 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
     shader->setUniformFloat(SHADER_ROUNDING_POWER, roundingPower);
     shader->setUniformFloat(SHADER_RANGE, scaledRange);
     shader->setUniformFloat(SHADER_SHADOW_POWER, SHADOWPOWER);
-    shader->setUniformFloat2(SHADER_WINDOW_TOP_LEFT, -1.F, -1.F);
-    shader->setUniformFloat2(SHADER_WINDOW_BOTTOM_RIGHT, -1.F, -1.F);
-    shader->setUniformFloat(SHADER_THICK, 0.F);
+    shader->setUniformFloat2(SHADER_WINDOW_TOP_LEFT, hasCutout ? sc<float>(cutoutTopLeft.x) : -1.F, hasCutout ? sc<float>(cutoutTopLeft.y) : -1.F);
+    shader->setUniformFloat2(SHADER_WINDOW_BOTTOM_RIGHT, hasCutout ? sc<float>(cutoutBottomRight.x) : -1.F, hasCutout ? sc<float>(cutoutBottomRight.y) : -1.F);
+    shader->setUniformFloat(SHADER_THICK, hasCutout ? cutoutRadius : 0.F);
 
     glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
-    CRegion drawRegion;
-
-    if (ctx.m_data.clipBox.width != 0 && ctx.m_data.clipBox.height != 0) {
-        drawRegion = {ctx.m_data.clipBox.x, ctx.m_data.clipBox.y, ctx.m_data.clipBox.width, ctx.m_data.clipBox.height};
-        drawRegion.intersect(ctx.m_data.damage);
-    } else
-        drawRegion = ctx.m_data.damage;
-
-    if (ctx.m_data.currentWindow) {
-        const auto PWINDOW = ctx.m_data.currentWindow.lock();
-        if (PWINDOW) {
-            if (const auto WINDOWBOX = PWINDOW->surfaceLogicalBox(); WINDOWBOX.has_value()) {
-                CBox scaledWindowBox = WINDOWBOX.value();
-
-                scaledWindowBox.translate(presentation.workspaceOffset + presentation.floatingOffset);
-                scaledWindowBox.translate(-m_renderData.pMonitor->m_position);
-                scaledWindowBox.scale(m_renderData.pMonitor->m_scale).round();
-                m_renderData.renderModif.applyToBox(scaledWindowBox);
-
-                const auto cutoutTopLeft     = scaledWindowBox.pos() - newBox.pos();
-                const auto cutoutBottomRight = cutoutTopLeft + scaledWindowBox.size();
-
-                float      cutoutRadius = std::max(0.F, sc<float>(PWINDOW->presentation().rounding() * m_renderData.pMonitor->m_scale));
-                cutoutRadius            = std::round(cutoutRadius * m_renderData.renderModif.combinedScale());
-
-                shader->setUniformFloat2(SHADER_WINDOW_TOP_LEFT, sc<float>(cutoutTopLeft.x), sc<float>(cutoutTopLeft.y));
-                shader->setUniformFloat2(SHADER_WINDOW_BOTTOM_RIGHT, sc<float>(cutoutBottomRight.x), sc<float>(cutoutBottomRight.y));
-                shader->setUniformFloat(SHADER_THICK, cutoutRadius);
-
-                drawRegion.subtract(scaledWindowBox.copy().expand(-sc<int>(std::round(cutoutRadius))));
-            }
-        }
-    }
-
-    if (!drawRegion.empty())
-        drawRegion.forEachRect([this, &ctx](const auto& RECT) {
-            scissor(ctx, &RECT, ctx.m_data.transformDamage);
-            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-        });
+    drawRegion.forEachRect([this, &ctx](const auto& RECT) {
+        scissor(ctx, &RECT, ctx.m_data.transformDamage);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    });
 
     glBindVertexArray(0);
 }
@@ -2321,6 +2345,10 @@ void CHyprOpenGLImpl::renderInnerGlow(CRenderContext& ctx, const CBox& box, int 
 
     CBox newBox = box;
     ctx.m_data.renderModif.applyToBox(newBox);
+
+    CRegion drawRegion = clippedDamage(ctx, newBox);
+    if (drawRegion.empty())
+        return;
 
     static auto PGLOWPOWER = CConfigValue<Config::INTEGER>("decoration:glow:render_power");
 
@@ -2366,22 +2394,10 @@ void CHyprOpenGLImpl::renderInnerGlow(CRenderContext& ctx, const CBox& box, int 
 
     glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
-    if (ctx.m_data.clipBox.width != 0 && ctx.m_data.clipBox.height != 0) {
-        CRegion damageClip{ctx.m_data.clipBox.x, ctx.m_data.clipBox.y, ctx.m_data.clipBox.width, ctx.m_data.clipBox.height};
-        damageClip.intersect(ctx.m_data.damage);
-
-        if (!damageClip.empty()) {
-            damageClip.forEachRect([this, &ctx](const auto& RECT) {
-                scissor(ctx, &RECT, ctx.m_data.transformDamage);
-                glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-            });
-        }
-    } else {
-        ctx.m_data.damage.forEachRect([this, &ctx](const auto& RECT) {
-            scissor(ctx, &RECT, ctx.m_data.transformDamage);
-            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-        });
-    }
+    drawRegion.forEachRect([this, &ctx](const auto& RECT) {
+        scissor(ctx, &RECT, ctx.m_data.transformDamage);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    });
 
     glBindVertexArray(0);
 }

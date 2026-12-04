@@ -289,7 +289,9 @@ void CLayerSurface::onUnmap() {
     m_lastCommitDamageBox.reset();
     m_commitDamageClip.reset();
     if (m_liquidMaskCache) {
-        m_liquidMaskCache->valid = false;
+        m_liquidMaskCache->valid      = false;
+        m_liquidMaskCache->fullDamage = true;
+        m_liquidMaskCache->pendingDamage.clear();
         m_liquidMaskCache->finalFB.reset();
     }
     if (m_layerSurface && m_layerSurface->m_surface)
@@ -326,12 +328,32 @@ void CLayerSurface::onUnmap() {
 namespace {
     constexpr double INPUT_DAMAGE_PAD = 96.0;
 
-    CBox unionBoxes(const CBox& a, const CBox& b) {
-        const double x1 = std::min(a.x, b.x);
-        const double y1 = std::min(a.y, b.y);
-        const double x2 = std::max(a.x + a.width, b.x + b.width);
-        const double y2 = std::max(a.y + a.height, b.y + b.height);
-        return {x1, y1, x2 - x1, y2 - y1};
+    void accumulateLiquidDamage(Render::SLiquidMaskCache& cache, const SSurfaceState& cur) {
+        if (cur.size.x <= 0 || cur.size.y <= 0 || cur.transform != WL_OUTPUT_TRANSFORM_NORMAL || cur.viewport.hasSource || cur.viewport.hasDestination || cur.scale <= 0) {
+            cache.fullDamage = true;
+            return;
+        }
+        if (cache.pendingSurfaceSize != cur.size) {
+            cache.fullDamage = true;
+            cache.pendingDamage.clear();
+            cache.pendingSurfaceSize = cur.size;
+            return;
+        }
+        if (cache.fullDamage)
+            return;
+
+        CRegion commitDmg = cur.damage;
+        if (!cur.bufferDamage.empty()) {
+            CRegion bufDmg = cur.bufferDamage.copy();
+            if (cur.scale != 1)
+                bufDmg.scale(1.0 / cur.scale);
+            commitDmg.add(bufDmg);
+        }
+        commitDmg.intersect(CBox{{}, cur.size});
+        if (commitDmg.empty())
+            cache.fullDamage = true;
+        else
+            cache.pendingDamage.add(commitDmg);
     }
 }
 
@@ -389,7 +411,16 @@ void CLayerSurface::onCommit() {
     if (!PMONITOR)
         return;
 
-    ++m_commitRevision;
+    if (m_layerSurface->m_surface) {
+        const auto nextRev = m_layerSurface->m_surface->commitSerial();
+        if (nextRev != m_commitRevision && m_liquidMaskCache)
+            accumulateLiquidDamage(*m_liquidMaskCache, m_layerSurface->m_surface->m_current);
+        m_commitRevision = nextRev;
+    } else {
+        ++m_commitRevision;
+        if (m_liquidMaskCache)
+            m_liquidMaskCache->fullDamage = true;
+    }
 
     if (m_layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND || m_layer == ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM)
         PMONITOR->m_blurFBDirty = true;

@@ -63,6 +63,7 @@
 #include "AsyncResourceGatherer.hpp"
 #include "ElementRenderer.hpp"
 #include "Framebuffer.hpp"
+#include "gl/GLFramebuffer.hpp"
 #include "OpenGL.hpp"
 #include "Texture.hpp"
 #include "./pass/PreBlurElement.hpp"
@@ -2261,17 +2262,27 @@ void IHyprRenderer::beginBackdropScope(CRenderContext& ctx, SP<SBackdropScope> s
             GL::CFramebufferBindingGuard bindings{backend};
             auto                         state = ctx.saveDrawState();
             CScopeGuard                  restoreBlend{[this, savedBlend] { blend(savedBlend); }};
-            bindFB(ctx, backdrop);
-
             CRegion copyDamage = scope->damage.copy();
             expandBlurDamage(copyDamage);
             copyDamage.intersect(CBox{{}, ctx.m_data.pMonitor->m_transformedSize});
 
-            ctx.m_data.damage             = copyDamage;
-            ctx.m_data.renderModif        = {};
-            ctx.m_data.useNearestNeighbor = true;
-            blend(false);
-            renderOffToMain(ctx, renderTarget);
+            const auto srcGL = dynamicPointerCast<GL::CGLFramebuffer>(renderTarget);
+            const auto dstGL = dynamicPointerCast<GL::CGLFramebuffer>(backdrop);
+            if (backend && srcGL && dstGL && srcGL->getFBID() != 0 && dstGL->getFBID() != 0 && srcGL->m_size == dstGL->m_size && srcGL->m_drmFormat == dstGL->m_drmFormat) {
+                backend->disableScissor();
+                backend->bindFramebuffer(GL_READ_FRAMEBUFFER, srcGL->getFBID());
+                backend->bindFramebuffer(GL_DRAW_FRAMEBUFFER, dstGL->getFBID());
+                copyDamage.forEachRect([](const auto& RECT) {
+                    glBlitFramebuffer(RECT.x1, RECT.y1, RECT.x2, RECT.y2, RECT.x1, RECT.y1, RECT.x2, RECT.y2, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                });
+            } else {
+                bindFB(ctx, backdrop);
+                ctx.m_data.damage             = copyDamage;
+                ctx.m_data.renderModif        = {};
+                ctx.m_data.useNearestNeighbor = true;
+                blend(false);
+                renderOffToMain(ctx, renderTarget);
+            }
         } else {
             static bool warned = false;
             if (!warned) {
@@ -3903,6 +3914,8 @@ void IHyprRenderer::renderFadeouts(CRenderContext& ctx, PHLMONITOR monitor, Desk
         data.blurShapeInvalid      = true;
         data.ignoreAlpha           = EFFECTS.textureBlur.ignoreAlpha;
         data.blockBlurOptimization = EFFECTS.textureBlur.blockBlurOptimization;
+        if (EFFECTS.clipBox)
+            data.clipRegion = CRegion{*EFFECTS.clipBox};
 
         addPassElement(ctx, makeUnique<CTexPassElement>(std::move(data)));
     }

@@ -74,6 +74,7 @@ using namespace Hyprutils::String;
 #include "../../render/Renderer.hpp"
 #include "../../render/OpenGL.hpp"
 #include "../../render/gl/blur/Liquid.hpp"
+#include "../../render/gl/blur/Kawase.hpp"
 #include "../../layout/space/Space.hpp"
 #include "../../layout/algorithm/Algorithm.hpp"
 #include "../../layout/algorithm/TiledAlgorithm.hpp"
@@ -2080,9 +2081,10 @@ static std::string reloadShaders(eHyprCtlOutputFormat format, std::string reques
 
 static std::string lerpLiquidStatsRequest(eHyprCtlOutputFormat format, std::string args) {
     const uint64_t builds = Render::GL::liquidMaskBuildCount();
+    const auto     kawase = Render::GL::kawaseCacheStats();
     if (format == FORMAT_JSON)
-        return std::format(R"({{"mask_builds":{},"blur_mask":true,"blur_v1":true}})", builds);
-    return std::format("mask_builds={}\nblur_mask=1\nblur_v1=1\n", builds);
+        return std::format(R"({{"mask_builds":{},"kawase_hits":{},"kawase_misses":{},"blur_mask":true,"blur_v1":true}})", builds, kawase.hits, kawase.misses);
+    return std::format("mask_builds={}\nkawase_hits={}\nkawase_misses={}\nblur_mask=1\nblur_v1=1\n", builds, kawase.hits, kawase.misses);
 }
 
 template <typename F>

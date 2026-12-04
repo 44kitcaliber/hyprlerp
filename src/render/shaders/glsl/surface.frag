@@ -12,6 +12,9 @@ uniform vec2      uvSize;
 uniform vec2      uvOffset;
 uniform sampler2D blurredBG;
 uniform float     blurAlpha;
+#if USE_LIQUID_FINISH
+#include "liquidEffect.glsl"
+#endif
 #endif
 #if USE_BLUR_MATTE
 uniform sampler2D blurAlphaMatte;
@@ -190,9 +193,6 @@ void main() {
     pixColor.rgb = pixColor.rgb * tint;
 #endif
 
-#if USE_ROUNDING && !USE_MOTION_BLUR
-    pixColor = rounding(pixColor, radius, roundingPower, topLeft, fullSize);
-#endif
 #if !USE_CM
     pixColor *= alpha;
 #endif
@@ -201,6 +201,14 @@ void main() {
     vec2 blurUV = gl_FragCoord.xy / vec2(textureSize(blurredBG, 0));
 #else
     vec2 blurUV = v_texcoord * uvSize + uvOffset;
+#endif
+#if USE_LIQUID_FINISH
+    float liquidScale = liquidUvScale > 0.0 ? liquidUvScale : 1.0;
+    vec2  liquidUV    = blurUV * liquidScale;
+    vec2  liquidDx    = dFdx(liquidUV);
+    vec2  liquidDy    = dFdy(liquidUV);
+    vec4  cachedLiquidCol = vec4(0.0);
+    bool  hasCachedLiquid = false;
 #endif
 #if USE_BLUR_MATTE
     float pixBlurAlphaMask = liquidKey.a > 0.0 ? blurAlphaMask * blurAlpha * keyCoverage : blurAlphaMask * blurAlpha;
@@ -230,11 +238,10 @@ void main() {
         discard;
 #endif
 #if USE_DISCARD
-    float pixBlurAlphaMask = liquidKey.a > 0.0 ? keyCoverage : (discardAlpha && pixColor.a <= discardAlphaValue ? 0.0 : 1.0);
+    float pixBlurAlphaMask = (liquidKey.a > 0.0 ? keyCoverage : (discardAlpha && pixColor.a <= discardAlphaValue ? 0.0 : 1.0)) * blurAlpha;
 #else
-    float pixBlurAlphaMask = liquidKey.a > 0.0 ? keyCoverage : 1.0;
+    float pixBlurAlphaMask = (liquidKey.a > 0.0 ? keyCoverage : 1.0) * blurAlpha;
 #endif
-    vec4  blurredPixColor = texture(blurredBG, blurUV);
 #if USE_BLUR_PROPORTIONAL
     float t               = 1.0 - pixColor.a;
     float blurredPixAlpha = 1.0 - t * t * t;
@@ -242,9 +249,21 @@ void main() {
     float blurredPixAlpha = 1.0;
 #endif
     float pixBlurBgAlpha  = (1.0 - pixColor.a) * pixBlurAlphaMask * blurredPixAlpha;
+#if USE_LIQUID_FINISH
+    if (pixBlurBgAlpha > 1e-4) {
+        cachedLiquidCol = liquidEffect(blurredBG, liquidUV, liquidDx, liquidDy);
+        hasCachedLiquid = true;
+        pixColor += cachedLiquidCol * pixBlurBgAlpha;
+    }
+#else
+    vec4  blurredPixColor = texture(blurredBG, blurUV);
     pixColor += blurredPixColor * pixBlurBgAlpha;
 #endif
 #endif
+#endif
+#endif
+#if USE_ROUNDING && !USE_MOTION_BLUR
+    pixColor = rounding(pixColor, radius, roundingPower, topLeft, fullSize);
 #endif
 
     fragColor = pixColor;
@@ -253,9 +272,6 @@ void main() {
     mirrorColor.rgb = mirrorColor.rgb * tint;
 #endif
 
-#if USE_ROUNDING && !USE_MOTION_BLUR
-    mirrorColor = rounding(mirrorColor, radius, roundingPower, topLeft, fullSize);
-#endif
 #if !USE_CM
     mirrorColor *= alpha;
 #endif
@@ -288,11 +304,10 @@ void main() {
     if (mirrorColor.a > 0.0 || keyCoverage > 0.0) {
 #endif
 #if USE_DISCARD
-        float mirrorBlurAlphaMask = liquidKey.a > 0.0 ? keyCoverage : (discardAlpha && mirrorColor.a <= discardAlphaValue ? 0.0 : 1.0);
+        float mirrorBlurAlphaMask = (liquidKey.a > 0.0 ? keyCoverage : (discardAlpha && mirrorColor.a <= discardAlphaValue ? 0.0 : 1.0)) * blurAlpha;
 #else
-        float mirrorBlurAlphaMask = liquidKey.a > 0.0 ? keyCoverage : 1.0;
+        float mirrorBlurAlphaMask = (liquidKey.a > 0.0 ? keyCoverage : 1.0) * blurAlpha;
 #endif
-        vec4  blurredMirrorColor = texture(blurredBG, blurUV);
 #if USE_BLUR_PROPORTIONAL
         float t                  = 1.0 - pixColor.a;
         float blurredMirrorAlpha = 1.0 - t * t * t;
@@ -300,13 +315,24 @@ void main() {
         float blurredMirrorAlpha = 1.0;
 #endif
         float mirrorBlurBgAlpha  = (1.0 - mirrorColor.a) * mirrorBlurAlphaMask * blurredMirrorAlpha;
+#if USE_LIQUID_FINISH
+        if (mirrorBlurBgAlpha > 1e-4) {
+            vec4 blurredMirrorColor = hasCachedLiquid ? cachedLiquidCol : liquidEffect(blurredBG, liquidUV, liquidDx, liquidDy);
+            mirrorColor += blurredMirrorColor * mirrorBlurBgAlpha;
+        }
+#else
+        vec4  blurredMirrorColor = texture(blurredBG, blurUV);
         mirrorColor += blurredMirrorColor * mirrorBlurBgAlpha;
+#endif
 #if USE_BLUR_ALPHA_MASK
     } else
         mirrorColor = vec4(0.0);
 #endif
 #endif
 #endif
+#endif
+#if USE_ROUNDING && !USE_MOTION_BLUR
+    mirrorColor = rounding(mirrorColor, radius, roundingPower, topLeft, fullSize);
 #endif
 
 #endif

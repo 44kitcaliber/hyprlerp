@@ -10,30 +10,31 @@
 #include "../helpers/cm/ColorManagement.hpp"
 
 namespace Render {
-    enum ePreparedFragmentShaderFeature : uint16_t {
+    enum ePreparedFragmentShaderFeature : uint32_t {
         SH_FEAT_UNKNOWN = 0, // all features just in case
 
-        SH_FEAT_RGBA              = (1 << 0),  // RGBA/RGBX texture sampling
-        SH_FEAT_DISCARD           = (1 << 1),  // RGBA/RGBX texture sampling
-        SH_FEAT_TINT              = (1 << 2),  // uniforms: tint; condition: applyTint
-        SH_FEAT_ROUNDING          = (1 << 3),  // uniforms: radius, roundingPower, topLeft, fullSize; condition: radius > 0
-        SH_FEAT_CM                = (1 << 4),  // uniforms: srcTFRange, dstTFRange, srcRefLuminance, convertMatrix; condition: !skipCM
-        SH_FEAT_TONEMAP           = (1 << 5),  // uniforms: maxLuminance, dstMaxLuminance, dstRefLuminance; condition: maxLuminance < dstMaxLuminance * 1.01
-        SH_FEAT_SDR_MOD           = (1 << 6),  // uniforms: sdrSaturation, sdrBrightnessMultiplier; condition: SDR <-> HDR && (sdrSaturation != 1 || sdrBrightnessMultiplier != 1)
-        SH_FEAT_BLUR              = (1 << 7),  // condition: render:use_shader_blur_blend
-        SH_FEAT_ICC               = (1 << 8),  //
-        SH_FEAT_MIRROR            = (1 << 9),  // condition: mirror or screenshare
-        SH_FEAT_MOTION_BLUR       = (1 << 10), // condition: decoration:motion_blur:enabled
-        SH_FEAT_BLUR_ALPHA_MASK   = (1 << 11), // condition: transformed-window shader blur blend
-        SH_FEAT_BLUR_MATTE        = (1 << 12), // condition: transformed-window blur matte
-        SH_FEAT_ALT_TONEMAP       = (1 << 13), // condition: tonemapMode == 3
-        SH_FEAT_BLUR_PROPORTIONAL = (1 << 14), // condition: decoration:blur:proportional
-        SH_FEAT_BLUR_MASK         = (1 << 15), // condition: blur_mask rule or mask mode
+        SH_FEAT_RGBA              = (1u << 0),  // RGBA/RGBX texture sampling
+        SH_FEAT_DISCARD           = (1u << 1),  // RGBA/RGBX texture sampling
+        SH_FEAT_TINT              = (1u << 2),  // uniforms: tint; condition: applyTint
+        SH_FEAT_ROUNDING          = (1u << 3),  // uniforms: radius, roundingPower, topLeft, fullSize; condition: radius > 0
+        SH_FEAT_CM                = (1u << 4),  // uniforms: srcTFRange, dstTFRange, srcRefLuminance, convertMatrix; condition: !skipCM
+        SH_FEAT_TONEMAP           = (1u << 5),  // uniforms: maxLuminance, dstMaxLuminance, dstRefLuminance; condition: maxLuminance < dstMaxLuminance * 1.01
+        SH_FEAT_SDR_MOD           = (1u << 6),  // uniforms: sdrSaturation, sdrBrightnessMultiplier; condition: SDR <-> HDR && (sdrSaturation != 1 || sdrBrightnessMultiplier != 1)
+        SH_FEAT_BLUR              = (1u << 7),  // condition: render:use_shader_blur_blend
+        SH_FEAT_ICC               = (1u << 8),  //
+        SH_FEAT_MIRROR            = (1u << 9),  // condition: mirror or screenshare
+        SH_FEAT_MOTION_BLUR       = (1u << 10), // condition: decoration:motion_blur:enabled
+        SH_FEAT_BLUR_ALPHA_MASK   = (1u << 11), // condition: transformed-window shader blur blend
+        SH_FEAT_BLUR_MATTE        = (1u << 12), // condition: transformed-window blur matte
+        SH_FEAT_ALT_TONEMAP       = (1u << 13), // condition: tonemapMode == 3
+        SH_FEAT_BLUR_PROPORTIONAL = (1u << 14), // condition: decoration:blur:proportional
+        SH_FEAT_BLUR_MASK         = (1u << 15), // condition: blur_mask rule or mask mode
+        SH_FEAT_LIQUID_FINISH     = (1u << 16), // condition: single-pass Liquid Glass directly in surface.frag
 
         // uniforms: targetPrimariesXYZ; condition: SH_FEAT_TONEMAP || SH_FEAT_SDR_MOD
     };
 
-    using ShaderFeatureFlags = uint16_t;
+    using ShaderFeatureFlags = uint32_t;
 
     constexpr NColorManagement::eTransferFunction SHADER_DEFAULT_TF = NColorManagement::CM_TRANSFER_FUNCTION_SRGB;
     struct SShaderVariant {

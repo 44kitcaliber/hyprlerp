@@ -97,7 +97,7 @@ vec3 hsl2rgb(vec3 col) {
 }
 
 vec4 blur1(vec2 v_texcoord, sampler2D tex, float radius, vec2 halfpixel, int passes, float vibrancy, float vibrancy_darkness) {
-    vec2 uv = v_texcoord * 2.0;
+    vec2 uv = v_texcoord;
 
     vec4 sum = texture(tex, uv) * 4.0;
     // Those pixels might go outside the rendered area and grab some gabage.
