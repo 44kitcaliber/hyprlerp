@@ -16,6 +16,7 @@
 #include "../../ipc/s2/S2.hpp"
 #include "../../managers/SeatManager.hpp"
 #include "../../managers/SessionLockManager.hpp"
+#include "../../managers/fullscreen/FullscreenController.hpp"
 #include "../../managers/input/InputManager.hpp"
 #include "../../managers/input/ShowDesktop.hpp"
 #include "../../output/Monitor.hpp"
@@ -40,6 +41,7 @@
 #include <cmath>
 #include <format>
 #include <functional>
+#include <numeric>
 #include <linux/input-event-codes.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
@@ -60,6 +62,42 @@ namespace {
     constexpr float  VISIBLE_EPS          = 0.002F;
     constexpr float  INPUT_EPS            = 0.05F;
     constexpr size_t TEXT_CACHE_LIMIT     = 64;
+
+    enum class eStackBucket : uint8_t {
+        OFF_WORKSPACE = 0,
+        TILED,
+        TILED_FOCUSED,
+        FLOATING,
+        FULLSCREEN,
+        OVER_FULLSCREEN,
+        PINNED,
+    };
+
+    eStackBucket cardStackBucket(const PHLWINDOW& w, const PHLWORKSPACE& ws, CMissionControl::eMode mode, bool hasFs, bool sharedStack, const PHLWINDOW& focused) {
+        if (!w || (mode == CMissionControl::eMode::EXPOSE && ws && w->m_workspace != ws))
+            return eStackBucket::OFF_WORKSPACE;
+
+        if (w->isFloating() && (w->m_state & Desktop::View::WINDOW_STATE_PINNED))
+            return eStackBucket::PINNED;
+
+        if (hasFs) {
+            const bool isWsFs = Fullscreen::controller()->isFullscreen(w) &&
+                !(w->isFloating() && Fullscreen::controller()->isFullscreen(w, Fullscreen::FSMODE_MAXIMIZED));
+            if (isWsFs)
+                return eStackBucket::FULLSCREEN;
+            if (w->isFloating() && w->shouldRenderOverFullscreen())
+                return eStackBucket::OVER_FULLSCREEN;
+            return w->isFloating() ? eStackBucket::FLOATING : eStackBucket::TILED;
+        }
+
+        if (sharedStack)
+            return eStackBucket::TILED_FOCUSED;
+
+        if (w->isFloating())
+            return eStackBucket::FLOATING;
+
+        return (w == focused) ? eStackBucket::TILED_FOCUSED : eStackBucket::TILED;
+    }
 
     const CHyprColor ACCENT_BLUE{0.08, 0.52, 1.0, 1.0};
     const CHyprColor ACCENT_HOVER{0.18, 0.56, 1.0, 1.0};
@@ -510,6 +548,7 @@ void CMissionControl::close(bool refocus) {
     m_pointerDown        = false;
     m_dragCard           = -1;
     m_hoveredCard        = -1;
+    m_keyboardNav        = false;
     m_hoveredSpace       = -1;
     m_hoveredAdd         = false;
 
@@ -602,10 +641,55 @@ CBox CMissionControl::addSpaceBox(const PHLMONITOR& monitor, double shelfOffsetY
     return {monitor->m_size.x - w, THUMB_TOP_MARGIN + shelfOffsetY, w + 6.0, THUMB_MAX_HEIGHT};
 }
 
+std::vector<size_t> CMissionControl::cardPaintOrder() const {
+    const size_t        n = m_cards.size();
+    std::vector<size_t> order(n);
+    std::iota(order.begin(), order.end(), size_t{0});
+    if (n <= 1)
+        return order;
+
+    const auto& allWindows  = Desktop::windowState()->windows();
+    const auto  ws          = m_workspace.lock();
+    const bool  hasFs       = ws && Fullscreen::controller()->hasFullscreen(ws);
+    const bool  sharedStack = ws && !hasFs && Desktop::CWindowState::tiledAboveFloating(allWindows, ws);
+    const auto  focused     = Desktop::focusState()->window();
+
+    struct SStackKey {
+        eStackBucket bucket = eStackBucket::OFF_WORKSPACE;
+        size_t       zRank  = 0;
+    };
+    std::vector<SStackKey> keys(n);
+
+    for (size_t i = 0; i < n; ++i) {
+        const auto w  = m_cards[i].window.lock();
+        const auto it = w ? std::ranges::find(allWindows, w) : allWindows.end();
+        keys[i]       = {
+            .bucket = cardStackBucket(w, ws, m_mode, hasFs, sharedStack, focused),
+            .zRank  = static_cast<size_t>(std::distance(allWindows.begin(), it)),
+        };
+    }
+
+    std::ranges::sort(order, [&keys](size_t a, size_t b) {
+        if (keys[a].bucket != keys[b].bucket)
+            return keys[a].bucket < keys[b].bucket;
+        if (keys[a].zRank != keys[b].zRank)
+            return keys[a].zRank < keys[b].zRank;
+        return a < b;
+    });
+    return order;
+}
+
 int CMissionControl::hitTestCard(const Vector2D& localPos, double progress) const {
-    for (int i = static_cast<int>(m_cards.size()) - 1; i >= 0; --i) {
-        if (cardCurrentBox(static_cast<size_t>(i), progress).containsPoint(localPos))
-            return i;
+    if (progress > 0.5) {
+        const int lifted = (m_hoveredCard >= 0) ? m_hoveredCard : (m_keyboardNav ? m_selectedCard : -1);
+        if (lifted >= 0 && lifted < static_cast<int>(m_cards.size()) && cardCurrentBox(static_cast<size_t>(lifted), progress).containsPoint(localPos))
+            return lifted;
+    }
+
+    const auto order = cardPaintOrder();
+    for (auto it = order.rbegin(); it != order.rend(); ++it) {
+        if (cardCurrentBox(*it, progress).containsPoint(localPos))
+            return static_cast<int>(*it);
     }
     return -1;
 }
@@ -845,14 +929,10 @@ void CMissionControl::activateCard(size_t idx) {
     if (win->isMinimized())
         win->setMinimized(false);
 
-    if (mon && win->m_workspace && win->m_workspace != mon->m_activeWorkspace)
+    if (mon && win->m_workspace && win->m_workspace != mon->m_activeWorkspace) {
         mon->changeWorkspace(win->m_workspace, false, true, false);
-
-    // Keep the activated card on top while animating home.
-    if (idx + 1 < m_cards.size())
-        std::rotate(m_cards.begin() + static_cast<std::ptrdiff_t>(idx),
-                    m_cards.begin() + static_cast<std::ptrdiff_t>(idx + 1),
-                    m_cards.end());
+        m_workspace = win->m_workspace;
+    }
 
     m_prevFocus = win;
     Desktop::windowState()->raise(win);
@@ -1265,11 +1345,13 @@ void CMissionControl::render(Render::CRenderContext& ctx, const PHLMONITOR& moni
         g_pHyprRenderer->addPassElement(ctx, makeUnique<CRectPassElement>(scrim));
     }
 
-    int topCard = -1;
-    for (size_t i = 0; i < m_cards.size(); ++i) {
+    const auto order      = cardPaintOrder();
+    const bool liftActive = p > 0.5;
+    int        topCard    = -1;
+    for (const size_t i : order) {
         if (m_dragging && m_dragCard == static_cast<int>(i))
             continue;
-        if (isCardHighlighted(i)) {
+        if (liftActive && isCardHighlighted(i)) {
             topCard = static_cast<int>(i);
             continue;
         }

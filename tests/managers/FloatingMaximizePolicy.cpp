@@ -10,6 +10,7 @@
 #include <layout/space/Space.hpp>
 #include <managers/fullscreen/FullscreenController.hpp>
 #include <managers/fullscreen/handler/FullscreenHandler.hpp>
+#include <managers/overview/MissionControl.hpp>
 #include <state/MonitorState.hpp>
 #undef protected
 #undef private
@@ -660,3 +661,24 @@ TEST_F(FloatingMaximizePolicyUnit, ExitingFullscreenToFloatingMaximizedRestoresT
     Desktop::layerState() = std::move(prevLayerState);
 }
 
+TEST_F(FloatingMaximizePolicyUnit, MissionControlCardPaintOrderMatchesCompositorStacking) {
+    auto wTiled     = makeWindow(false);
+    auto wFloatLow  = makeWindow(true);
+    auto wFloatHigh = makeWindow(true);
+
+    CMissionControl mc;
+    mc.m_workspace = m_workspace;
+    mc.m_mode      = CMissionControl::eMode::MISSION;
+
+    mc.m_cards.push_back({.window = wFloatHigh});
+    mc.m_cards.push_back({.window = wTiled});
+    mc.m_cards.push_back({.window = wFloatLow});
+
+    EXPECT_EQ(mc.cardPaintOrder(), (std::vector<size_t>{1, 2, 0}));
+
+    Desktop::windowState()->raise(wTiled);
+    EXPECT_EQ(mc.cardPaintOrder(), (std::vector<size_t>{2, 0, 1}));
+
+    wFloatLow->m_state |= WINDOW_STATE_PINNED;
+    EXPECT_EQ(mc.cardPaintOrder(), (std::vector<size_t>{0, 1, 2}));
+}
