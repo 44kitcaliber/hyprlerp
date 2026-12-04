@@ -411,9 +411,11 @@ void CLayerSurface::onCommit() {
     if (!PMONITOR)
         return;
 
+    bool bufferChanged = true;
     if (m_layerSurface->m_surface) {
         const auto nextRev = m_layerSurface->m_surface->commitSerial();
-        if (nextRev != m_commitRevision && m_liquidMaskCache)
+        bufferChanged      = nextRev != m_commitRevision;
+        if (bufferChanged && m_liquidMaskCache)
             accumulateLiquidDamage(*m_liquidMaskCache, m_layerSurface->m_surface->m_current);
         m_commitRevision = nextRev;
     } else {
@@ -439,7 +441,8 @@ void CLayerSurface::onCommit() {
     if (inputDamage) {
         const CBox damage     = m_lastCommitDamageBox ? unionBoxes(*m_lastCommitDamageBox, *inputDamage) : *inputDamage;
         m_commitDamageClip    = damage;
-        m_lastCommitDamageBox = inputDamage;
+        // Keep the union until a buffer commit arrives so an input-region shrink does not clip the next frame's clear.
+        m_lastCommitDamageBox = bufferChanged ? inputDamage : std::optional<CBox>{damage};
         g_pHyprRenderer->damageBox(damage);
     } else {
         m_commitDamageClip.reset();
