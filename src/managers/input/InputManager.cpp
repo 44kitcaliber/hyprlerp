@@ -203,6 +203,14 @@ void CInputManager::sendMotionEventsToFocused() {
     if (!Desktop::focusState()->surface() || isConstrained())
         return;
 
+    // During DnD the drag target must follow the pointer, not keyboard focus. Moving it to the
+    // keyboard-focused window (e.g. while an alt-tab switcher layer sits under the cursor) makes
+    // the target bounce between surfaces, and sources like GTK3 cannot serve the repeated offers.
+    if (PROTO::data->dndActive()) {
+        LOG(Log::DEBUG, "[input] sendMotionEventsToFocused: skipped during dnd");
+        return;
+    }
+
     const auto POINTERSURF = g_pSeatManager->m_state.pointerFocus.lock();
     if (POINTERSURF) {
         const auto POINTERHLSURF = Desktop::View::CWLSurface::fromResource(POINTERSURF);
@@ -245,9 +253,6 @@ void CInputManager::sendMotionEventsToFocused() {
             local   = childLocal;
         }
     }
-
-    if (PROTO::data->dndActive())
-        LOG(Log::DEBUG, "[input] sendMotionEventsToFocused during dnd");
 
     g_pSeatManager->setPointerFocus(surface, local);
 }
