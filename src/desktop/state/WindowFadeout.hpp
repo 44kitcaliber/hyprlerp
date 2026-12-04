@@ -11,6 +11,7 @@ namespace Desktop {
 
         void                          startSizeChange();
         void                          cancel();
+        void                          damageFadeoutBox();
 
         virtual PHLMONITORREF         monitor() const override;
         virtual eFadeoutPlane         plane() const override;
@@ -42,5 +43,6 @@ namespace Desktop {
 
         PHLWINDOWREF              m_window;
         bool                      m_cancelled = false;
+        std::optional<CBox>       m_lastDamageBox;
     };
 }

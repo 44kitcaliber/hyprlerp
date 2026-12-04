@@ -21,8 +21,12 @@ namespace Desktop {
         PHLMONITORREF     m_monitor;
         eFadeoutPlane     m_plane  = FADEOUT_PLANE_LAYER_TOP;
         int               m_zIndex = 0;
-        CBox              m_geometry;
-        PHLANIMVAR<float> m_alpha;
-        bool              m_marksBlurDirty = false;
+        CBox                m_geometry;
+        CBox                m_clipLocal; // logical bounds relative to m_geometry
+        std::optional<CBox> m_lastDamageBox;
+        PHLANIMVAR<float>   m_alpha;
+        bool                m_marksBlurDirty = false;
+        CBox                currentVisibleBox() const;
+        void                damageFadeoutBox();
     };
 }

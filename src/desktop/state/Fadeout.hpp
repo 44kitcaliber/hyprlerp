@@ -6,6 +6,7 @@
 #include "../../helpers/time/Time.hpp"
 #include "../../render/blur/Provider.hpp"
 
+#include <algorithm>
 #include <optional>
 
 namespace Render {
@@ -60,10 +61,19 @@ namespace Desktop {
         std::optional<bool>              blockBlurOptimization;
     };
 
+    inline CBox unionBoxes(const CBox& a, const CBox& b) {
+        const double x1 = std::min(a.x, b.x);
+        const double y1 = std::min(a.y, b.y);
+        const double x2 = std::max(a.x + a.width, b.x + b.width);
+        const double y2 = std::max(a.y + a.height, b.y + b.height);
+        return {x1, y1, x2 - x1, y2 - y1};
+    }
+
     struct SFadeoutRenderEffects {
         float                          dimAroundAlpha = 0.F;
         std::optional<SFadeoutPreBlur> preBlur;
         SFadeoutTextureBlur            textureBlur;
+        std::optional<CBox>            clipBox; // physical monitor-local clip for snapshot quads
     };
 
     class IFadeout : public virtual View::CGeometricAnimated {

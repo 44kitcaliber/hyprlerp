@@ -267,15 +267,18 @@ void CPopup::onUnmap() {
 
     m_lastSize = MAX_DAMAGE_SIZE;
 
-    const auto SNAPSHOT           = g_pHyprRenderer->makeSnapshotFB(m_self);
-    const auto WORKSPACE_SNAPSHOT = g_pHyprRenderer->makeSnapshotFB(m_self, Render::eSceneMode::WORKSPACE_WINDOWS);
-    const auto SOURCEALPHA        = m_alpha.get(POPUP_ALPHA_FADE)->value();
+    const auto POPUP_OUT_CFG = Config::animationTree()->getAnimationPropertyConfig("fadePopupsOut");
+    if (POPUP_OUT_CFG && POPUP_OUT_CFG->pValues->internalEnabled > 0) {
+        const auto SNAPSHOT           = g_pHyprRenderer->makeSnapshotFB(m_self);
+        const auto WORKSPACE_SNAPSHOT = g_pHyprRenderer->makeSnapshotFB(m_self, Render::eSceneMode::WORKSPACE_WINDOWS);
+        const auto SOURCEALPHA        = m_alpha.get(POPUP_ALPHA_FADE)->value();
 
-    m_alpha.get(POPUP_ALPHA_FADE)->setConfig(Config::animationTree()->getAnimationPropertyConfig("fadePopupsOut"));
-    m_alpha.get(POPUP_ALPHA_FADE)->setValueAndWarp(1.F);
-    *m_alpha.get(POPUP_ALPHA_FADE) = 0.F;
+        m_alpha.get(POPUP_ALPHA_FADE)->setConfig(POPUP_OUT_CFG);
+        m_alpha.get(POPUP_ALPHA_FADE)->setValueAndWarp(1.F);
+        *m_alpha.get(POPUP_ALPHA_FADE) = 0.F;
 
-    Desktop::fadingOutState()->add(CPopupFadeout::create(m_self.lock(), SNAPSHOT, SOURCEALPHA, WORKSPACE_SNAPSHOT));
+        Desktop::fadingOutState()->add(CPopupFadeout::create(m_self.lock(), SNAPSHOT, SOURCEALPHA, WORKSPACE_SNAPSHOT));
+    }
 
     m_mapped = false;
 

@@ -981,6 +981,9 @@ bool CWindow::shouldBlur() const {
 }
 
 bool CWindow::shouldBlur(const Render::SWindowRenderPresentation& presentation) const {
+    if (presentation.noBlur)
+        return false;
+
     static auto PBLUR = CConfigValue<Config::INTEGER>("decoration:blur:enabled");
     if (!*PBLUR)
         return false;

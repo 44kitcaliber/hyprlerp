@@ -29,6 +29,28 @@ static void damageFadeoutMonitor(PHLMONITORREF monitor) {
         g_pHyprRenderer->damageMonitor(MONITOR);
 }
 
+CBox CLayerFadeout::currentVisibleBox() const {
+    if (m_geometry.w <= 0.0 || m_geometry.h <= 0.0)
+        return {m_realPosition->value(), m_realSize->value()};
+
+    const Vector2D scale = {m_realSize->value().x / m_geometry.w, m_realSize->value().y / m_geometry.h};
+    return {m_realPosition->value().x + m_clipLocal.x * scale.x, m_realPosition->value().y + m_clipLocal.y * scale.y, m_clipLocal.w * scale.x, m_clipLocal.h * scale.y};
+}
+
+void CLayerFadeout::damageFadeoutBox() {
+    if (m_effects.dimAroundAlpha > 0.F || m_marksBlurDirty) {
+        damageFadeoutMonitor(m_monitor);
+        if (const auto MONITOR = m_monitor.lock(); MONITOR && m_marksBlurDirty)
+            MONITOR->m_blurFBDirty = true;
+        return;
+    }
+
+    const CBox curr = currentVisibleBox().expand(64.0);
+    const CBox box  = m_lastDamageBox ? unionBoxes(*m_lastDamageBox, curr) : curr;
+    m_lastDamageBox = curr;
+    g_pHyprRenderer->damageBox(box);
+}
+
 SP<CLayerFadeout> CLayerFadeout::create(PHLLS layer, SP<Render::IFramebuffer> snapshot, float sourceAlpha) {
     if (!layer || !snapshot)
         return nullptr;
@@ -41,7 +63,21 @@ SP<CLayerFadeout> CLayerFadeout::create(PHLLS layer, SP<Render::IFramebuffer> sn
     fadeout->m_monitor     = MONITOR;
     fadeout->m_framebuffer = snapshot;
     fadeout->m_geometry    = layer->m_geometry;
-    fadeout->m_zIndex      = layerZIndex(layer);
+    fadeout->m_clipLocal   = {{}, layer->m_geometry.size()};
+    if (layer->m_ruleApplicator->blurInputRegion().valueOrDefault() && layer->m_layerSurface && layer->m_layerSurface->m_surface &&
+        !layer->m_layerSurface->m_surface->m_current.inputIsInfinite && layer->m_layerSurface->m_surface->m_current.size.x > 0 &&
+        layer->m_layerSurface->m_surface->m_current.size.y > 0 && !layer->m_layerSurface->m_surface->m_current.input.empty()) {
+        const auto& surf = layer->m_layerSurface->m_surface->m_current;
+        CRegion     roi  = surf.input;
+        roi.expand(72.0);
+        roi.intersect(0, 0, surf.size.x, surf.size.y);
+        CBox ext = roi.getExtents();
+        if (ext.w >= 1.0 && ext.h >= 1.0) {
+            ext.scale({layer->m_geometry.w / surf.size.x, layer->m_geometry.h / surf.size.y});
+            fadeout->m_clipLocal = ext;
+        }
+    }
+    fadeout->m_zIndex = layerZIndex(layer);
     fadeout->m_source      = {
         .type          = eFadeoutSource::LAYER,
         .noScreenShare = layer->m_ruleApplicator->noScreenShare().valueOrDefault(),
@@ -85,11 +121,8 @@ SP<CLayerFadeout> CLayerFadeout::create(PHLLS layer, SP<Render::IFramebuffer> sn
 
     const WP<CLayerFadeout> WEAK   = fadeout;
     const auto              DAMAGE = [WEAK](auto) {
-        if (const auto FADEOUT = WEAK.lock(); FADEOUT) {
-            damageFadeoutMonitor(FADEOUT->m_monitor);
-            if (const auto MONITOR = FADEOUT->m_monitor.lock(); MONITOR && FADEOUT->m_marksBlurDirty)
-                MONITOR->m_blurFBDirty = true;
-        }
+        if (const auto FADEOUT = WEAK.lock(); FADEOUT)
+            FADEOUT->damageFadeoutBox();
     };
     fadeout->m_realPosition->setUpdateCallback(DAMAGE);
     fadeout->m_realSize->setUpdateCallback(DAMAGE);
@@ -144,6 +177,13 @@ SFadeoutRenderEffects CLayerFadeout::effects() const {
 
     if (effects.textureBlur.enabled)
         effects.textureBlur.alpha = std::sqrt(std::max(alpha(), 0.F));
+
+    if (const auto MONITOR = m_monitor.lock()) {
+        CBox clip = currentVisibleBox().translate(-MONITOR->m_position).scale(MONITOR->m_scale).round();
+        clip      = clip.intersection({{}, MONITOR->m_transformedSize});
+        if (clip.w >= 1.0 && clip.h >= 1.0)
+            effects.clipBox = clip;
+    }
 
     return effects;
 }

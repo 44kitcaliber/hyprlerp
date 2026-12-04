@@ -265,7 +265,6 @@ void CUnifiedWorkspaceSwipeGesture::update(double delta) {
         releaseOtherParticipants(nullptr);
         g_pHyprRenderer->damageMonitor(m_monitor.lock());
         setPreviewOffset(m_workspaceBegin, VERTANIMS ? Vector2D(0.0, SIGN * RUBBER * YDISTANCE) : Vector2D(SIGN * RUBBER * XDISTANCE, 0.0));
-        m_workspaceBegin->updateWindowDecos();
     };
 
     if (m_boundaryDelta != 0.0) {
@@ -306,7 +305,6 @@ void CUnifiedWorkspaceSwipeGesture::update(double delta) {
                 else
                     setPreviewOffset(m_workspaceBegin, Vector2D(((-m_delta) / SWIPEDISTANCE) * XDISTANCE, 0.0));
 
-                m_workspaceBegin->updateWindowDecos();
                 return;
             }
             m_delta = 0;
@@ -322,8 +320,6 @@ void CUnifiedWorkspaceSwipeGesture::update(double delta) {
             setPreviewOffset(PWORKSPACE, Vector2D(((-m_delta) / SWIPEDISTANCE) * XDISTANCE - XDISTANCE, 0.0));
             setPreviewOffset(m_workspaceBegin, Vector2D(((-m_delta) / SWIPEDISTANCE) * XDISTANCE, 0.0));
         }
-
-        PWORKSPACE->updateWindowDecos();
     } else {
         const auto PWORKSPACE = State::Workspace::state()->find(workspaceRight);
 
@@ -336,7 +332,6 @@ void CUnifiedWorkspaceSwipeGesture::update(double delta) {
                 else
                     setPreviewOffset(m_workspaceBegin, Vector2D(((-m_delta) / SWIPEDISTANCE) * XDISTANCE, 0.0));
 
-                m_workspaceBegin->updateWindowDecos();
                 return;
             }
             m_delta = 0;
@@ -352,13 +347,9 @@ void CUnifiedWorkspaceSwipeGesture::update(double delta) {
             setPreviewOffset(PWORKSPACE, Vector2D(((-m_delta) / SWIPEDISTANCE) * XDISTANCE + XDISTANCE, 0.0));
             setPreviewOffset(m_workspaceBegin, Vector2D(((-m_delta) / SWIPEDISTANCE) * XDISTANCE, 0.0));
         }
-
-        PWORKSPACE->updateWindowDecos();
     }
 
     g_pHyprRenderer->damageMonitor(m_monitor.lock());
-
-    m_workspaceBegin->updateWindowDecos();
 
     if (*PSWIPEFOREVER) {
         if (abs(m_delta) >= SWIPEDISTANCE) {

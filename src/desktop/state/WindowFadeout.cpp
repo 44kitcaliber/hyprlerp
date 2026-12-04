@@ -91,11 +91,27 @@ SP<CWindowFadeout> CWindowFadeout::createBase(PHLWINDOW window, SP<Render::IFram
     return fadeout;
 }
 
+void CWindowFadeout::damageFadeoutBox() {
+    if (m_effects.dimAroundAlpha > 0.F) {
+        damageFadeoutMonitor(m_monitor);
+        return;
+    }
+
+    const CBox curr = currentBox().expand(96.0);
+    const CBox box  = m_lastDamageBox ? unionBoxes(*m_lastDamageBox, curr) : curr;
+    m_lastDamageBox = curr;
+    g_pHyprRenderer->damageBox(box);
+}
+
 static void attachFadeoutDamageCallbacks(const SP<CWindowFadeout>& fadeout, PHLANIMVAR<Vector2D>& pos, PHLANIMVAR<Vector2D>& size, PHLANIMVAR<float>& alpha) {
     const WP<CWindowFadeout> WEAK = fadeout;
-    pos->setUpdateCallback([WEAK](auto) { damageWeakFadeout(WEAK); });
-    size->setUpdateCallback([WEAK](auto) { damageWeakFadeout(WEAK); });
-    alpha->setUpdateCallback([WEAK](auto) { damageWeakFadeout(WEAK); });
+    const auto               cb   = [WEAK](auto) {
+        if (const auto FADEOUT = WEAK.lock())
+            FADEOUT->damageFadeoutBox();
+    };
+    pos->setUpdateCallback(cb);
+    size->setUpdateCallback(cb);
+    alpha->setUpdateCallback(cb);
 }
 
 SP<CWindowFadeout> CWindowFadeout::create(PHLWINDOW window, SP<Render::IFramebuffer> snapshot, float sourceAlpha, SP<Render::IFramebuffer> workspaceSnapshot) {
@@ -267,7 +283,7 @@ SFadeoutRenderEffects CWindowFadeout::effects() const {
     if (m_blur && MONITOR) {
         effects.preBlur = SFadeoutPreBlur{
             .box           = currentBox().translate(-MONITOR->m_position).scale(MONITOR->m_scale).round(),
-            .round         = m_rounding,
+            .round         = sc<int>(std::lround(m_rounding * MONITOR->m_scale)),
             .roundingPower = m_roundingPower,
             .xray          = m_blurXray,
             .alpha         = std::sqrt(std::max(alpha(), 0.F)),

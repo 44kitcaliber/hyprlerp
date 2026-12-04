@@ -23,6 +23,7 @@ namespace Desktop {
         PHLWINDOWREF      m_windowOwner;
         PHLLSREF          m_layerOwner;
         int               m_zIndex = 0;
+        CBox              m_boundsGlobal;
         PHLANIMVAR<float> m_alpha;
     };
 }

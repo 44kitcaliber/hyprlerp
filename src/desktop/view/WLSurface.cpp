@@ -68,7 +68,7 @@ Vector2D CWLSurface::correctSmallVec() const {
 }
 
 Vector2D CWLSurface::correctSmallVecBuf() const {
-    if (!exists() || !small() || m_fillIgnoreSmall || !m_resource->m_current.texture)
+    if (!exists() || !small() || m_fillIgnoreSmall || !m_resource->m_current.texture || m_resource->m_current.viewport.hasDestination)
         return {};
 
     const auto SIZE = getViewporterCorrectedSize();
@@ -122,8 +122,12 @@ CRegion CWLSurface::computeDamage(const std::optional<CBox>& box) const {
     CRegion    damage = m_resource->m_current.accumulateBufferDamage();
     damage.transform(Math::wlTransformToHyprutils(m_resource->m_current.transform), BUFSIZE.x, BUFSIZE.y);
 
-    if (m_resource->m_current.viewport.hasSource)
-        damage.intersect(m_resource->m_current.viewport.source);
+    if (m_resource->m_current.viewport.hasSource) {
+        CBox src = m_resource->m_current.viewport.source;
+        src.scale(m_resource->m_current.scale);
+        damage.intersect(src);
+        damage.translate(-src.pos());
+    }
 
     damage.scale({BUFSIZE.x / SCALEDSRCSIZE.x, BUFSIZE.y / SCALEDSRCSIZE.y});
     damage.translate(CORRECTVEC);

@@ -964,7 +964,8 @@ void CMissionControl::renderCardHighlight(Render::CRenderContext& ctx, const PHL
     g_pHyprRenderer->addPassElement(ctx, makeUnique<CBorderPassElement>(border));
 
     const int fontPx    = std::max(10, static_cast<int>(std::lround(13.0 * monScale)));
-    const int maxTextPx = std::max(40, static_cast<int>(std::lround(borderPx.w - 36.0 * monScale)));
+    const int targetW   = static_cast<int>(std::lround(card.targetBox.w * monScale - 36.0 * monScale));
+    const int maxTextPx = std::max(40, ((targetW + 15) / 16) * 16);
     const auto titleTex = getCachedText(card.title, fontPx, CHyprColor(1.0, 1.0, 1.0, 0.96), maxTextPx);
     if (!titleTex)
         return;
@@ -1033,6 +1034,7 @@ void CMissionControl::renderWindowCard(Render::CRenderContext& ctx, const PHLMON
     pres.alpha          = (m_dragging && m_dragCard == static_cast<int>(idx)) ? 0.90F : 1.F;
     pres.fadeAlpha      = 1.F;
     pres.alphaVisible   = true;
+    pres.noBlur         = true;
 
     g_pHyprRenderer->renderWindow(ctx, w, monitor, pres, now, true, Render::RENDER_PASS_MAIN);
     for (const auto& wd : w->presentation().decorations()) {

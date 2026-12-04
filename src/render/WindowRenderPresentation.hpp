@@ -14,6 +14,7 @@ namespace Render {
         bool                      workspaceOffsetAnimating = false;
         bool                      alphaVisible             = true;
         bool                      workspaceScene           = false;
+        bool                      noBlur                   = false;
 
         bool                      operator==(const SWindowRenderPresentation&) const = default;
     };

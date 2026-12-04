@@ -46,6 +46,15 @@ SP<CPopupFadeout> CPopupFadeout::create(SP<CPopup> popup, SP<Render::IFramebuffe
     fadeout->m_framebuffer          = snapshot;
     fadeout->m_workspaceFramebuffer = workspaceSnapshot;
 
+    const auto COORDS = popup->coordsGlobal();
+    CBox       bounds = {COORDS, popup->size()};
+    if (popup->wlSurface() && popup->wlSurface()->resource()) {
+        CBox ext = popup->wlSurface()->resource()->extends();
+        if (ext.w > 0 && ext.h > 0)
+            bounds = unionBoxes(bounds, ext.translate(COORDS));
+    }
+    fadeout->m_boundsGlobal = bounds.expand(48.0);
+
     if (const auto WINDOW = popup->windowOwner(); WINDOW) {
         fadeout->m_windowOwner = WINDOW;
         fadeout->m_source      = {
@@ -79,7 +88,14 @@ SP<CPopupFadeout> CPopupFadeout::create(SP<CPopup> popup, SP<Render::IFramebuffe
     Animation::mgr()->createAnimation(ANIMCTX.size.from, fadeout->m_realSize, Config::animationTree()->getAnimationPropertyConfig("fadePopupsOut"), AVARDAMAGE_NONE);
     Animation::mgr()->createAnimation(sourceAlpha, fadeout->m_alpha, Config::animationTree()->getAnimationPropertyConfig("fadePopupsOut"), AVARDAMAGE_NONE);
     const WP<CPopupFadeout> WEAK = fadeout;
-    fadeout->m_alpha->setUpdateCallback([WEAK](auto) { damageWeakFadeout(WEAK); });
+    fadeout->m_alpha->setUpdateCallback([WEAK](auto) {
+        if (const auto FADEOUT = WEAK.lock()) {
+            if (FADEOUT->m_boundsGlobal.w >= 1.0 && FADEOUT->m_boundsGlobal.h >= 1.0)
+                g_pHyprRenderer->damageBox(FADEOUT->m_boundsGlobal);
+            else
+                damageFadeoutMonitor(FADEOUT->monitor());
+        }
+    });
     fadeout->m_alpha->setValueAndWarp(sourceAlpha);
     *fadeout->m_alpha = ANIMCTX.alpha.to;
 
@@ -116,6 +132,13 @@ SFadeoutRenderEffects CPopupFadeout::effects() const {
 
     if (effects.textureBlur.enabled)
         effects.textureBlur.alpha = std::sqrt(std::max(alpha(), 0.F));
+
+    if (const auto MONITOR = m_monitor.lock(); MONITOR && m_boundsGlobal.w >= 1.0 && m_boundsGlobal.h >= 1.0) {
+        CBox clip = m_boundsGlobal.copy().translate(-MONITOR->m_position).scale(MONITOR->m_scale).round();
+        clip      = clip.intersection({{}, MONITOR->m_transformedSize});
+        if (clip.w >= 1.0 && clip.h >= 1.0)
+            effects.clipBox = clip;
+    }
 
     return effects;
 }
