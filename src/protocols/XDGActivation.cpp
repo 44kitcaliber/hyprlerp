@@ -1,7 +1,10 @@
 #include "XDGActivation.hpp"
 #include "../managers/TokenManager.hpp"
 #include "../Compositor.hpp"
+#include "../desktop/state/FocusState.hpp"
 #include "../managers/SeatManager.hpp"
+#include "../output/Monitor.hpp"
+#include "../workspace/HLWorkspace.hpp"
 #include "core/Compositor.hpp"
 #include "core/Seat.hpp"
 #include <algorithm>
@@ -10,9 +13,9 @@ static constexpr const size_t               MAX_TOKENS_IN_CACHE   = 1024;
 static constexpr const size_t               MAX_TOKENS_PER_CLIENT = 16;
 static constexpr const std::chrono::seconds TOKEN_LIFETIME{30};
 
-CHyprlandActivationToken::CHyprlandActivationToken(wl_client* client, bool canActivate, uint64_t mintedInputGen) :
+CHyprlandActivationToken::CHyprlandActivationToken(wl_client* client, bool canActivate, uint64_t mintedInputGen, std::optional<State::Workspace::STarget> workspaceTarget) :
     m_token(g_pTokenManager->registerNewToken({}, TOKEN_LIFETIME)), m_canActivate(canActivate), m_client(client), m_expiresAt(std::chrono::steady_clock::now() + TOKEN_LIFETIME),
-    m_mintedInputGen(mintedInputGen) {
+    m_mintedInputGen(mintedInputGen), m_workspaceTarget(std::move(workspaceTarget)) {
     ;
 }
 
@@ -40,6 +43,10 @@ uint64_t CHyprlandActivationToken::mintedInputGen() const {
     return m_mintedInputGen;
 }
 
+const std::optional<State::Workspace::STarget>& CHyprlandActivationToken::workspaceTarget() const {
+    return m_workspaceTarget;
+}
+
 CXDGActivationToken::CXDGActivationToken(SP<CXdgActivationTokenV1> resource_) : m_resource(resource_) {
     if UNLIKELY (!resource_->resource())
         return;
@@ -57,16 +64,8 @@ CXDGActivationToken::CXDGActivationToken(SP<CXdgActivationTokenV1> resource_) : 
     });
 
     m_resource->setCommit([this](CXdgActivationTokenV1* r) {
-        auto rej = [this] {
-            // is this fucking correct? Or should we just never send done???
-            m_resource->sendDone("");
-        };
-
-        // TODO: should we send a protocol error of already_used here
-        // if it was used? the protocol spec doesn't say _when_ it should be sent...
         if UNLIKELY (m_committed) {
-            LOG(Log::WARN, "possible protocol error, two commits from one token, rejecting");
-            rej();
+            r->error(XDG_ACTIVATION_TOKEN_V1_ERROR_ALREADY_USED, "Activation token has already been committed");
             return;
         }
 
@@ -85,9 +84,18 @@ CXDGActivationToken::CXDGActivationToken(SP<CXdgActivationTokenV1> resource_) : 
                 canActivate = false;
         }
 
+        std::optional<State::Workspace::STarget> wsTarget;
+        if (Desktop::focusState()) {
+            if (const auto PMON = Desktop::focusState()->monitor()) {
+                const auto PWS = PMON->m_activeSpecialWorkspace ? PMON->m_activeSpecialWorkspace : PMON->m_activeWorkspace;
+                if (PWS)
+                    wsTarget = State::Workspace::STarget{.id = PWS->id(), .address = PWS->addressableName(), .displayName = PWS->displayName(), .type = PWS->type()};
+            }
+        }
+
         // send done with a new token
-        const auto& TOKEN =
-            PROTO::activation->m_sentTokens.emplace_back(makeUnique<CHyprlandActivationToken>(m_resource->client(), canActivate, g_pSeatManager->m_state.lastUserInputGen));
+        const auto& TOKEN = PROTO::activation->m_sentTokens.emplace_back(
+            makeUnique<CHyprlandActivationToken>(m_resource->client(), canActivate, g_pSeatManager->m_state.lastUserInputGen, std::move(wsTarget)));
 
         LOG(Log::DEBUG, "assigned new xdg-activation token {}", TOKEN->token());
 
@@ -125,15 +133,14 @@ void CXDGActivationProtocol::bindManager(wl_client* client, void* data, uint32_t
         const auto       EXPIRES_AT     = (*TOKEN)->expiresAt();
         const auto       MINTED_GEN     = (*TOKEN)->mintedInputGen();
         const wl_client* MINTING_CLIENT = (*TOKEN)->client();
+        const auto       WS_TARGET      = (*TOKEN)->workspaceTarget();
 
         // remove token. It's been now spent.
         m_sentTokens.erase(TOKEN);
 
-        SP<CWLSurfaceResource> surf    = CWLSurfaceResource::fromResource(surface);
-        const auto             PWINDOW = Desktop::viewState()->query().type(Desktop::View::VIEW_TYPE_WINDOW).surface(surf).runWindow();
-
-        if UNLIKELY (!PWINDOW) {
-            LOG(Log::WARN, "activate event for non-window or gone surface with token {}, ignoring", token);
+        SP<CWLSurfaceResource> surf = CWLSurfaceResource::fromResource(surface);
+        if UNLIKELY (!surf) {
+            LOG(Log::WARN, "activate event for gone surface with token {}, ignoring", token);
             return;
         }
 
@@ -146,11 +153,42 @@ void CXDGActivationProtocol::bindManager(wl_client* client, void* data, uint32_t
             canActivate = false;
         }
 
+        const auto PWINDOW = Desktop::viewState()->query().type(Desktop::View::VIEW_TYPE_WINDOW).surface(surf).runWindow();
+        if (!PWINDOW || !PWINDOW->mapped()) {
+            const auto NOW = std::chrono::steady_clock::now();
+            std::erase_if(m_pendingActivations, [&](const auto& p) { return p.surface.expired() || p.surface.lock() == surf || p.expiresAt < NOW; });
+            if (EXPIRES_AT >= NOW) {
+                m_pendingActivations.push_back(SPendingActivation{
+                    .surface         = surf,
+                    .canActivate     = canActivate,
+                    .expiresAt       = EXPIRES_AT,
+                    .workspaceTarget = WS_TARGET,
+                });
+            }
+            return;
+        }
+
         if (canActivate)
             PWINDOW->activate();
         else
             PWINDOW->markUrgent();
     });
+}
+
+std::optional<SPendingActivation> CXDGActivationProtocol::takePendingActivation(SP<CWLSurfaceResource> surface) {
+    const auto NOW = std::chrono::steady_clock::now();
+    std::erase_if(m_pendingActivations, [&](const auto& p) { return p.surface.expired() || p.expiresAt < NOW; });
+
+    if (!surface)
+        return std::nullopt;
+
+    const auto IT = std::ranges::find_if(m_pendingActivations, [&](const auto& p) { return p.surface.lock() == surface; });
+    if (IT == m_pendingActivations.end())
+        return std::nullopt;
+
+    auto out = std::move(*IT);
+    m_pendingActivations.erase(IT);
+    return out;
 }
 
 void CXDGActivationProtocol::cleanupTokens() {

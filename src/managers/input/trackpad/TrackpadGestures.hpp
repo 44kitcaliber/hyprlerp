@@ -31,6 +31,10 @@ class CTrackpadGestures {
         return m_activeGesture != nullptr;
     }
 
+    bool                             isPending() const {
+        return m_pendingCandidate;
+    }
+
     bool                             isHoldActive() const {
         return m_activeHold != nullptr;
     }
@@ -54,6 +58,9 @@ class CTrackpadGestures {
     Vector2D                      m_currentTotalDelta = {};
     SP<SGestureData>              m_activeGesture     = nullptr;
     bool                          m_gestureFindFailed = false;
+    bool                          m_pendingCandidate  = false;
+
+    bool                          hasCandidate(size_t fingers, bool pinch) const;
 
     SP<SGestureData>              m_activeHold        = nullptr;
     uint32_t                      m_holdStartTimeMs   = 0;

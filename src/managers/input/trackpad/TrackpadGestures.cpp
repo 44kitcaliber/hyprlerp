@@ -114,16 +114,39 @@ std::expected<void, std::string> CTrackpadGestures::removeGesture(size_t fingerC
     return {};
 }
 
+bool CTrackpadGestures::hasCandidate(size_t fingers, bool pinch) const {
+    static auto PDISABLEINHIBIT = CConfigValue<Config::INTEGER>("binds:disable_keybind_grabbing");
+    const auto  MODS            = g_pInputManager->getModsFromAllKBs();
+
+    for (const auto& g : m_gestures) {
+        const bool IS_PINCH_DIR = g->direction == TRACKPAD_GESTURE_DIR_PINCH || g->direction == TRACKPAD_GESTURE_DIR_PINCH_IN || g->direction == TRACKPAD_GESTURE_DIR_PINCH_OUT;
+        const bool IS_SWIPE_DIR = g->direction == TRACKPAD_GESTURE_DIR_SWIPE || g->direction == TRACKPAD_GESTURE_DIR_LEFT || g->direction == TRACKPAD_GESTURE_DIR_RIGHT ||
+            g->direction == TRACKPAD_GESTURE_DIR_UP || g->direction == TRACKPAD_GESTURE_DIR_DOWN || g->direction == TRACKPAD_GESTURE_DIR_VERTICAL ||
+            g->direction == TRACKPAD_GESTURE_DIR_HORIZONTAL;
+
+        if (pinch ? !IS_PINCH_DIR : !IS_SWIPE_DIR)
+            continue;
+        if (g->fingerCount != fingers)
+            continue;
+        if (g->modMask != MODS)
+            continue;
+        if (PROTO::shortcutsInhibit->isInhibited() && !*PDISABLEINHIBIT && !g->disableInhibit)
+            continue;
+        return true;
+    }
+
+    return false;
+}
+
 void CTrackpadGestures::gestureBegin(const IPointer::SSwipeBeginEvent& e) {
     if (m_activeGesture) {
         LOG(Log::ERR, "CTrackpadGestures::gestureBegin (swipe) but m_activeGesture is already present");
         return;
     }
 
-    m_gestureFindFailed = false;
     m_currentTotalDelta = {};
-
-    // nothing here. We need to wait for the first update to determine the delta.
+    m_pendingCandidate  = hasCandidate(e.fingers, false);
+    m_gestureFindFailed = !m_pendingCandidate;
 }
 
 void CTrackpadGestures::gestureUpdate(const IPointer::SSwipeUpdateEvent& e) {
@@ -172,6 +195,7 @@ void CTrackpadGestures::gestureUpdate(const IPointer::SSwipeUpdateEvent& e) {
             break;
         }
 
+        m_pendingCandidate = false;
         if (!m_activeGesture) {
             m_gestureFindFailed = true;
             return;
@@ -182,6 +206,8 @@ void CTrackpadGestures::gestureUpdate(const IPointer::SSwipeUpdateEvent& e) {
 }
 
 void CTrackpadGestures::gestureEnd(const IPointer::SSwipeEndEvent& e) {
+    m_pendingCandidate  = false;
+    m_gestureFindFailed = false;
     if (!m_activeGesture)
         return;
 
@@ -196,9 +222,8 @@ void CTrackpadGestures::gestureBegin(const IPointer::SPinchBeginEvent& e) {
         return;
     }
 
-    m_gestureFindFailed = false;
-
-    // nothing here. We need to wait for the first update to determine the delta.
+    m_pendingCandidate  = hasCandidate(e.fingers, true);
+    m_gestureFindFailed = !m_pendingCandidate;
 }
 
 void CTrackpadGestures::gestureUpdate(const IPointer::SPinchUpdateEvent& e) {
@@ -240,6 +265,7 @@ void CTrackpadGestures::gestureUpdate(const IPointer::SPinchUpdateEvent& e) {
             break;
         }
 
+        m_pendingCandidate = false;
         if (!m_activeGesture) {
             m_gestureFindFailed = true;
             return;
@@ -250,6 +276,8 @@ void CTrackpadGestures::gestureUpdate(const IPointer::SPinchUpdateEvent& e) {
 }
 
 void CTrackpadGestures::gestureEnd(const IPointer::SPinchEndEvent& e) {
+    m_pendingCandidate  = false;
+    m_gestureFindFailed = false;
     if (!m_activeGesture)
         return;
 

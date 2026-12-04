@@ -2448,10 +2448,19 @@ void CInputManager::onSwipeBegin(IPointer::SSwipeBeginEvent e) {
     if (info.cancelled)
         return;
 
+    m_pendingSwipeBegin.reset();
+    m_pendingSwipeDelta = {};
+
     g_pTrackpadGestures->gestureBegin(e);
 
     if (g_pTrackpadGestures->isActive()) {
         m_swipeSentToClient = false;
+        return;
+    }
+
+    if (g_pTrackpadGestures->isPending()) {
+        m_swipeSentToClient = false;
+        m_pendingSwipeBegin = e;
         return;
     }
 
@@ -2468,10 +2477,26 @@ void CInputManager::onSwipeUpdate(IPointer::SSwipeUpdateEvent e) {
     g_pTrackpadGestures->gestureUpdate(e);
 
     if (g_pTrackpadGestures->isActive()) {
+        m_pendingSwipeBegin.reset();
+        m_pendingSwipeDelta = {};
         if (m_swipeSentToClient) {
             m_swipeSentToClient = false;
             PROTO::pointerGestures->swipeEnd(e.timeMs, true);
         }
+        return;
+    }
+
+    if (g_pTrackpadGestures->isPending()) {
+        m_pendingSwipeDelta += e.delta;
+        return;
+    }
+
+    if (m_pendingSwipeBegin) {
+        PROTO::pointerGestures->swipeBegin(m_pendingSwipeBegin->timeMs, m_pendingSwipeBegin->fingers);
+        PROTO::pointerGestures->swipeUpdate(e.timeMs, m_pendingSwipeDelta + e.delta);
+        m_swipeSentToClient = true;
+        m_pendingSwipeBegin.reset();
+        m_pendingSwipeDelta = {};
         return;
     }
 
@@ -2485,6 +2510,8 @@ void CInputManager::onSwipeEnd(IPointer::SSwipeEndEvent e) {
     if (info.cancelled)
         return;
 
+    m_pendingSwipeBegin.reset();
+    m_pendingSwipeDelta = {};
     g_pTrackpadGestures->gestureEnd(e);
 
     if (m_swipeSentToClient) {
@@ -2499,10 +2526,19 @@ void CInputManager::onPinchBegin(IPointer::SPinchBeginEvent e) {
     if (info.cancelled)
         return;
 
+    m_pendingPinchBegin.reset();
+    m_pendingPinchDelta = {};
+
     g_pTrackpadGestures->gestureBegin(e);
 
     if (g_pTrackpadGestures->isActive()) {
         m_pinchSentToClient = false;
+        return;
+    }
+
+    if (g_pTrackpadGestures->isPending()) {
+        m_pinchSentToClient = false;
+        m_pendingPinchBegin = e;
         return;
     }
 
@@ -2519,10 +2555,26 @@ void CInputManager::onPinchUpdate(IPointer::SPinchUpdateEvent e) {
     g_pTrackpadGestures->gestureUpdate(e);
 
     if (g_pTrackpadGestures->isActive()) {
+        m_pendingPinchBegin.reset();
+        m_pendingPinchDelta = {};
         if (m_pinchSentToClient) {
             m_pinchSentToClient = false;
             PROTO::pointerGestures->pinchEnd(e.timeMs, true);
         }
+        return;
+    }
+
+    if (g_pTrackpadGestures->isPending()) {
+        m_pendingPinchDelta += e.delta;
+        return;
+    }
+
+    if (m_pendingPinchBegin) {
+        PROTO::pointerGestures->pinchBegin(m_pendingPinchBegin->timeMs, m_pendingPinchBegin->fingers);
+        PROTO::pointerGestures->pinchUpdate(e.timeMs, m_pendingPinchDelta + e.delta, e.scale, e.rotation);
+        m_pinchSentToClient = true;
+        m_pendingPinchBegin.reset();
+        m_pendingPinchDelta = {};
         return;
     }
 
@@ -2536,6 +2588,8 @@ void CInputManager::onPinchEnd(IPointer::SPinchEndEvent e) {
     if (info.cancelled)
         return;
 
+    m_pendingPinchBegin.reset();
+    m_pendingPinchDelta = {};
     g_pTrackpadGestures->gestureEnd(e);
 
     if (m_pinchSentToClient) {

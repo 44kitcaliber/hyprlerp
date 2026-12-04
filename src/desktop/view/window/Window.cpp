@@ -57,6 +57,7 @@
 #include "../../../protocols/ContentType.hpp"
 #include "../../../protocols/LayerShell.hpp"
 #include "../../../protocols/SessionManagement.hpp"
+#include "../../../protocols/XDGActivation.hpp"
 #include "../../../helpers/Color.hpp"
 #include "../../../helpers/math/Expression.hpp"
 #include "../../../render/Framebuffer.hpp"
@@ -1610,6 +1611,18 @@ void CWindow::mapWindow() {
                 }
             }
         }
+    }
+
+    if (const auto PENDING_ACT = PROTO::activation ? PROTO::activation->takePendingActivation(wlSurface()->resource()) : std::nullopt) {
+        if (PENDING_ACT->workspaceTarget && !requestedWorkspaceTarget && requestedWorkspace.empty()) {
+            const auto& TARGET = *PENDING_ACT->workspaceTarget;
+            if (State::Workspace::state()->find(TARGET) != m_workspace) {
+                requestedWorkspaceTarget = TARGET;
+                workspaceSilent          = true;
+            }
+        }
+        if (!PENDING_ACT->canActivate)
+            markUrgent();
     }
 
     if (g_pInputManager->m_lastFocusOnLS) // waybar fix

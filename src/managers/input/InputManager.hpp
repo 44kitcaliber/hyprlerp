@@ -311,9 +311,13 @@ class CInputManager {
     std::unordered_set<uint32_t> m_dpmsSwallowedKeys;
 
     // track whether the current touchpad swipe/pinch/hold is being forwarded to the focused client
-    bool m_swipeSentToClient = false;
-    bool m_pinchSentToClient = false;
-    bool m_holdSentToClient  = false;
+    bool                                     m_swipeSentToClient = false;
+    bool                                     m_pinchSentToClient = false;
+    bool                                     m_holdSentToClient  = false;
+    std::optional<IPointer::SSwipeBeginEvent> m_pendingSwipeBegin;
+    Vector2D                                 m_pendingSwipeDelta;
+    std::optional<IPointer::SPinchBeginEvent> m_pendingPinchBegin;
+    Vector2D                                 m_pendingPinchDelta;
 
     // idle inhibitors
     struct SIdleInhibitor {
