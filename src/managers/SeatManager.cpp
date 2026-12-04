@@ -353,10 +353,7 @@ void CSeatManager::sendKeyboardMods(uint32_t depressed, uint32_t latched, uint32
 void CSeatManager::setPointerFocus(SP<CWLSurfaceResource> surf, const Vector2D& local) {
     const bool dndActive = PROTO::data && PROTO::data->dndActive();
 
-    if (m_state.pointerFocus == surf)
-        return;
-
-    if (dndActive && surf) {
+    if (dndActive && (surf || !m_state.pointerFocus)) {
         if (m_state.dndPointerFocus == surf)
             return;
         LOG(Log::DEBUG, "[seatmgr] Refusing pointer focus during an active dnd, but setting dndPointerFocus");
@@ -364,6 +361,9 @@ void CSeatManager::setPointerFocus(SP<CWLSurfaceResource> surf, const Vector2D& 
         m_events.dndPointerFocusChange.emit();
         return;
     }
+
+    if (m_state.pointerFocus == surf)
+        return;
 
     if (!g_pInputManager->anyHidHasCap(HID_INPUT_CAPABILITY_POINTER)) {
         LOG(Log::ERR, "BUG THIS: setPointerFocus without a valid pointer input");

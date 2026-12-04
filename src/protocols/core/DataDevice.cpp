@@ -812,7 +812,13 @@ void CWLDataDeviceProtocol::updateDrag() {
     m_dnd.focusedDevice->sendDataOffer(offer);
     if (const auto WL = offer->getWayland(); WL)
         WL->sendData();
-    m_dnd.focusedDevice->sendEnter(wl_display_next_serial(g_pCompositor->m_wlDisplay), surface, surface->m_current.size / 2.F, offer);
+
+    Vector2D enterLocal = surface->m_current.size / 2.F;
+    if (const auto ORIGIN = dndSurfaceOrigin(surface); ORIGIN.has_value()) {
+        const auto POS = m_dnd.touchPos.value_or(g_pInputManager->getMouseCoordsInternal());
+        enterLocal     = POS - *ORIGIN;
+    }
+    m_dnd.focusedDevice->sendEnter(wl_display_next_serial(g_pCompositor->m_wlDisplay), surface, enterLocal, offer);
 }
 
 void CWLDataDeviceProtocol::cleanupDndState() {
