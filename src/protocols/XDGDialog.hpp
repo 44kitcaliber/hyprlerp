@@ -20,6 +20,8 @@ class CXDGDialogV1Resource {
     WP<CXDGToplevelResource> m_toplevel;
 
     void                     updateWindow();
+
+    friend class CXDGDialogProtocol;
 };
 
 class CXDGWmDialogManagerResource {

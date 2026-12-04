@@ -56,10 +56,16 @@ CXDGWmDialogManagerResource::CXDGWmDialogManagerResource(SP<CXdgWmDialogV1> reso
             return;
         }
 
+        if (!tl->m_dialog.expired()) {
+            r->error(XDG_WM_DIALOG_V1_ERROR_ALREADY_USED, "Toplevel already has an xdg_dialog_v1");
+            return;
+        }
+
         const auto RESOURCE = PROTO::xdgDialog->m_dialogs.emplace_back(makeShared<CXDGDialogV1Resource>(makeShared<CXdgDialogV1>(r->client(), r->version(), id), tl));
 
         if UNLIKELY (!RESOURCE->good()) {
             r->noMemory();
+            PROTO::xdgDialog->m_dialogs.pop_back();
             return;
         }
 
@@ -89,5 +95,13 @@ void CXDGDialogProtocol::destroyResource(CXDGWmDialogManagerResource* res) {
 }
 
 void CXDGDialogProtocol::destroyResource(CXDGDialogV1Resource* res) {
+    if (res) {
+        const bool WAS_MODAL = res->modal;
+        res->modal           = false;
+        if (const auto TL = res->m_toplevel.lock(); TL && TL->m_dialog.lock().get() == res)
+            TL->m_dialog.reset();
+        if (WAS_MODAL)
+            res->updateWindow();
+    }
     std::erase_if(m_dialogs, [&](const auto& other) { return other.get() == res; });
 }

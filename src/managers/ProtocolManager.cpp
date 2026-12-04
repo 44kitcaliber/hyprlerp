@@ -342,6 +342,7 @@ CProtocolManager::~CProtocolManager() {
     PROTO::xdgForeignImporter.reset();
     PROTO::commitTiming.reset();
     PROTO::imageCaptureSource.reset();
+    PROTO::imageCopyCapture.reset();
     PROTO::backgroundEffect.reset();
     PROTO::lerpBlur.reset();
     PROTO::sessionManagement.reset();
@@ -398,7 +399,10 @@ bool CProtocolManager::isGlobalPrivileged(const wl_global* global) {
 		PROTO::xdgTag->getGlobal(),
 		PROTO::xdgBell->getGlobal(),
         PROTO::fifo->getGlobal(),
-        PROTO::commitTiming->getGlobal(),
+        PROTO::commitTiming ? PROTO::commitTiming->getGlobal() : nullptr,
+        PROTO::xdgOutput ? PROTO::xdgOutput->getGlobal() : nullptr,
+        PROTO::contentType ? PROTO::contentType->getGlobal() : nullptr,
+        PROTO::pointerWarp ? PROTO::pointerWarp->getGlobal() : nullptr,
         PROTO::xdgForeignExporter->getGlobal(),
         PROTO::xdgForeignImporter->getGlobal(),
         PROTO::backgroundEffect->getGlobal(),

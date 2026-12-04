@@ -910,7 +910,12 @@ CXDGWMBase::CXDGWMBase(SP<CXdgWmBase> resource_) : m_resource(resource_) {
         LOG(Log::DEBUG, "New xdg_surface at {:x}", (uintptr_t)RESOURCE.get());
     });
 
-    m_resource->setPong([this](CXdgWmBase* r, uint32_t serial) { m_events.pong.emit(); });
+    m_resource->setPong([this](CXdgWmBase* r, uint32_t serial) {
+        if (m_pendingPingSerial && serial != *m_pendingPingSerial)
+            return;
+        m_pendingPingSerial.reset();
+        m_events.pong.emit();
+    });
 }
 
 bool CXDGWMBase::good() {
@@ -922,7 +927,10 @@ wl_client* CXDGWMBase::client() {
 }
 
 void CXDGWMBase::ping() {
-    m_resource->sendPing(1337);
+    if (++m_lastPingSerial == 0)
+        ++m_lastPingSerial;
+    m_pendingPingSerial = m_lastPingSerial;
+    m_resource->sendPing(m_lastPingSerial);
 }
 
 CXDGShellProtocol::CXDGShellProtocol(const wl_interface* iface, const int& ver, const std::string& name) : IWaylandProtocol(iface, ver, name) {

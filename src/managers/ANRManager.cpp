@@ -170,7 +170,7 @@ bool CANRManager::isNotResponding(PHLWINDOW pWindow) {
 
 bool CANRManager::isNotResponding(SP<CANRManager::SANRData> data) {
     static auto PANRTHRESHOLD = CConfigValue<Config::INTEGER>("misc:anr_missed_pings");
-    return data->missedResponses > *PANRTHRESHOLD;
+    return data->missedResponses >= *PANRTHRESHOLD;
 }
 
 SP<CANRManager::SANRData> CANRManager::dataFor(PHLWINDOW pWindow) {

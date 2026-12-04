@@ -71,7 +71,8 @@ class CInputMethodV2 {
 
     WP<CInputMethodV2>                          m_self;
 
-    bool                                        m_active = false;
+    bool                                        m_active     = false;
+    uint32_t                                    m_doneSerial = 0;
 
     CBox                                        m_inputRectangle;
 

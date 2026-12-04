@@ -98,7 +98,7 @@ CInputMethodPopupV2::CInputMethodPopupV2(SP<CZwpInputPopupSurfaceV2> resource_, 
         m_listeners.commitSurface.reset();
 
         if (Desktop::focusState()->surface() == m_surface)
-            Desktop::focusState()->surface().reset();
+            Desktop::focusState()->rawSurfaceFocus(nullptr);
 
         m_surface.reset();
     });
@@ -179,6 +179,10 @@ CInputMethodV2::CInputMethodV2(SP<CZwpInputMethodV2> resource_) : m_resource(res
     });
 
     m_resource->setCommit([this](CZwpInputMethodV2* r, uint32_t serial) {
+        if (serial != m_doneSerial) {
+            m_pending.reset();
+            return;
+        }
         m_current = m_pending;
         m_pending.reset();
         m_events.onCommit.emit();
@@ -252,6 +256,7 @@ void CInputMethodV2::textContentType(zwpTextInputV3ContentHint hint, zwpTextInpu
 }
 
 void CInputMethodV2::done() {
+    ++m_doneSerial;
     m_resource->sendDone();
 }
 

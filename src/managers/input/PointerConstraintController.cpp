@@ -226,6 +226,5 @@ bool CPointerConstraintController::apply(uint32_t time, const Vector2D& position
 
     Pointer::pointerController()->warpTo(CLOSEST, true);
     g_pSeatManager->sendPointerMotion(time, BUFFERLOCAL);
-    PROTO::relativePointer->sendRelativeMotion(sc<uint64_t>(time) * 1000, {}, {});
     return true;
 }
