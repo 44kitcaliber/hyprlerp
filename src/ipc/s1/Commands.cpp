@@ -457,6 +457,32 @@ static std::string getGroupedData(PHLWINDOW w, eHyprCtlOutputFormat format) {
     return result.str();
 }
 
+static uint64_t getXWaylandWindowID(PHLWINDOW w) {
+    const auto ID = w->backend().clientID();
+    return ID.type == Desktop::View::eBackendType::WINDOW_BACKEND_X11 ? ID.id : 0;
+}
+
+static std::string getAppMenuData(PHLWINDOW w, eHyprCtlOutputFormat format) {
+    const bool  isJson = format == eHyprCtlOutputFormat::FORMAT_JSON;
+    const auto& MENU   = w->metadata().appMenu();
+
+    if (!MENU.has_value())
+        return isJson ? "null" : "none";
+
+    if (MENU->type == Desktop::View::SWindowAppMenu::APPMENU_DBUSMENU) {
+        if (isJson)
+            return std::format(R"#({{"type": "dbusmenu", "service": "{}", "path": "{}"}})#", escapeJSONStrings(MENU->service), escapeJSONStrings(MENU->path));
+        return std::format("dbusmenu {} {}", MENU->service, MENU->path);
+    }
+
+    if (isJson)
+        return std::format(R"#({{"type": "gmenu", "service": "{}", "menubarPath": "{}", "appMenuPath": "{}", "applicationPath": "{}", "windowPath": "{}", "appId": "{}"}})#",
+                           escapeJSONStrings(MENU->service), escapeJSONStrings(MENU->menubarPath), escapeJSONStrings(MENU->appMenuPath), escapeJSONStrings(MENU->applicationPath),
+                           escapeJSONStrings(MENU->windowPath), escapeJSONStrings(MENU->appID));
+    return std::format("gmenu {} menubar={} appmenu={} application={} window={} appid={}", MENU->service, MENU->menubarPath, MENU->appMenuPath, MENU->applicationPath,
+                       MENU->windowPath, MENU->appID);
+}
+
 std::string CCommandFormatter::getWindowData(PHLWINDOW w, eHyprCtlOutputFormat format) {
     auto getFocusHistoryID = [](PHLWINDOW wnd) -> int {
         const auto& HISTORY = Desktop::History::windowTracker()->fullHistory();
@@ -497,6 +523,7 @@ std::string CCommandFormatter::getWindowData(PHLWINDOW w, eHyprCtlOutputFormat f
     "initialTitle": "{}",
     "pid": {},
     "xwayland": {},
+    "xwaylandWindowId": {},
     "clientDecorated": {},
     "pinned": {},
     "pinFullscreened": {},
@@ -514,6 +541,7 @@ std::string CCommandFormatter::getWindowData(PHLWINDOW w, eHyprCtlOutputFormat f
     "contentType": "{}",
     "tearingHint": {},
     "csd": {},
+    "appMenu": {},
     "stableId": "{:x}"
 }},)#",
             rc<uintptr_t>(w.get()),
@@ -539,6 +567,7 @@ std::string CCommandFormatter::getWindowData(PHLWINDOW w, eHyprCtlOutputFormat f
             escapeJSONStrings(w->metadata().initialTitle()),
             w->backend().pid(),
             (w->backend().isX11() ? "true" : "false"),
+            getXWaylandWindowID(w),
             (w->backend().clientDecorated() ? "true" : "false"),
             ((w->m_state & Desktop::View::WINDOW_STATE_PINNED) ? "true" : "false"),
             (w->fullscreenPolicy().pinFullscreened() ? "true" : "false"),
@@ -556,6 +585,7 @@ std::string CCommandFormatter::getWindowData(PHLWINDOW w, eHyprCtlOutputFormat f
             escapeJSONStrings(NContentType::toString(w->getContentType())),
             ((w->m_hints & Desktop::View::WINDOW_HINT_TEAR) ? "true" : "false"),
             (w->backend().traits().csd ? "true" : "false"),
+            getAppMenuData(w, format),
             w->metadata().stableID());
     } else {
         return std::format(
@@ -577,6 +607,7 @@ std::string CCommandFormatter::getWindowData(PHLWINDOW w, eHyprCtlOutputFormat f
             "initialTitle: {}\n\t"
             "pid: {}\n\t"
             "xwayland: {}\n\t"
+            "xwaylandWindowId: {}\n\t"
             "clientDecorated: {}\n\t"
             "pinned: {}\n\t"
             "pinFullscreened: {}\n\t"
@@ -594,6 +625,7 @@ std::string CCommandFormatter::getWindowData(PHLWINDOW w, eHyprCtlOutputFormat f
             "contentType: {}\n\t"
             "tearingHint: {}\n\t"
             "csd: {}\n\t"
+            "appMenu: {}\n\t"
             "stableID: {:x}\n\n",
             rc<uintptr_t>(w.get()),
             w->metadata().title(),
@@ -616,6 +648,7 @@ std::string CCommandFormatter::getWindowData(PHLWINDOW w, eHyprCtlOutputFormat f
             w->metadata().initialTitle(),
             w->backend().pid(),
             sc<int>(w->backend().isX11()),
+            getXWaylandWindowID(w),
             sc<int>(w->backend().clientDecorated()),
             sc<int>(sc<bool>(w->m_state & Desktop::View::WINDOW_STATE_PINNED)),
             sc<int>(w->fullscreenPolicy().pinFullscreened()),
@@ -633,6 +666,7 @@ std::string CCommandFormatter::getWindowData(PHLWINDOW w, eHyprCtlOutputFormat f
             NContentType::toString(w->getContentType()),
             sc<int>(sc<bool>(w->m_hints & Desktop::View::WINDOW_HINT_TEAR)),
             sc<int>(w->backend().traits().csd),
+            getAppMenuData(w, format),
             w->metadata().stableID());
     }
     // clang-format on
