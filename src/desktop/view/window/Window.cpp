@@ -1332,6 +1332,21 @@ void CWindow::onUpdateMeta(const SBackendMetadata& metadata) {
     }
 }
 
+// re-reads the menu address the client announced; posts appmenu>> when it changed, or when announceIfSet and one is set
+void CWindow::updateAppMenu(bool announceIfSet) {
+    // XWayland windows announce their menus over D-Bus (com.canonical.AppMenu.Registrar), not on the wl_surface
+    const auto MENU    = m_backend->isX11() ? std::nullopt : appMenuForSurface(m_backend->surface());
+    const bool CHANGED = m_metadata->updateAppMenu(MENU);
+
+    if (!m_isMapped)
+        return;
+
+    if (!CHANGED && !(announceIfSet && m_metadata->appMenu().has_value()))
+        return;
+
+    IPC::Socket2::sock()->postEvent({.event = "appmenu", .data = std::format("{:x}", rc<uintptr_t>(this))});
+}
+
 void CWindow::onSurfaceChanged(SP<CWLSurfaceResource> surface) {
     if (surface && !m_wlSurface->resource())
         m_wlSurface->assign(surface, m_self.lock());
@@ -1869,6 +1884,7 @@ void CWindow::mapWindow() {
 
     // emit the IPC event before the layout might focus the window to avoid a focus event first
     IPC::Socket2::sock()->postEvent({"openwindow", std::format("{:x},{},{},{}", m_self.lock(), PWORKSPACE->addressableName(), m_metadata->appID(), m_metadata->title())});
+    updateAppMenu(true);
     Event::bus()->m_events.window.openEarly.emit(m_self.lock());
 
     if (m_swallowing->activate()) {

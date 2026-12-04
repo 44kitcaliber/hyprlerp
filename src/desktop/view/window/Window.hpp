@@ -280,6 +280,7 @@ namespace Desktop::View {
         bool                isFloating() const;
         void                sendClose();
         void                requestClientFullscreen(const SClientFullscreenRequest& request);
+        void                updateAppMenu(bool announceIfSet = false);
 
         CBox                getWindowMainSurfaceBox() const {
             return geometricBox(GEOMETRIC_CURRENT);

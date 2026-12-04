@@ -56,6 +56,8 @@
 #include "../protocols/BackgroundEffect.hpp"
 #include "../protocols/LerpBlur.hpp"
 #include "../protocols/SessionManagement.hpp"
+#include "../protocols/AppMenuKDE.hpp"
+#include "../protocols/GtkShell.hpp"
 #include "../protocols/core/Seat.hpp"
 #include "../protocols/core/DataDevice.hpp"
 #include "../protocols/core/Compositor.hpp"
@@ -227,6 +229,8 @@ CProtocolManager::CProtocolManager() {
     PROTO::backgroundEffect    = makeUnique<CBackgroundEffectProtocol>(&ext_background_effect_manager_v1_interface, 1, "BackgroundEffect");
     PROTO::lerpBlur            = makeUnique<CLerpBlurProtocol>(&lerp_blur_manager_v1_interface, 1, "LerpBlur");
     PROTO::sessionManagement   = makeUnique<CXDGSessionManagementProtocol>(&xdg_session_manager_v1_interface, 1, "XDGSessionManagement");
+    PROTO::appMenuKDE          = makeUnique<CAppMenuKDEProtocol>(&org_kde_kwin_appmenu_manager_interface, 2, "AppMenuKDE");
+    PROTO::gtkShell            = makeUnique<CGtkShellProtocol>(&gtk_shell1_interface, 4, "GtkShell");
 
     if (*PENABLECT)
         PROTO::commitTiming = makeUnique<CCommitTimingProtocol>(&wp_commit_timing_manager_v1_interface, 1, "CommitTiming");
@@ -346,6 +350,8 @@ CProtocolManager::~CProtocolManager() {
     PROTO::backgroundEffect.reset();
     PROTO::lerpBlur.reset();
     PROTO::sessionManagement.reset();
+    PROTO::appMenuKDE.reset();
+    PROTO::gtkShell.reset();
 
     for (auto& [_, lease] : PROTO::lease) {
         lease.reset();
@@ -408,6 +414,8 @@ bool CProtocolManager::isGlobalPrivileged(const wl_global* global) {
         PROTO::backgroundEffect->getGlobal(),
         PROTO::lerpBlur->getGlobal(),
         PROTO::sessionManagement->getGlobal(),
+        PROTO::appMenuKDE->getGlobal(),
+        PROTO::gtkShell->getGlobal(),
         PROTO::sync     ? PROTO::sync->getGlobal()      : nullptr,
         PROTO::mesaDRM  ? PROTO::mesaDRM->getGlobal()   : nullptr,
         PROTO::linuxDma ? PROTO::linuxDma->getGlobal()  : nullptr,
