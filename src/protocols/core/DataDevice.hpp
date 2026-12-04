@@ -22,6 +22,8 @@ namespace Render {
 #include "../../helpers/math/Math.hpp"
 #include "../../helpers/time/Time.hpp"
 #include "../types/DataDevice.hpp"
+
+class CEventLoopTimer;
 #include <hyprutils/os/FileDescriptor.hpp>
 
 class CWLDataDeviceResource;
@@ -201,6 +203,12 @@ class CWLDataDeviceProtocol : public IWaylandProtocol {
         CHyprSignalListener touchMove;
         CHyprSignalListener tabletTip;
     } m_dnd;
+
+    // Re-sends DnD motion while the pointer is idle so clients like Chromium, which only run the
+    // page's dragover on motion, still learn the drop target (e.g. after alt-tabbing into a window).
+    SP<CEventLoopTimer> m_dndIdleMotionTimer;
+    void                sendDndMotionAtPointer();
+    void                armDndIdleMotion();
 
     void abortDrag();
     void initiateDrag(WP<CWLDataSourceResource> currentSource, SP<CWLSurfaceResource> dragSurface, SP<CWLSurfaceResource> origin);
