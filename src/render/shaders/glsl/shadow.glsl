@@ -51,13 +51,57 @@ bool pointInRoundedRect(vec2 pixCoord, vec2 tl, vec2 br, float radius, float rou
     return distanceWithRounding(delta, roundingPower) <= radius;
 }
 
+#define SHADOW_SAMPLES 8
+
+// Abramowitz & Stegun 7.1.27, |error| < 5e-4.
+float shadowErf(float x) {
+    float a = abs(x);
+    float t = 1.0 + a * (0.278393 + a * (0.230389 + a * (0.000972 + a * 0.078108)));
+    t *= t;
+    return sign(x) * (1.0 - 1.0 / (t * t));
+}
+
+// Half width, at height y from the centre, of a box with superellipse corners.
+float shadowRowHalfWidth(float y, vec2 halfSize, float radius, float roundingPower) {
+    float dy = abs(y) - (halfSize.y - radius);
+    if (dy <= 0.0)
+        return halfSize.x;
+    if (dy >= radius)
+        return 0.0;
+    return halfSize.x - radius + radius * pow(1.0 - pow(dy / radius, roundingPower), 1.0 / roundingPower);
+}
+
+// Coverage of the rounded box [lo, hi] blurred by a Gaussian: the horizontal blur is integrated
+// exactly per row, rows are summed over exact Gaussian slices, so only the corners are sampled.
+float gaussianBoxShadow(vec2 pixCoord, vec2 lo, vec2 hi, float radius, float roundingPower, float sigma) {
+    vec2  halfSize = (hi - lo) * 0.5;
+    vec2  p        = pixCoord - (lo + hi) * 0.5;
+    float k        = 0.70710678 / sigma;
+    radius         = clamp(radius, 0.0, min(halfSize.x, halfSize.y));
+
+    // t is the vertical offset from this pixel to a row of the box.
+    float from  = clamp(-3.0 * sigma, p.y - halfSize.y, p.y + halfSize.y);
+    float to    = clamp(3.0 * sigma, p.y - halfSize.y, p.y + halfSize.y);
+    float slice = (to - from) / float(SHADOW_SAMPLES);
+    float below = shadowErf(from * k);
+    float value = 0.0;
+    for (int i = 1; i <= SHADOW_SAMPLES; i++) {
+        float t       = from + slice * float(i);
+        float above   = shadowErf(t * k);
+        float rowHalf = radius > 0.0 ? shadowRowHalfWidth(p.y - (t - slice * 0.5), halfSize, radius, roundingPower) : halfSize.x;
+        value += 0.25 * (above - below) * (shadowErf((p.x + rowHalf) * k) - shadowErf((p.x - rowHalf) * k));
+        below = above;
+    }
+    return value;
+}
+
 #if USE_MIRROR
 vec4[2]
 #else
 vec4
 #endif
     getShadow(vec4 pixColor, vec4 colorSRGB, vec2 v_texcoord, float borderRadius, float roundingPower, vec2 topLeft, vec2 fullSize, float range, float shadowPower,
-              vec2 bottomRight, vec2 windowTopLeft, vec2 windowBottomRight, float windowRadius, int gradientLength, vec4 gradient[10], float angle, int gradient2Length,
+              float sigma, vec2 bottomRight, vec2 windowTopLeft, vec2 windowBottomRight, float windowRadius, int gradientLength, vec4 gradient[10], float angle, int gradient2Length,
               vec4 gradient2[10], float angle2, float gradientLerp, float alpha
 #if USE_CM
               ,
@@ -76,44 +120,49 @@ vec4
 
     pixColor.a *= alpha;
 
-    // ok, now we check the distance to a border.
-    // corners
-    if (pixCoord[0] < topLeft[0]) {
-        if (pixCoord[1] < topLeft[1]) {
-            // top left
-            pixColor[3] = pixColor[3] * pixAlphaRoundedDistance(modifiedLength(pixCoord - topLeft, roundingPower), radius, range, shadowPower);
-            done        = true;
-        } else if (pixCoord[1] > bottomRight[1]) {
-            // bottom left
-            pixColor[3] = pixColor[3] * pixAlphaRoundedDistance(modifiedLength(pixCoord - vec2(topLeft[0], bottomRight[1]), roundingPower), radius, range, shadowPower);
-            done        = true;
+    if (sigma > 0.0) {
+        // topLeft/bottomRight are the corner centres of the window box (fullSize inset by range).
+        pixColor[3] = pixColor[3] * gaussianBoxShadow(pixCoord, topLeft - vec2(borderRadius), bottomRight + vec2(borderRadius), borderRadius, roundingPower, sigma);
+    } else {
+        // ok, now we check the distance to a border.
+        // corners
+        if (pixCoord[0] < topLeft[0]) {
+            if (pixCoord[1] < topLeft[1]) {
+                // top left
+                pixColor[3] = pixColor[3] * pixAlphaRoundedDistance(modifiedLength(pixCoord - topLeft, roundingPower), radius, range, shadowPower);
+                done        = true;
+            } else if (pixCoord[1] > bottomRight[1]) {
+                // bottom left
+                pixColor[3] = pixColor[3] * pixAlphaRoundedDistance(modifiedLength(pixCoord - vec2(topLeft[0], bottomRight[1]), roundingPower), radius, range, shadowPower);
+                done        = true;
+            }
+        } else if (pixCoord[0] > bottomRight[0]) {
+            if (pixCoord[1] < topLeft[1]) {
+                // top right
+                pixColor[3] = pixColor[3] * pixAlphaRoundedDistance(modifiedLength(pixCoord - vec2(bottomRight[0], topLeft[1]), roundingPower), radius, range, shadowPower);
+                done        = true;
+            } else if (pixCoord[1] > bottomRight[1]) {
+                // bottom right
+                pixColor[3] = pixColor[3] * pixAlphaRoundedDistance(modifiedLength(pixCoord - bottomRight, roundingPower), radius, range, shadowPower);
+                done        = true;
+            }
         }
-    } else if (pixCoord[0] > bottomRight[0]) {
-        if (pixCoord[1] < topLeft[1]) {
-            // top right
-            pixColor[3] = pixColor[3] * pixAlphaRoundedDistance(modifiedLength(pixCoord - vec2(bottomRight[0], topLeft[1]), roundingPower), radius, range, shadowPower);
-            done        = true;
-        } else if (pixCoord[1] > bottomRight[1]) {
-            // bottom right
-            pixColor[3] = pixColor[3] * pixAlphaRoundedDistance(modifiedLength(pixCoord - bottomRight, roundingPower), radius, range, shadowPower);
-            done        = true;
-        }
-    }
 
-    // edges
-    if (!done) {
-        // distance to all straight bb borders
-        float distanceT = pixCoord[1];
-        float distanceB = fullSize[1] - pixCoord[1];
-        float distanceL = pixCoord[0];
-        float distanceR = fullSize[0] - pixCoord[0];
+        // edges
+        if (!done) {
+            // distance to all straight bb borders
+            float distanceT = pixCoord[1];
+            float distanceB = fullSize[1] - pixCoord[1];
+            float distanceL = pixCoord[0];
+            float distanceR = fullSize[0] - pixCoord[0];
 
-        // get the smallest
-        float smallest = min(min(distanceT, distanceB), min(distanceL, distanceR));
+            // get the smallest
+            float smallest = min(min(distanceT, distanceB), min(distanceL, distanceR));
 
-        if (smallest < range) {
-            // between border and max shadow distance
-            pixColor[3] = pixColor[3] * pow((smallest / range), shadowPower);
+            if (smallest < range) {
+                // between border and max shadow distance
+                pixColor[3] = pixColor[3] * pow((smallest / range), shadowPower);
+            }
         }
     }
 

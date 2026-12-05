@@ -45,10 +45,13 @@ class CHyprBorderDecoration : public IHyprWindowDecoration {
     int                         m_lastBorderSize = -1;
 
     CAnimatedDecorationGradient m_gradient;
+    CAnimatedDecorationGradient m_rimGradient;
     mutable int                 m_cachedBorderSize     = -1;
     mutable bool                m_borderSizeCacheDirty = true;
 
     CBox                        assignedBoxGlobal();
     CBox                        assignedBoxGlobal(const Render::SWindowRenderPresentation& presentation);
     bool                        doesntWantBorders();
+    bool                        wantsRim();
+    void                        drawRim(Render::CRenderContext& ctx, const CBox& windowBox, float scale, float alpha);
 };

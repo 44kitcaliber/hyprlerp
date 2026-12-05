@@ -15,7 +15,8 @@
 #include "../../state/MonitorState.hpp"
 
 CHyprBorderDecoration::CHyprBorderDecoration(PHLWINDOW pWindow) :
-    IHyprWindowDecoration(pWindow), m_window(pWindow), m_gradient(Config::CGradientValueData{CHyprColor(sc<uint64_t>(0))}) {
+    IHyprWindowDecoration(pWindow), m_window(pWindow), m_gradient(Config::CGradientValueData{CHyprColor(sc<uint64_t>(0))}),
+    m_rimGradient(Config::CGradientValueData{CHyprColor(sc<uint64_t>(0))}) {
     ;
 }
 
@@ -53,7 +54,9 @@ CBox CHyprBorderDecoration::assignedBoxGlobal(const Render::SWindowRenderPresent
 }
 
 void CHyprBorderDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR pMonitor, float const& a, const Render::SWindowRenderPresentation& presentation) {
-    if (doesntWantBorders())
+    const bool BORDER = !doesntWantBorders();
+    const bool RIM    = wantsRim();
+    if (!BORDER && !RIM)
         return;
 
     float alpha = a;
@@ -69,6 +72,12 @@ void CHyprBorderDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR pMonito
     CBox windowBox = assignedBoxGlobal(presentation).translate(-pMonitor->m_position + presentation.floatingOffset).expand(-borderSize()).scale(pMonitor->m_scale).round();
 
     if (windowBox.width < 1 || windowBox.height < 1)
+        return;
+
+    if (RIM)
+        drawRim(ctx, windowBox, pMonitor->m_scale, alpha);
+
+    if (!BORDER)
         return;
 
     const auto                      GRADIENT         = m_gradient.renderState();
@@ -87,6 +96,38 @@ void CHyprBorderDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR pMonito
     data.roundingPower = ROUNDINGPOWER;
     data.a             = alpha;
     data.borderSize    = borderSize;
+    data.window        = m_window;
+
+    if (GRADIENT.transitioning) {
+        data.hasGrad2 = true;
+        data.grad1    = GRADIENT.previous;
+        data.grad2    = GRADIENT.current;
+        data.lerp     = GRADIENT.progress;
+    }
+
+    g_pHyprRenderer->addPassElement(ctx, makeUnique<CBorderPassElement>(data));
+}
+
+// The rim's outer edge is the window's own corner (same truncated radius as the surface clip), so the two never part at a corner.
+void CHyprBorderDecoration::drawRim(Render::CRenderContext& ctx, const CBox& windowBox, float scale, float alpha) {
+    static auto PRIMSIZE = CConfigValue<Config::INTEGER>("decoration:rim:size");
+
+    const int   RIMSIZE = std::max<int>(1, *PRIMSIZE);
+    const int   RIMPX   = std::max(1, sc<int>(std::round(RIMSIZE * scale)));
+    const int   RADIUS  = m_window->presentation().rounding() * scale;
+    const auto  INNER   = windowBox.copy().expand(-RIMPX);
+    if (INNER.width < 1 || INNER.height < 1)
+        return;
+
+    const auto                      GRADIENT = m_rimGradient.renderState();
+    CBorderPassElement::SBorderData data;
+    data.box           = INNER;
+    data.grad1         = GRADIENT.current;
+    data.round         = std::max(0, RADIUS - RIMPX);
+    data.outerRound    = RADIUS;
+    data.roundingPower = m_window->presentation().roundingPower();
+    data.a             = alpha;
+    data.borderSize    = RIMSIZE;
     data.window        = m_window;
 
     if (GRADIENT.transitioning) {
@@ -125,8 +166,10 @@ void CHyprBorderDecoration::damageEntire() {
     if (GLOBAL_BOX.w <= 0 || GLOBAL_BOX.h <= 0)
         return;
 
-    const auto ROUNDING   = m_window->presentation().rounding();
-    const auto BORDERSIZE = borderSize() + 1;
+    static auto PRIMSIZE = CConfigValue<Config::INTEGER>("decoration:rim:size");
+
+    const auto  ROUNDING   = m_window->presentation().rounding();
+    const auto  BORDERSIZE = borderSize() + (wantsRim() ? *PRIMSIZE : 0) + 1;
 
     CRegion    borderRegion(GLOBAL_BOX);
     borderRegion.subtract(GLOBAL_BOX.copy().expand(-(BORDERSIZE + ROUNDING)));
@@ -164,6 +207,7 @@ std::string CHyprBorderDecoration::getDisplayName() {
 
 void CHyprBorderDecoration::initializeAnimations() {
     m_gradient.initializeAnimations(m_window.lock(), self(), "border", "borderangle");
+    m_rimGradient.initializeAnimations(m_window.lock(), self(), "border", "borderangle");
 }
 
 void CHyprBorderDecoration::updateState() {
@@ -176,11 +220,19 @@ void CHyprBorderDecoration::updateState() {
     static auto PGROUPACTIVELOCKEDCOL   = CConfigValue<Config::IComplexConfigValue>("group:col.border_locked_active");
     static auto PGROUPINACTIVELOCKEDCOL = CConfigValue<Config::IComplexConfigValue>("group:col.border_locked_inactive");
 
+    static auto PRIMCOL         = CConfigValue<Config::IComplexConfigValue>("decoration:rim:color");
+    static auto PRIMCOLINACTIVE = CConfigValue<Config::IComplexConfigValue>("decoration:rim:color_inactive");
+
     const auto  PWINDOW = m_window.lock();
     if (!PWINDOW)
         return;
 
     invalidateBorderSize();
+
+    const bool  ACTIVE   = PWINDOW == Desktop::focusState()->window();
+    auto* const RIMCOL   = sc<Config::CGradientValueData*>(PRIMCOL.ptr());
+    auto* const RIMCOLIN = sc<Config::CGradientValueData*>(PRIMCOLINACTIVE.ptr());
+    m_rimGradient.setTarget(!ACTIVE && PRIMCOLINACTIVE.setByUser() ? *RIMCOLIN : *RIMCOL);
 
     auto* const ACTIVECOL              = sc<Config::CGradientValueData*>(PACTIVECOL.ptr());
     auto* const INACTIVECOL            = sc<Config::CGradientValueData*>(PINACTIVECOL.ptr());
@@ -206,10 +258,12 @@ void CHyprBorderDecoration::updateState() {
 
 void CHyprBorderDecoration::onWindowMap() {
     m_gradient.onWindowMap();
+    m_rimGradient.onWindowMap();
 }
 
 void CHyprBorderDecoration::onWindowFocus() {
     m_gradient.onWindowFocus();
+    m_rimGradient.onWindowFocus();
 }
 
 int CHyprBorderDecoration::borderSize() const {
@@ -240,4 +294,10 @@ void CHyprBorderDecoration::invalidateBorderSize() {
 
 bool CHyprBorderDecoration::doesntWantBorders() {
     return m_window->backend().traits().suggestsNoBorder || borderSize() == 0 || !m_window->m_ruleApplicator->decorate().valueOrDefault();
+}
+
+bool CHyprBorderDecoration::wantsRim() {
+    static auto PRIM = CConfigValue<Config::INTEGER>("decoration:rim:enabled");
+    return *PRIM && !m_window->backend().traits().suggestsNoBorder && m_window->m_ruleApplicator->decorate().valueOrDefault() &&
+        Fullscreen::controller()->getFullscreenModes(m_window.lock()).internal != Fullscreen::FSMODE_FULLSCREEN;
 }

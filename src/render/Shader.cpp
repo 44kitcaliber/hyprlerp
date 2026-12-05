@@ -191,6 +191,7 @@ void CShader::getUniformLocations() {
     m_uniformLocations[SHADER_HALFPIXEL]                   = getUniform("halfpixel");
     m_uniformLocations[SHADER_RANGE]                       = getUniform("range");
     m_uniformLocations[SHADER_SHADOW_POWER]                = getUniform("shadowPower");
+    m_uniformLocations[SHADER_SIGMA]                       = getUniform("sigma");
     m_uniformLocations[SHADER_USE_ALPHA_MATTE]             = getUniform("useAlphaMatte");
     m_uniformLocations[SHADER_APPLY_TINT]                  = getUniform("applyTint");
     m_uniformLocations[SHADER_TINT]                        = getUniform("tint");

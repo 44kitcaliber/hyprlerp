@@ -323,10 +323,10 @@ class CSessionTestRenderer : public Render::IHyprRenderer {
     void blend(bool) override {
         ;
     }
-    void drawShadow(Render::CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, float, const Render::SWindowRenderPresentation&) override {
+    void drawShadow(Render::CRenderContext&, const CBox&, int, float, const Render::SShadowFalloff&, const Config::CGradientValueData&, float, const Render::SWindowRenderPresentation&) override {
         ;
     }
-    void drawShadow(Render::CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float,
+    void drawShadow(Render::CRenderContext&, const CBox&, int, float, const Render::SShadowFalloff&, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float,
                     const Render::SWindowRenderPresentation&) override {
         ;
     }
