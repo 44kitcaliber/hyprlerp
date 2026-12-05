@@ -3,12 +3,18 @@
 #include "AnimatedDecorationGradient.hpp"
 #include "IHyprWindowDecoration.hpp"
 
+namespace Render {
+    struct SShadowFalloff;
+}
+
 struct SShadowRenderData {
     bool  valid = false;
     CBox  fullBox;
     float rounding      = 0;
     float roundingPower = 0;
-    int   size          = 0;
+    float range         = 0;
+    float power         = 3;
+    bool  gaussian      = false;
 };
 
 class CHyprDropShadowDecoration : public IHyprWindowDecoration {
@@ -49,20 +55,32 @@ class CHyprDropShadowDecoration : public IHyprWindowDecoration {
     void render(Render::CRenderContext& ctx, PHLMONITOR, float const& a, const Render::SWindowRenderPresentation& presentation);
 
   private:
+    struct SShadowShape {
+        float    range = 0;
+        float    power = 3;
+        Vector2D offset;
+    };
+
     SBoxExtents                 m_extents;
     SBoxExtents                 m_reportedExtents;
 
     PHLWINDOWREF                m_window;
 
     CAnimatedDecorationGradient m_gradient;
+    PHLANIMVAR<float>           m_activeProgress;
+
+    static SShadowShape         stateShape(bool active);
+    SShadowShape                currentShape() const;
+    static CBox                 shadowBox(const CBox& windowBox, const SShadowShape& shape);
 
     Vector2D                    m_lastWindowPos;
     Vector2D                    m_lastWindowSize;
 
-    void drawShadowInternal(Render::CRenderContext& ctx, const CBox& box, int round, float roundingPower, int range, const Config::CGradientValueData& grad, float a,
+    void drawShadowInternal(Render::CRenderContext& ctx, const CBox& box, int round, float roundingPower, const Render::SShadowFalloff& falloff,
+                            const Config::CGradientValueData& grad, float a, const Render::SWindowRenderPresentation& presentation);
+    void drawShadowInternal(Render::CRenderContext& ctx, const CBox& box, int round, float roundingPower, const Render::SShadowFalloff& falloff,
+                            const Config::CGradientValueData& grad1, const Config::CGradientValueData& grad2, float lerp, float a,
                             const Render::SWindowRenderPresentation& presentation);
-    void drawShadowInternal(Render::CRenderContext& ctx, const CBox& box, int round, float roundingPower, int range, const Config::CGradientValueData& grad1,
-                            const Config::CGradientValueData& grad2, float lerp, float a, const Render::SWindowRenderPresentation& presentation);
 
     CBox m_lastWindowBox          = {0};
     CBox m_lastWindowBoxWithDecos = {0};

@@ -151,8 +151,8 @@ namespace {
         }
         void             disableScissor() override {}
         void             blend(bool) override {}
-        void             drawShadow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, float, const SWindowRenderPresentation&) override {}
-        void             drawShadow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float,
+        void             drawShadow(CRenderContext&, const CBox&, int, float, const Render::SShadowFalloff&, const Config::CGradientValueData&, float, const SWindowRenderPresentation&) override {}
+        void             drawShadow(CRenderContext&, const CBox&, int, float, const Render::SShadowFalloff&, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float,
                                     const SWindowRenderPresentation&) override {}
         void             drawGlow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, float) override {}
         void             drawGlow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float) override {}
