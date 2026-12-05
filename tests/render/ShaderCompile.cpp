@@ -109,3 +109,20 @@ TEST(LiquidGlass, ShadersCompileWithAndWithoutColorManagement) {
 
     glslang_finalize_process();
 }
+
+TEST(WindowDecorations, ShadowAndBorderShadersCompile) {
+    glslang_initialize_process();
+
+    for (const auto FRAG : {Render::SH_FRAG_SHADOW, Render::SH_FRAG_BORDER1}) {
+        for (const bool CM : {false, true}) {
+            for (const bool MIRROR : {false, true}) {
+                Render::CShaderLoader loader(Render::SHADER_INCLUDES, Render::FRAG_SHADERS);
+                const auto            name   = std::string{Render::FRAG_SHADERS[FRAG]};
+                const auto            source = loader.process(name, defines(CM, false, false, false, true, MIRROR));
+                parseFragment(source, std::format("{} CM={} MIRROR={}", name, CM ? 1 : 0, MIRROR ? 1 : 0));
+            }
+        }
+    }
+
+    glslang_finalize_process();
+}

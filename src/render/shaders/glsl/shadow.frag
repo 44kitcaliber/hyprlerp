@@ -18,6 +18,7 @@ uniform float radius;
 uniform float roundingPower;
 uniform float range;
 uniform float shadowPower;
+uniform float sigma; // > 0: Gaussian falloff
 uniform float thick;
 
 // Gradients are in OkLabA!!!! {l, a, b, alpha}
@@ -47,7 +48,7 @@ void main() {
 #else
     fragColor =
 #endif
-        getShadow(pixColor, colorSRGB, v_texcoord, radius, roundingPower, topLeft, fullSize, range, shadowPower, bottomRight, windowTopLeft, windowBottomRight, thick,
+        getShadow(pixColor, colorSRGB, v_texcoord, radius, roundingPower, topLeft, fullSize, range, shadowPower, sigma, bottomRight, windowTopLeft, windowBottomRight, thick,
                   gradientLength, gradient, angle, gradient2Length, gradient2, angle2, gradientLerp, alpha
 #if USE_CM
                   ,
