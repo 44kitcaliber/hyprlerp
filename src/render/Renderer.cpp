@@ -2,10 +2,12 @@
 #include "../Compositor.hpp"
 #include "../helpers/math/Math.hpp"
 #include <algorithm>
+#include <aquamarine/backend/DRM.hpp>
 #include <aquamarine/output/Output.hpp>
 #include <cmath>
 #include <cstring>
 #include <drm_mode.h>
+#include <xf86drmMode.h>
 #include <filesystem>
 #include "../config/ConfigValue.hpp"
 #include "../config/ConfigManager.hpp"
@@ -2831,6 +2833,45 @@ static bool hdrMetadataEqual(const hdr_output_metadata& a, const hdr_output_meta
     return std::memcmp(&a.hdmi_metadata_type1, &b.hdmi_metadata_type1, sizeof(a.hdmi_metadata_type1)) == 0;
 }
 
+static bool connectorHasActiveHDRMetadata(const SP<Aquamarine::IOutput>& output) {
+    if (!output)
+        return false;
+
+    const auto BACKEND = output->getBackend();
+    if (!BACKEND || BACKEND->type() != Aquamarine::eBackendType::AQ_BACKEND_DRM)
+        return false;
+
+    const auto DRM_OUT = dynamicPointerCast<Aquamarine::CDRMOutput>(output);
+    const auto DRM_BE  = dynamicPointerCast<Aquamarine::CDRMBackend>(BACKEND);
+    if (!DRM_OUT || !DRM_BE)
+        return false;
+
+    const int FD      = DRM_BE->drmFD();
+    const int CONN_ID = DRM_OUT->getConnectorID();
+    if (FD < 0 || CONN_ID <= 0)
+        return false;
+
+    auto* props = drmModeObjectGetProperties(FD, sc<uint32_t>(CONN_ID), DRM_MODE_OBJECT_CONNECTOR);
+    if (!props)
+        return false;
+
+    bool hasActiveHDR = false;
+    for (uint32_t i = 0; i < props->count_props; ++i) {
+        auto* prop = drmModeGetProperty(FD, props->props[i]);
+        if (!prop)
+            continue;
+        const bool IS_HDR_META = std::strcmp(prop->name, "HDR_OUTPUT_METADATA") == 0;
+        drmModeFreeProperty(prop);
+        if (IS_HDR_META) {
+            hasActiveHDR = props->prop_values[i] != 0;
+            break;
+        }
+    }
+
+    drmModeFreeObjectProperties(props);
+    return hasActiveHDR;
+}
+
 void IHyprRenderer::handleFullscreenSettings(PHLMONITOR pMonitor) {
     static auto PCT        = CConfigValue<Config::INTEGER>("render:send_content_type");
     static auto PAUTOHDR   = CConfigValue<Config::INTEGER>("render:cm_auto_hdr");
@@ -2895,8 +2936,8 @@ void IHyprRenderer::handleFullscreenSettings(PHLMONITOR pMonitor) {
             const auto WANTED  = wantHDR ? createHDRMetadata(pMonitor->m_imageDescription->value(), pMonitor) : NO_HDR_METADATA;
             const auto CURRENT = pMonitor->m_output->state->state().hdrMetadata;
 
-            // Required in order to clear stale HDR metadata
-            const bool INITIAL_SDR          = !pMonitor->m_needsHDRupdate && !wantHDR;
+            // Only clear stale HDR metadata if the connector actually has an active blob.
+            const bool INITIAL_SDR          = !pMonitor->m_needsHDRupdate && !wantHDR && connectorHasActiveHDRMetadata(pMonitor->m_output);
             const bool HDR_METADATA_CHANGED = wantHDR && !hdrMetadataEqual(WANTED, CURRENT);
 
             if (HDR_CHANGED || INITIAL_SDR || pMonitor->m_hdrMetadataFromSurface || HDR_METADATA_CHANGED) {
