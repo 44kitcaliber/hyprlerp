@@ -159,12 +159,12 @@ namespace TestMocks {
         }
         void disableScissor() override {}
         void blend(bool) override {}
-        void drawShadow(Render::CRenderContext&, const CBox&, Math::SCornerRadii, float, int, const Config::CGradientValueData&, float,
+        void drawShadow(Render::CRenderContext&, const CBox&, Math::SCornerRadii, float, const Render::SShadowFalloff&, const Config::CGradientValueData&, float,
                         const Render::SWindowRenderPresentation&) override {}
-        void drawShadow(Render::CRenderContext&, const CBox&, Math::SCornerRadii, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float,
+        void drawShadow(Render::CRenderContext&, const CBox&, Math::SCornerRadii, float, const Render::SShadowFalloff&, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float,
                         const Render::SWindowRenderPresentation&) override {}
-        void drawGlow(Render::CRenderContext&, const CBox&, Math::SCornerRadii, float, int, const Config::CGradientValueData&, float) override {}
-        void drawGlow(Render::CRenderContext&, const CBox&, Math::SCornerRadii, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float,
+        void drawGlow(Render::CRenderContext&, const CBox&, Math::SCornerRadii, float, const Render::SShadowFalloff&, const Config::CGradientValueData&, float) override {}
+        void drawGlow(Render::CRenderContext&, const CBox&, Math::SCornerRadii, float, const Render::SShadowFalloff&, const Config::CGradientValueData&, const Config::CGradientValueData&, float,
                       float) override {}
         void setViewport(int, int, int, int) override {}
         SP<Render::IFramebuffer> blurFramebuffer(Render::CRenderContext&, SP<Render::IFramebuffer>, float, const CRegion&, const Render::SBlurContext&) override {

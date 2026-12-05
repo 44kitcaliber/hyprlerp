@@ -398,14 +398,15 @@ void CHyprGLRenderer::blend(bool enabled) {
     Render::GL::gl()->blend(enabled);
 }
 
-void CHyprGLRenderer::drawShadow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& color, float a,
-                                 const Render::SWindowRenderPresentation& presentation) {
-    Render::GL::gl()->renderRoundedShadow(ctx, box, round, roundingPower, range, color, a, presentation);
+void CHyprGLRenderer::drawShadow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, const Render::SShadowFalloff& falloff,
+                                 const Config::CGradientValueData& color, float a, const Render::SWindowRenderPresentation& presentation) {
+    Render::GL::gl()->renderRoundedShadow(ctx, box, round, roundingPower, falloff, color, a, presentation);
 }
 
-void CHyprGLRenderer::drawShadow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad1,
-                                 const Config::CGradientValueData& grad2, float lerp, float a, const Render::SWindowRenderPresentation& presentation) {
-    Render::GL::gl()->renderRoundedShadow(ctx, box, round, roundingPower, range, grad1, grad2, lerp, a, presentation);
+void CHyprGLRenderer::drawShadow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, const Render::SShadowFalloff& falloff,
+                                 const Config::CGradientValueData& grad1, const Config::CGradientValueData& grad2, float lerp, float a,
+                                 const Render::SWindowRenderPresentation& presentation) {
+    Render::GL::gl()->renderRoundedShadow(ctx, box, round, roundingPower, falloff, grad1, grad2, lerp, a, presentation);
 }
 
 void CHyprGLRenderer::drawGlow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& color, float a) {

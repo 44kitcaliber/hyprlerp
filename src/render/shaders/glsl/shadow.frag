@@ -18,6 +18,7 @@ uniform vec4  radius;
 uniform float roundingPower;
 uniform float range;
 uniform float shadowPower;
+uniform float sigma; // > 0: Gaussian falloff
 uniform vec4  thick;
 
 #if USE_GRADIENT
@@ -49,7 +50,7 @@ void main() {
 #else
     fragColor =
 #endif
-        getShadow(pixColor, colorSRGB, v_texcoord, radius, roundingPower, topLeft, fullSize, range, shadowPower, bottomRight, windowTopLeft, windowBottomRight, thick, alpha
+        getShadow(pixColor, colorSRGB, v_texcoord, radius, roundingPower, topLeft, fullSize, range, shadowPower, sigma, bottomRight, windowTopLeft, windowBottomRight, thick, alpha
 #if USE_GRADIENT
                   ,
                   gradientLength, gradient, angle, gradient2Length, gradient2, angle2, gradientLerp

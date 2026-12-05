@@ -2517,12 +2517,13 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
     blend(BLEND);
 }
 
-void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad,
-                                          float a, const Render::SWindowRenderPresentation& presentation) {
-    renderRoundedShadow(ctx, box, round, roundingPower, range, grad, Config::CGradientValueData{}, 0.f, a, presentation);
+void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, const Render::SShadowFalloff& falloff,
+                                          const Config::CGradientValueData& grad, float a, const Render::SWindowRenderPresentation& presentation) {
+    renderRoundedShadow(ctx, box, round, roundingPower, falloff, grad, Config::CGradientValueData{}, 0.f, a, presentation);
 }
 
-void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad1,
+void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, const Render::SShadowFalloff& falloff,
+                                          const Config::CGradientValueData& grad1,
                                           const Config::CGradientValueData& grad2, float lerp, float a, const Render::SWindowRenderPresentation& presentation) {
     auto& m_renderData = ctx.m_data;
     RASSERT(m_renderData.pMonitor, "Tried to render shadow without begin()!");
@@ -2565,9 +2566,7 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
     if (drawRegion.empty())
         return;
 
-    static auto PSHADOWPOWER = CConfigValue<Config::INTEGER>("decoration:shadow:render_power");
-
-    const auto  SHADOWPOWER = std::clamp(sc<int>(*PSHADOWPOWER), 1, 4);
+    const auto  SHADOWPOWER = std::clamp(falloff.power, 1.F, 4.F);
 
     const auto& glMatrix = Render::renderer()->projectBoxToTarget(ctx, newBox);
 
@@ -2604,7 +2603,7 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
     shader->setUniformFloat(SHADER_ALPHA, a);
 
     const float modifScale  = ctx.m_data.renderModif.combinedScale();
-    const float scaledRange = range * modifScale;
+    const float scaledRange = falloff.range * modifScale;
 
     const auto  TOPLEFT     = Vector2D(scaledRange, scaledRange);
     const auto  BOTTOMRIGHT = Vector2D(newBox.width - scaledRange, newBox.height - scaledRange);
@@ -2619,6 +2618,7 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
     shader->setUniformFloat(SHADER_ROUNDING_POWER, roundingPower);
     shader->setUniformFloat(SHADER_RANGE, scaledRange);
     shader->setUniformFloat(SHADER_SHADOW_POWER, SHADOWPOWER);
+    shader->setUniformFloat(SHADER_SIGMA, falloff.gaussian ? scaledRange / 3.F : 0.F);
     shader->setUniformFloat2(SHADER_WINDOW_TOP_LEFT, hasCutout ? sc<float>(cutoutTopLeft.x) : -1.F, hasCutout ? sc<float>(cutoutTopLeft.y) : -1.F);
     shader->setUniformFloat2(SHADER_WINDOW_BOTTOM_RIGHT, hasCutout ? sc<float>(cutoutBottomRight.x) : -1.F, hasCutout ? sc<float>(cutoutBottomRight.y) : -1.F);
     shader->setUniformFloat4(SHADER_THICK, hasCutout ? cutoutRadius.topLeft : 0.F, hasCutout ? cutoutRadius.topRight : 0.F, hasCutout ? cutoutRadius.bottomRight : 0.F,

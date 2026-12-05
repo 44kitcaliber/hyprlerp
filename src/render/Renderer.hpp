@@ -234,10 +234,11 @@ namespace Render {
         virtual SP<IFramebuffer>        createFB(const std::string& name = "")                                                                                                  = 0;
         virtual void                    disableScissor()                                                                                                                        = 0;
         virtual void                    blend(bool enabled)                                                                                                                     = 0;
-        virtual void drawShadow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& color, float a,
+        virtual void drawShadow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, const SShadowFalloff& falloff,
+                                const Config::CGradientValueData& color, float a, const SWindowRenderPresentation& presentation)                                                = 0;
+        virtual void drawShadow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, const SShadowFalloff& falloff,
+                                const Config::CGradientValueData& grad1, const Config::CGradientValueData& grad2, float lerp, float a,
                                 const SWindowRenderPresentation& presentation)                                                                                                  = 0;
-        virtual void drawShadow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad1,
-                                const Config::CGradientValueData& grad2, float lerp, float a, const SWindowRenderPresentation& presentation)                                    = 0;
         virtual void drawGlow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& color, float a) = 0;
         virtual void drawGlow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad1,
                               const Config::CGradientValueData& grad2, float lerp, float a)                                                                                     = 0;

@@ -4,6 +4,8 @@
 #include <algorithm>
 #include "../BackdropHash.hpp"
 #include "../../Compositor.hpp"
+#include "../../animation/AnimationManager.hpp"
+#include "../../config/shared/animation/AnimationTree.hpp"
 #include "../../config/ConfigValue.hpp"
 #include "../../desktop/state/FocusState.hpp"
 #include "../pass/ShadowPassElement.hpp"
@@ -45,6 +47,50 @@ std::string CHyprDropShadowDecoration::getDisplayName() {
 
 void CHyprDropShadowDecoration::initializeAnimations() {
     m_gradient.initializeAnimations(m_window.lock(), self(), "fadeShadow", "shadowangle");
+    Animation::mgr()->createAnimation(1.F, m_activeProgress, Config::animationTree()->getAnimationPropertyConfig("fadeShadow"), m_window.lock(), self(), AVARDAMAGE_DECORATION);
+}
+
+CHyprDropShadowDecoration::SShadowShape CHyprDropShadowDecoration::stateShape(bool active) {
+    static auto PRANGE          = CConfigValue<Config::INTEGER>("decoration:shadow:range");
+    static auto PRANGEINACTIVE  = CConfigValue<Config::INTEGER>("decoration:shadow:range_inactive");
+    static auto PPOWER          = CConfigValue<Config::INTEGER>("decoration:shadow:render_power");
+    static auto PPOWERINACTIVE  = CConfigValue<Config::INTEGER>("decoration:shadow:render_power_inactive");
+    static auto POFFSET         = CConfigValue<Config::VEC2>("decoration:shadow:offset");
+    static auto POFFSETINACTIVE = CConfigValue<Config::VEC2>("decoration:shadow:offset_inactive");
+
+    const auto  pick = [active](const auto& value, const auto& inactive) { return !active && inactive.setByUser() ? *inactive : *value; };
+    const auto  OFFSET = pick(POFFSET, POFFSETINACTIVE);
+
+    return {
+        .range  = sc<float>(pick(PRANGE, PRANGEINACTIVE)),
+        .power  = sc<float>(pick(PPOWER, PPOWERINACTIVE)),
+        .offset = {OFFSET.x, OFFSET.y},
+    };
+}
+
+CHyprDropShadowDecoration::SShadowShape CHyprDropShadowDecoration::currentShape() const {
+    const auto  ACTIVE   = stateShape(true);
+    const auto  INACTIVE = stateShape(false);
+    const float T        = m_activeProgress ? m_activeProgress->value() : 1.F;
+
+    return {
+        .range  = INACTIVE.range + ((ACTIVE.range - INACTIVE.range) * T),
+        .power  = INACTIVE.power + ((ACTIVE.power - INACTIVE.power) * T),
+        .offset = INACTIVE.offset + ((ACTIVE.offset - INACTIVE.offset) * T),
+    };
+}
+
+CBox CHyprDropShadowDecoration::shadowBox(const CBox& windowBox, const SShadowShape& shape) {
+    static auto PSHADOWSCALE = CConfigValue<Config::FLOAT>("decoration:shadow:scale");
+
+    CBox        box = windowBox;
+    box.x -= shape.range;
+    box.y -= shape.range;
+    box.w += 2 * shape.range;
+    box.h += 2 * shape.range;
+
+    // scale the box in relation to the center of the box
+    return box.scaleFromCenter(std::clamp(*PSHADOWSCALE, 0.f, 1.f)).translate(shape.offset);
 }
 
 void CHyprDropShadowDecoration::updateState() {
@@ -55,6 +101,10 @@ void CHyprDropShadowDecoration::updateState() {
     if (!PWINDOW)
         return;
 
+    const bool ACTIVE = PWINDOW == Desktop::focusState()->window();
+    if (m_activeProgress && m_activeProgress->goal() != (ACTIVE ? 1.F : 0.F))
+        *m_activeProgress = ACTIVE ? 1.F : 0.F;
+
     const auto TRAITS = PWINDOW->backend().traits();
     if (TRAITS.overrideRedirect || TRAITS.suggestsNoBorder) {
         m_gradient.setTarget(Config::CGradientValueData{CHyprColor(0, 0, 0, 0)}, false);
@@ -63,7 +113,7 @@ void CHyprDropShadowDecoration::updateState() {
 
     auto* const SHADOWCOL         = sc<Config::CGradientValueData*>(PSHADOWCOL.ptr());
     auto* const SHADOWCOLINACTIVE = sc<Config::CGradientValueData*>(PSHADOWCOLINACTIVE.ptr());
-    if (PWINDOW == Desktop::focusState()->window()) {
+    if (ACTIVE) {
         m_gradient.setTarget(*SHADOWCOL);
         return;
     }
@@ -73,6 +123,9 @@ void CHyprDropShadowDecoration::updateState() {
 
 void CHyprDropShadowDecoration::onWindowMap() {
     m_gradient.onWindowMap();
+    // A window maps at its focus state's size instead of growing into it.
+    if (m_activeProgress)
+        m_activeProgress->setValueAndWarp(m_activeProgress->goal());
 }
 
 void CHyprDropShadowDecoration::onWindowFocus() {
@@ -170,10 +223,7 @@ bool CHyprDropShadowDecoration::canRender(PHLMONITOR pMonitor) {
 }
 
 std::optional<CBox> CHyprDropShadowDecoration::boundingBoxLogical(PHLMONITOR pMonitor, const Render::SWindowRenderPresentation& presentation) const {
-    static auto PSHADOWS      = CConfigValue<Config::BOOL>("decoration:shadow:enabled");
-    static auto PSHADOWSIZE   = CConfigValue<Config::INTEGER>("decoration:shadow:range");
-    static auto PSHADOWSCALE  = CConfigValue<Config::FLOAT>("decoration:shadow:scale");
-    static auto PSHADOWOFFSET = CConfigValue<Config::VEC2>("decoration:shadow:offset");
+    static auto PSHADOWS = CConfigValue<Config::BOOL>("decoration:shadow:enabled");
 
     if (!*PSHADOWS || !pMonitor)
         return CBox{};
@@ -183,15 +233,7 @@ std::optional<CBox> CHyprDropShadowDecoration::boundingBoxLogical(PHLMONITOR pMo
         (PWINDOW->isSelfFramedCSD() && !PWINDOW->m_ruleApplicator->noShadow().hasValue()))
         return CBox{};
 
-    CBox fullBox = Render::decorationPositioner()->getBoxWithIncludedDecos(PWINDOW);
-    fullBox.translate(-pMonitor->m_position + presentation.workspaceOffset);
-    fullBox.x -= *PSHADOWSIZE;
-    fullBox.y -= *PSHADOWSIZE;
-    fullBox.w += 2 * *PSHADOWSIZE;
-    fullBox.h += 2 * *PSHADOWSIZE;
-
-    const float SHADOWSCALE = std::clamp(*PSHADOWSCALE, 0.f, 1.f);
-    fullBox.scaleFromCenter(SHADOWSCALE).translate({(*PSHADOWOFFSET).x, (*PSHADOWOFFSET).y});
+    CBox fullBox = shadowBox(Render::decorationPositioner()->getBoxWithIncludedDecos(PWINDOW).translate(-pMonitor->m_position + presentation.workspaceOffset), currentShape());
     fullBox.translate(presentation.floatingOffset);
 
     if (fullBox.width < 1 || fullBox.height < 1)
@@ -202,14 +244,11 @@ std::optional<CBox> CHyprDropShadowDecoration::boundingBoxLogical(PHLMONITOR pMo
 
 bool CHyprDropShadowDecoration::peekBackdropFingerprint(PHLMONITOR pMonitor, float a, const Render::SWindowRenderPresentation& presentation, CBox& outPhysBox,
                                                         uint64_t& outHash) const {
-    static auto PSHADOWS      = CConfigValue<Config::INTEGER>("decoration:shadow:enabled");
-    static auto PSHADOWSIZE   = CConfigValue<Config::INTEGER>("decoration:shadow:range");
-    static auto PSHADOWSCALE  = CConfigValue<Config::FLOAT>("decoration:shadow:scale");
-    static auto PSHADOWOFFSET = CConfigValue<Config::VEC2>("decoration:shadow:offset");
-    static auto PSHADOWPOWER  = CConfigValue<Config::INTEGER>("decoration:shadow:render_power");
-    static auto PSHADOWSHARP  = CConfigValue<Config::INTEGER>("decoration:shadow:sharp");
+    static auto PSHADOWS        = CConfigValue<Config::BOOL>("decoration:shadow:enabled");
+    static auto PSHADOWSHARP    = CConfigValue<Config::BOOL>("decoration:shadow:sharp");
+    static auto PSHADOWGAUSSIAN = CConfigValue<Config::BOOL>("decoration:shadow:gaussian");
 
-    if (*PSHADOWS != 1 || !pMonitor)
+    if (!*PSHADOWS || !pMonitor)
         return false;
 
     const auto PWINDOW = m_window.lock();
@@ -230,15 +269,8 @@ bool CHyprDropShadowDecoration::peekBackdropFingerprint(PHLMONITOR pMonitor, flo
     const auto CORRECTIONOFFSET = sc<float>(BORDERSIZE * (M_SQRT2 - 1) * std::max(2.0 - ROUNDINGPOWER, 0.0));
     const auto ROUNDING         = ROUNDINGBASE.expanded(BORDERSIZE - CORRECTIONOFFSET);
 
-    CBox       fullBox = Render::decorationPositioner()->getBoxWithIncludedDecos(PWINDOW);
-    fullBox.translate(-pMonitor->m_position + presentation.workspaceOffset);
-    fullBox.x -= *PSHADOWSIZE;
-    fullBox.y -= *PSHADOWSIZE;
-    fullBox.w += 2 * *PSHADOWSIZE;
-    fullBox.h += 2 * *PSHADOWSIZE;
-
-    const float SHADOWSCALE = std::clamp(*PSHADOWSCALE, 0.f, 1.f);
-    fullBox.scaleFromCenter(SHADOWSCALE).translate({(*PSHADOWOFFSET).x, (*PSHADOWOFFSET).y});
+    const auto SHAPE   = currentShape();
+    CBox       fullBox = shadowBox(Render::decorationPositioner()->getBoxWithIncludedDecos(PWINDOW).translate(-pMonitor->m_position + presentation.workspaceOffset), SHAPE);
     fullBox.translate(presentation.floatingOffset);
 
     if (fullBox.width < 1 || fullBox.height < 1)
@@ -252,9 +284,10 @@ bool CHyprDropShadowDecoration::peekBackdropFingerprint(PHLMONITOR pMonitor, flo
     BH::mixBox(h, fullBox);
     BH::mixRadii(h, ROUNDING);
     BH::mixFloat(h, ROUNDINGPOWER);
-    BH::mix(h, sc<uint64_t>(*PSHADOWSIZE));
-    BH::mix(h, sc<uint64_t>(*PSHADOWPOWER));
+    BH::mixFloat(h, SHAPE.range);
+    BH::mixFloat(h, SHAPE.power);
     BH::mix(h, sc<uint64_t>(*PSHADOWSHARP));
+    BH::mix(h, sc<uint64_t>(*PSHADOWGAUSSIAN));
     BH::mixFloat(h, a);
     BH::mixAnimatedGradient(h, GRADIENT);
     outHash = h;
@@ -268,9 +301,8 @@ SShadowRenderData CHyprDropShadowDecoration::getRenderData(Render::CRenderContex
 
     const auto  PWINDOW = m_window.lock();
 
-    static auto PSHADOWSIZE   = CConfigValue<Config::INTEGER>("decoration:shadow:range");
-    static auto PSHADOWSCALE  = CConfigValue<Config::FLOAT>("decoration:shadow:scale");
-    static auto PSHADOWOFFSET = CConfigValue<Config::VEC2>("decoration:shadow:offset");
+    static auto PSHADOWSCALE    = CConfigValue<Config::FLOAT>("decoration:shadow:scale");
+    static auto PSHADOWGAUSSIAN = CConfigValue<Config::BOOL>("decoration:shadow:gaussian");
 
     const auto  BORDERSIZE       = PWINDOW->presentation().borderSize();
     const auto  ROUNDINGBASE     = Math::SCornerRadii{PWINDOW->presentation().rounding()};
@@ -282,37 +314,36 @@ SShadowRenderData CHyprDropShadowDecoration::getRenderData(Render::CRenderContex
     updateWindow(PWINDOW);
 
     // draw the shadow
-    CBox fullBox = m_lastWindowBoxWithDecos;
-    fullBox.translate(-pMonitor->m_position + WORKSPACEOFFSET);
-    fullBox.x -= *PSHADOWSIZE;
-    fullBox.y -= *PSHADOWSIZE;
-    fullBox.w += 2 * *PSHADOWSIZE;
-    fullBox.h += 2 * *PSHADOWSIZE;
+    const auto WINDOWBOX = m_lastWindowBoxWithDecos.copy().translate(-pMonitor->m_position + WORKSPACEOFFSET);
+    const auto SHAPE     = currentShape();
+    CBox       fullBox   = shadowBox(WINDOWBOX, SHAPE);
 
-    const float SHADOWSCALE = std::clamp(*PSHADOWSCALE, 0.f, 1.f);
-
-    // scale the box in relation to the center of the box
-    fullBox.scaleFromCenter(SHADOWSCALE).translate({(*PSHADOWOFFSET).x, (*PSHADOWOFFSET).y});
+    // Cover both focus states so a focus fade never re-lays out the window.
+    const auto ACTIVEBOX   = shadowBox(WINDOWBOX, stateShape(true));
+    const auto INACTIVEBOX = shadowBox(WINDOWBOX, stateShape(false));
+    const auto EXTENTTL    = Vector2D{std::min(ACTIVEBOX.x, INACTIVEBOX.x), std::min(ACTIVEBOX.y, INACTIVEBOX.y)};
+    const auto EXTENTBR    = Vector2D{std::max(ACTIVEBOX.x + ACTIVEBOX.w, INACTIVEBOX.x + INACTIVEBOX.w), std::max(ACTIVEBOX.y + ACTIVEBOX.h, INACTIVEBOX.y + INACTIVEBOX.h)};
 
     // Build the rendered box in device pixels from the window box, so it lines up with the surface and border.
-    const auto WINDOWORIGIN = m_lastWindowPos + WORKSPACEOFFSET + presentation.floatingOffset - pMonitor->m_position;
-    const auto DECOEXTENTS  = m_lastWindowBoxWithDecos.extentsFrom(m_lastWindowBox);
-    CBox       renderBox    = CBox{WINDOWORIGIN, m_lastWindowSize}.scale(pMonitor->m_scale).round();
+    const float SHADOWSCALE  = std::clamp(*PSHADOWSCALE, 0.f, 1.f);
+    const auto  WINDOWORIGIN = m_lastWindowPos + WORKSPACEOFFSET + presentation.floatingOffset - pMonitor->m_position;
+    const auto  DECOEXTENTS  = m_lastWindowBoxWithDecos.extentsFrom(m_lastWindowBox);
+    CBox        renderBox    = CBox{WINDOWORIGIN, m_lastWindowSize}.scale(pMonitor->m_scale).round();
     renderBox.addExtents((DECOEXTENTS * pMonitor->m_scale).round());
-    renderBox.expand(std::round(*PSHADOWSIZE * pMonitor->m_scale));
-    renderBox.scaleFromCenter(SHADOWSCALE).translate(Vector2D{(*PSHADOWOFFSET).x, (*PSHADOWOFFSET).y} * pMonitor->m_scale).round();
+    renderBox.expand(std::round(SHAPE.range * pMonitor->m_scale));
+    renderBox.scaleFromCenter(SHADOWSCALE).translate(SHAPE.offset * pMonitor->m_scale).round();
 
     m_lastWindowPos += WORKSPACEOFFSET;
     m_extents = {
         .topLeft =
             {
-                m_lastWindowPos.x - fullBox.x - pMonitor->m_position.x + 2,
-                m_lastWindowPos.y - fullBox.y - pMonitor->m_position.y + 2,
+                m_lastWindowPos.x - EXTENTTL.x - pMonitor->m_position.x + 2,
+                m_lastWindowPos.y - EXTENTTL.y - pMonitor->m_position.y + 2,
             },
         .bottomRight =
             {
-                fullBox.x + fullBox.width + pMonitor->m_position.x - m_lastWindowPos.x - m_lastWindowSize.x + 2,
-                fullBox.y + fullBox.height + pMonitor->m_position.y - m_lastWindowPos.y - m_lastWindowSize.y + 2,
+                EXTENTBR.x + pMonitor->m_position.x - m_lastWindowPos.x - m_lastWindowSize.x + 2,
+                EXTENTBR.y + pMonitor->m_position.y - m_lastWindowPos.y - m_lastWindowSize.y + 2,
             },
     };
 
@@ -326,7 +357,9 @@ SShadowRenderData CHyprDropShadowDecoration::getRenderData(Render::CRenderContex
         .fullBox       = renderBox,
         .rounding      = ROUNDING,
         .roundingPower = ROUNDINGPOWER,
-        .size          = *PSHADOWSIZE,
+        .range         = SHAPE.range,
+        .power         = SHAPE.power,
+        .gaussian      = *PSHADOWGAUSSIAN,
     };
 }
 
@@ -347,13 +380,14 @@ void CHyprDropShadowDecoration::render(Render::CRenderContext& ctx, PHLMONITOR p
 
     Render::renderer()->disableScissor();
 
-    const auto GRADIENT = m_gradient.renderState();
+    const auto                   GRADIENT = m_gradient.renderState();
+    const Render::SShadowFalloff FALLOFF  = {.range = sc<float>(data.range * pMonitor->m_scale), .power = data.power, .gaussian = data.gaussian};
 
     if (GRADIENT.transitioning)
-        drawShadowInternal(ctx, data.fullBox, data.rounding * pMonitor->m_scale, data.roundingPower, data.size * pMonitor->m_scale, GRADIENT.previous, GRADIENT.current,
-                           GRADIENT.progress, a, presentation);
+        drawShadowInternal(ctx, data.fullBox, data.rounding * pMonitor->m_scale, data.roundingPower, FALLOFF, GRADIENT.previous, GRADIENT.current, GRADIENT.progress, a,
+                           presentation);
     else
-        drawShadowInternal(ctx, data.fullBox, data.rounding * pMonitor->m_scale, data.roundingPower, data.size * pMonitor->m_scale, GRADIENT.current, a, presentation);
+        drawShadowInternal(ctx, data.fullBox, data.rounding * pMonitor->m_scale, data.roundingPower, FALLOFF, GRADIENT.current, a, presentation);
 
     reposition(ctx);
 }
@@ -362,8 +396,9 @@ eDecorationLayer CHyprDropShadowDecoration::getDecorationLayer() {
     return DECORATION_LAYER_BOTTOM;
 }
 
-void CHyprDropShadowDecoration::drawShadowInternal(Render::CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range,
-                                                   const Config::CGradientValueData& grad, float a, const Render::SWindowRenderPresentation& presentation) {
+void CHyprDropShadowDecoration::drawShadowInternal(Render::CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower,
+                                                   const Render::SShadowFalloff& falloff, const Config::CGradientValueData& grad, float a,
+                                                   const Render::SWindowRenderPresentation& presentation) {
     static auto PSHADOWSHARP = CConfigValue<Config::BOOL>("decoration:shadow:sharp");
 
     if (box.w < 1 || box.h < 1)
@@ -383,12 +418,12 @@ void CHyprDropShadowDecoration::drawShadowInternal(Render::CRenderContext& ctx, 
                                  },
                                  box);
     } else
-        Render::renderer()->drawShadow(ctx, box, round, roundingPower, range, grad, a, presentation);
+        Render::renderer()->drawShadow(ctx, box, round, roundingPower, falloff, grad, a, presentation);
 }
 
-void CHyprDropShadowDecoration::drawShadowInternal(Render::CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range,
-                                                   const Config::CGradientValueData& grad1, const Config::CGradientValueData& grad2, float lerp, float a,
-                                                   const Render::SWindowRenderPresentation& presentation) {
+void CHyprDropShadowDecoration::drawShadowInternal(Render::CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower,
+                                                   const Render::SShadowFalloff& falloff, const Config::CGradientValueData& grad1, const Config::CGradientValueData& grad2,
+                                                   float lerp, float a, const Render::SWindowRenderPresentation& presentation) {
     static auto PSHADOWSHARP = CConfigValue<Config::BOOL>("decoration:shadow:sharp");
 
     if (box.w < 1 || box.h < 1)
@@ -411,5 +446,5 @@ void CHyprDropShadowDecoration::drawShadowInternal(Render::CRenderContext& ctx, 
                                  },
                                  box);
     } else
-        Render::renderer()->drawShadow(ctx, box, round, roundingPower, range, grad1, grad2, lerp, a, presentation);
+        Render::renderer()->drawShadow(ctx, box, round, roundingPower, falloff, grad1, grad2, lerp, a, presentation);
 }

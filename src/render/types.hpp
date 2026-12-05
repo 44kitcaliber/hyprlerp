@@ -52,6 +52,12 @@ namespace Render {
         CRegion finalDamage;
     };
 
+    struct SShadowFalloff {
+        float range    = 0.F; // physical px
+        float power    = 3.F;
+        bool  gaussian = false; // sigma = range / 3, power unused
+    };
+
     struct SRenderWorkspaceUntilData {
         PHLLS     ls;
         PHLWINDOW w;
