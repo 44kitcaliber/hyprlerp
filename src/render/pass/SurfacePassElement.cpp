@@ -141,14 +141,20 @@ bool CSurfacePassElement::needsLiveBlur(Render::CRenderContext& ctx) {
     if (m_data.popup)
         return BLUR;
 
+    if (m_data.useBlurShapes && m_data.blurShapes.empty())
+        return false;
+
     const bool NEWOPTIM   = g_pHyprRenderer->shouldUseNewBlurOptimizations(ctx, m_data.pLS, m_data.pWindow);
-    const bool FORCE_LIVE = m_data.blockBlurOptimization || m_data.liquid || m_data.blurMask > 0.F || m_data.blurVariant.has_value() || m_data.blurStrength < 0.999F;
+    const bool FORCE_LIVE = m_data.blockBlurOptimization || m_data.liquid || m_data.useBlurShapes || m_data.blurMask > 0.F || m_data.blurVariant.has_value() || m_data.blurStrength < 0.999F;
 
     return BLUR && (FORCE_LIVE || !NEWOPTIM);
 }
 
 bool CSurfacePassElement::needsPrecomputeBlur(Render::CRenderContext& ctx) {
     if (!m_data.popup && m_data.surfaceCounter > 0 && !m_data.subsurfaceBlur)
+        return false;
+
+    if (m_data.useBlurShapes && m_data.blurShapes.empty())
         return false;
 
     auto        PSURFACE = Desktop::View::CWLSurface::fromResource(m_data.surface);
@@ -163,7 +169,7 @@ bool CSurfacePassElement::needsPrecomputeBlur(Render::CRenderContext& ctx) {
         return false;
 
     const bool NEWOPTIM   = g_pHyprRenderer->shouldUseNewBlurOptimizations(ctx, m_data.pLS, m_data.pWindow);
-    const bool FORCE_LIVE = m_data.blockBlurOptimization || m_data.liquid || m_data.blurMask > 0.F || m_data.blurVariant.has_value() || m_data.blurStrength < 0.999F;
+    const bool FORCE_LIVE = m_data.blockBlurOptimization || m_data.liquid || m_data.useBlurShapes || m_data.blurMask > 0.F || m_data.blurVariant.has_value() || m_data.blurStrength < 0.999F;
 
     return BLUR && NEWOPTIM && !FORCE_LIVE;
 }
@@ -176,6 +182,26 @@ CRegion CSurfacePassElement::liveBlurRegion(Render::CRenderContext& ctx) {
     const CBox TEX_BOX = getTexBox();
     if (TEX_BOX.width < 1.0 || TEX_BOX.height < 1.0)
         return {};
+
+    if (m_data.useBlurShapes) {
+        if (m_data.blurShapes.empty() || !m_data.surface || m_data.surface->m_current.size.x <= 0 || m_data.surface->m_current.size.y <= 0)
+            return {};
+        const Vector2D scale = TEX_BOX.size() / m_data.surface->m_current.size;
+        CRegion        roi;
+        for (const auto& sh : m_data.blurShapes) {
+            CBox b = {
+                TEX_BOX.x + sh.box.x * scale.x,
+                TEX_BOX.y + sh.box.y * scale.y,
+                sh.box.width * scale.x,
+                sh.box.height * scale.y,
+            };
+            b.expand(2.0);
+            b = b.intersection(TEX_BOX);
+            if (b.width >= 1.0 && b.height >= 1.0)
+                roi.add(b);
+        }
+        return roi;
+    }
 
     // Clip blur_input_region layers to their padded input region so hidden/click-through areas don't break occlusion.
     if (m_data.pLS && m_data.pLS->m_ruleApplicator->blurInputRegion().valueOrDefault() && m_data.surface && !m_data.surface->m_current.inputIsInfinite &&

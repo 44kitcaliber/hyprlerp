@@ -185,6 +185,7 @@ namespace Render::GL {
             float                     liquidDirectStrength = 1.F;
             SP<SLiquidMaskCache>      liquidMaskCache;
             std::optional<SBlurShape> liquidDirectShape;
+            std::vector<SBlurShape>   blurShapes;
         };
 
         struct SBorderRenderData {

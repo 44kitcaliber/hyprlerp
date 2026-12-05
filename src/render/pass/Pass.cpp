@@ -151,8 +151,16 @@ namespace {
                     BH::mixFloat(h, ps->m_overallOpacity);
                 }
                 BH::mix(h, sc<uint64_t>(d.rounding));
-                BH::mix(h, (d.blur ? 1ULL : 0ULL) | (d.liquid ? 2ULL : 0ULL));
+                BH::mix(h, (d.blur ? 1ULL : 0ULL) | (d.liquid ? 2ULL : 0ULL) | (d.useBlurShapes ? 4ULL : 0ULL));
                 BH::mixFloat(h, d.blurMask);
+                if (d.useBlurShapes) {
+                    BH::mix(h, sc<uint64_t>(d.blurShapes.size()));
+                    for (const auto& sh : d.blurShapes) {
+                        BH::mixBox(h, sh.box);
+                        BH::mixFloat(h, sh.radius);
+                        BH::mixFloat(h, sh.alpha);
+                    }
+                }
                 if (surf->needsLiveBlurCached) {
                     if (selfBackdropHash == 0)
                         return false;

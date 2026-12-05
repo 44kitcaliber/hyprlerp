@@ -641,8 +641,13 @@ bool CLayerSurface::shouldBlur() const {
         return true;
 
     auto surface = wlSurface();
-    if (surface && surface->m_backdrop.active)
-        return !surface->m_backdrop.disabled;
+    if (surface && surface->m_backdrop.active) {
+        if (surface->m_backdrop.disabled)
+            return false;
+        if (surface->m_backdrop.mode == Render::eBlurMode::BLUR_MODE_SHAPES)
+            return !surface->m_backdrop.shapes.empty();
+        return true;
+    }
 
     if (surface && surface->m_hasBackgroundEffect)
         return !surface->m_blurRegion.empty();

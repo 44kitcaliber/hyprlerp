@@ -85,9 +85,10 @@ void CGLElementRenderer::draw(CRenderContext& ctx, WP<CTexPassElement> element, 
     const auto& m_data = element->m_data;
 
     static auto PPROPORTIONAL         = CConfigValue<Config::INTEGER>("decoration:blur:proportional");
+    const bool  BLUR_SHAPES_ACTIVE    = m_data.useBlurShapes && !m_data.blurShapesRender.empty() && m_data.blur && m_data.blurredBG;
     const bool  LIQUID_ACTIVE         = m_data.liquid && m_data.blur && m_data.blurredBG;
-    const bool  BLUR_MASK_ACTIVE      = !LIQUID_ACTIVE && m_data.blurMask > 0.F && m_data.blur && m_data.blurredBG;
-    const bool  FORCE_BLUR_BLEND      = m_data.forceBlurBlend || LIQUID_ACTIVE || BLUR_MASK_ACTIVE;
+    const bool  BLUR_MASK_ACTIVE      = !LIQUID_ACTIVE && !BLUR_SHAPES_ACTIVE && m_data.blurMask > 0.F && m_data.blur && m_data.blurredBG;
+    const bool  FORCE_BLUR_BLEND      = m_data.forceBlurBlend || LIQUID_ACTIVE || BLUR_MASK_ACTIVE || BLUR_SHAPES_ACTIVE;
     const bool  BYPASSES_BLUR_WRAPPER = m_data.blur && FORCE_BLUR_BLEND;
 
     g_pHyprOpenGL->renderTexture(ctx, //
@@ -109,10 +110,10 @@ void CGLElementRenderer::draw(CRenderContext& ctx, WP<CTexPassElement> element, 
                                      .round            = m_data.round,
                                      .roundingPower    = m_data.roundingPower,
                                      .roundingBox      = m_data.roundingBox,
-                                     .blurProportional = BYPASSES_BLUR_WRAPPER && (*PPROPORTIONAL != 0),
-                                     .liquidUnblend    = LIQUID_ACTIVE,
+                                     .blurProportional = BYPASSES_BLUR_WRAPPER && !BLUR_SHAPES_ACTIVE && (*PPROPORTIONAL != 0),
+                                     .liquidUnblend    = LIQUID_ACTIVE && !BLUR_SHAPES_ACTIVE,
                                      .blurMask         = BLUR_MASK_ACTIVE,
-                                     .discardActive    = m_data.discardActive || (LIQUID_ACTIVE && ((m_data.discardMode & DISCARD_ALPHA) || m_data.ignoreAlpha.has_value())),
+                                     .discardActive    = BLUR_SHAPES_ACTIVE ? false : (m_data.discardActive || (LIQUID_ACTIVE && ((m_data.discardMode & DISCARD_ALPHA) || m_data.ignoreAlpha.has_value()))),
                                      .allowCustomUV    = m_data.allowCustomUV,
                                      .wrapX            = m_data.wrapX,
                                      .wrapY            = m_data.wrapY,
@@ -129,6 +130,7 @@ void CGLElementRenderer::draw(CRenderContext& ctx, WP<CTexPassElement> element, 
                                      .liquidDirectStrength        = m_data.liquidDirectStrength,
                                      .liquidMaskCache             = m_data.liquidMaskCache,
                                      .liquidDirectShape           = m_data.liquidDirectShape,
+                                     .blurShapes                  = BLUR_SHAPES_ACTIVE ? m_data.blurShapesRender : std::vector<SBlurShape>{},
                                  });
 };
 

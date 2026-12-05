@@ -83,6 +83,9 @@ class CTexPassElement : public IPassElement {
         bool                              liquidDirect      = false;
         float                             liquidDirectStrength = 1.F;
         std::optional<Render::SBlurShape> liquidDirectShape;
+        bool                              useBlurShapes = false;
+        std::vector<Render::SBlurShape>   blurShapes;
+        std::vector<Render::SBlurShape>   blurShapesRender;
         Render::SWindowRenderPresentation workspacePresentation;
     };
 

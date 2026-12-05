@@ -12,6 +12,22 @@ uniform vec2      uvSize;
 uniform vec2      uvOffset;
 uniform sampler2D blurredBG;
 uniform float     blurAlpha;
+#ifndef BLUR_SHAPE_UNIFORMS_DECLARED
+#define BLUR_SHAPE_UNIFORMS_DECLARED
+uniform int       blurShapeCount;
+uniform vec4      blurShapeExtents[24];
+uniform vec2      blurShapeParams[24];
+
+float blurShapeSdf(vec4 ext, float rad, vec2 pos) {
+    vec2  halfSz = 0.5 * ext.zw;
+    vec2  center = ext.xy + halfSz;
+    float r      = clamp(rad, 0.0, min(halfSz.x, halfSz.y));
+    vec2  p      = pos - center;
+    vec2  b      = max(halfSz - vec2(r), vec2(0.0));
+    vec2  q      = abs(p) - b;
+    return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+#endif
 #if USE_LIQUID_FINISH
 #include "liquidEffect.glsl"
 #endif
@@ -202,6 +218,23 @@ void main() {
 #else
     vec2 blurUV = v_texcoord * uvSize + uvOffset;
 #endif
+    bool  hasBlurShapes = blurShapeCount > 0;
+    float shapeCoverage = 1.0;
+    if (hasBlurShapes) {
+        float maxCov = 0.0;
+        for (int i = 0; i < 24; ++i) {
+            if (i >= blurShapeCount)
+                break;
+            vec4  ext = blurShapeExtents[i];
+            float sa  = blurShapeParams[i].y;
+            if (ext.z > 0.0 && ext.w > 0.0 && sa > 1e-4) {
+                float sd  = blurShapeSdf(ext, blurShapeParams[i].x, gl_FragCoord.xy);
+                float cov = clamp(0.5 - sd, 0.0, 1.0) * sa;
+                maxCov    = max(maxCov, cov);
+            }
+        }
+        shapeCoverage = maxCov;
+    }
 #if USE_LIQUID_FINISH
     float liquidScale = liquidUvScale > 0.0 ? liquidUvScale : 1.0;
     vec2  liquidUV    = blurUV * liquidScale;
@@ -211,9 +244,9 @@ void main() {
     bool  hasCachedLiquid = false;
 #endif
 #if USE_BLUR_MATTE
-    float pixBlurAlphaMask = liquidKey.a > 0.0 ? blurAlphaMask * blurAlpha * keyCoverage : blurAlphaMask * blurAlpha;
+    float pixBlurAlphaMask = hasBlurShapes ? blurAlphaMask * blurAlpha * shapeCoverage : (liquidKey.a > 0.0 ? blurAlphaMask * blurAlpha * keyCoverage : blurAlphaMask * blurAlpha);
 #if USE_DISCARD
-    if (discardAlpha && liquidKey.a <= 0.0 && pixColor.a <= discardAlphaValue)
+    if (!hasBlurShapes && discardAlpha && liquidKey.a <= 0.0 && pixColor.a <= discardAlphaValue)
         pixBlurAlphaMask = 0.0;
 #endif
     vec4  blurredPixColor = texture(blurredBG, blurUV);
@@ -234,13 +267,13 @@ void main() {
     pixColor             = vec4(blurredPixColor.rgb * maskAlpha, maskAlpha);
 #else
 #if USE_BLUR_ALPHA_MASK
-    if (pixColor.a <= 0.0 && keyCoverage <= 0.0)
+    if (pixColor.a <= 0.0 && keyCoverage <= 0.0 && (!hasBlurShapes || shapeCoverage <= 0.0))
         discard;
 #endif
 #if USE_DISCARD
-    float pixBlurAlphaMask = (liquidKey.a > 0.0 ? keyCoverage : (discardAlpha && pixColor.a <= discardAlphaValue ? 0.0 : 1.0)) * blurAlpha;
+    float pixBlurAlphaMask = (hasBlurShapes ? shapeCoverage : (liquidKey.a > 0.0 ? keyCoverage : (discardAlpha && pixColor.a <= discardAlphaValue ? 0.0 : 1.0))) * blurAlpha;
 #else
-    float pixBlurAlphaMask = (liquidKey.a > 0.0 ? keyCoverage : 1.0) * blurAlpha;
+    float pixBlurAlphaMask = (hasBlurShapes ? shapeCoverage : (liquidKey.a > 0.0 ? keyCoverage : 1.0)) * blurAlpha;
 #endif
 #if USE_BLUR_PROPORTIONAL
     float t               = 1.0 - pixColor.a;
@@ -277,9 +310,9 @@ void main() {
 #endif
 #if USE_BLUR
 #if USE_BLUR_MATTE
-    float mirrorBlurAlphaMask = liquidKey.a > 0.0 ? blurAlphaMask * blurAlpha * keyCoverage : blurAlphaMask * blurAlpha;
+    float mirrorBlurAlphaMask = hasBlurShapes ? blurAlphaMask * blurAlpha * shapeCoverage : (liquidKey.a > 0.0 ? blurAlphaMask * blurAlpha * keyCoverage : blurAlphaMask * blurAlpha);
 #if USE_DISCARD
-    if (discardAlpha && liquidKey.a <= 0.0 && mirrorColor.a <= discardAlphaValue)
+    if (!hasBlurShapes && discardAlpha && liquidKey.a <= 0.0 && mirrorColor.a <= discardAlphaValue)
         mirrorBlurAlphaMask = 0.0;
 #endif
     vec4  blurredMirrorColor = texture(blurredBG, blurUV);
@@ -301,12 +334,12 @@ void main() {
         mirrorColor = vec4(0.0);
 #else
 #if USE_BLUR_ALPHA_MASK
-    if (mirrorColor.a > 0.0 || keyCoverage > 0.0) {
+    if (mirrorColor.a > 0.0 || keyCoverage > 0.0 || (hasBlurShapes && shapeCoverage > 0.0)) {
 #endif
 #if USE_DISCARD
-        float mirrorBlurAlphaMask = (liquidKey.a > 0.0 ? keyCoverage : (discardAlpha && mirrorColor.a <= discardAlphaValue ? 0.0 : 1.0)) * blurAlpha;
+        float mirrorBlurAlphaMask = (hasBlurShapes ? shapeCoverage : (liquidKey.a > 0.0 ? keyCoverage : (discardAlpha && mirrorColor.a <= discardAlphaValue ? 0.0 : 1.0))) * blurAlpha;
 #else
-        float mirrorBlurAlphaMask = (liquidKey.a > 0.0 ? keyCoverage : 1.0) * blurAlpha;
+        float mirrorBlurAlphaMask = (hasBlurShapes ? shapeCoverage : (liquidKey.a > 0.0 ? keyCoverage : 1.0)) * blurAlpha;
 #endif
 #if USE_BLUR_PROPORTIONAL
         float t                  = 1.0 - pixColor.a;

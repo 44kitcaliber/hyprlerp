@@ -1549,6 +1549,24 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         shader->setUniformFloat2(SHADER_UV_OFFSET, BLURUV.x, BLURUV.y);
         shader->setUniformFloat2(SHADER_UV_SIZE, BLURUV.w, BLURUV.h);
 
+        const int shapeCount = sc<int>(std::min(data.blurShapes.size(), MAX_BLUR_SHAPES));
+        shader->setUniformInt(SHADER_BLUR_SHAPE_COUNT, shapeCount);
+        if (shapeCount > 0) {
+            std::vector<float> extents(MAX_BLUR_SHAPES * 4, 0.F);
+            std::vector<float> params(MAX_BLUR_SHAPES * 2, 0.F);
+            for (int i = 0; i < shapeCount; ++i) {
+                const auto& sh     = data.blurShapes[i];
+                extents[i * 4 + 0] = sc<float>(sh.box.x);
+                extents[i * 4 + 1] = sc<float>(sh.box.y);
+                extents[i * 4 + 2] = sc<float>(sh.box.width);
+                extents[i * 4 + 3] = sc<float>(sh.box.height);
+                params[i * 2 + 0]  = std::max(sh.radius, 0.F);
+                params[i * 2 + 1]  = std::clamp(sh.alpha, 0.F, 1.F);
+            }
+            shader->setUniform4fv(SHADER_BLUR_SHAPE_EXTENTS, sc<GLsizei>(MAX_BLUR_SHAPES), extents);
+            shader->setUniform2fv(SHADER_BLUR_SHAPE_PARAMS, sc<GLsizei>(MAX_BLUR_SHAPES), params);
+        }
+
         setActiveTexture(GL_TEXTURE0 + 1);
         data.blurredBG->bind();
     }
@@ -1559,6 +1577,7 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         bctx.liquid          = true;
         bctx.liquidMaskCache = data.liquidMaskCache;
         bctx.shape           = data.liquidDirectShape;
+        bctx.blurShapes      = data.blurShapes;
         const SBlurMaterialContext mctx{.blurContext = bctx, .outputDamage = ctx.m_data.damage, .strength = data.liquidDirectStrength};
         CLiquidBlurMaterial(*this).bindFinishToUnit(ctx, shader, mctx, 2);
     }

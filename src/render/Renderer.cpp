@@ -707,6 +707,34 @@ static void applySurfaceBackdrop(CSurfacePassElement::SRenderData& elemData, SP<
     if (!elemData.mainSurface)
         elemData.subsurfaceBlur = true;
 
+    if (bd.mode == Render::eBlurMode::BLUR_MODE_SHAPES) {
+        elemData.useBlurShapes   = true;
+        elemData.blurShapes.clear();
+        elemData.blurShapes.reserve(bd.shapes.size());
+        for (const auto& sh : bd.shapes)
+            elemData.blurShapes.push_back(Render::SBlurShape{.box = sh.box, .radius = sh.radius, .alpha = sh.alpha});
+        elemData.blurMask        = 0.F;
+        elemData.liquidMaskCache.reset();
+        elemData.liquidCommitRev = 0;
+        elemData.blurStrength    = bd.strength;
+
+        if (bd.variant.has_value()) {
+            if (*bd.variant == Render::eBlurType::BLUR_LIQUID) {
+                elemData.liquid      = liquidEnabled;
+                elemData.blurVariant = liquidEnabled ? std::optional<Render::eBlurType>(Render::eBlurType::BLUR_LIQUID) : std::nullopt;
+            } else {
+                elemData.liquid      = false;
+                elemData.blurVariant = bd.variant;
+            }
+        }
+
+        if (elemData.blurShapes.empty()) {
+            elemData.blur   = false;
+            elemData.liquid = false;
+        }
+        return;
+    }
+
     if (ruleOverrides)
         return;
 
@@ -1267,6 +1295,8 @@ void IHyprRenderer::renderLayer(CRenderContext& ctx, PHLLS pLayer, PHLMONITOR pM
     renderdata.liquidMaskCache.reset();
     renderdata.liquidIgnoreAlpha = 0.06F;
     renderdata.liquidCommitRev   = 0;
+    renderdata.useBlurShapes     = false;
+    renderdata.blurShapes.clear();
 
     renderdata.squishOversized = false; // don't squish popups
     renderdata.dontRound       = true;

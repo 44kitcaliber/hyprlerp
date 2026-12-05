@@ -997,6 +997,8 @@ bool CWindow::shouldBlur(const Render::SWindowRenderPresentation& presentation) 
     if (surface && surface->m_backdrop.active) {
         if (surface->m_backdrop.disabled)
             return false;
+        if (surface->m_backdrop.mode == Render::eBlurMode::BLUR_MODE_SHAPES)
+            return !surface->m_backdrop.shapes.empty();
         return !this->presentation().opaque(presentation) || surface->m_backdrop.mode != Render::eBlurMode::BLUR_MODE_NORMAL;
     }
 

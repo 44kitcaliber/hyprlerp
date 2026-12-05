@@ -89,6 +89,8 @@
              summary="alpha-feathered blur mask (surface alpha blends sharp to blurred)"/>
       <entry name="liquid_key" value="2"
              summary="multi-shape key-color JFA SDF mask for liquid glass"/>
+      <entry name="shapes" value="3"
+             summary="client-declared analytical rounded-rect glass/blur shapes"/>
     </enum>
 
     <request name="destroy" type="destructor">
@@ -119,6 +121,27 @@
         takes effect on the next wl_surface.commit.
       </description>
       <arg name="strength" type="fixed"/>
+    </request>
+
+    <request name="clear_shapes">
+      <description summary="clear pending blur/glass shapes">
+        Clears the pending list of analytical rounded-rect shapes.
+        Double-buffered; takes effect on the next wl_surface.commit.
+      </description>
+    </request>
+
+    <request name="add_shape">
+      <description summary="append an analytical rounded-rect blur/glass shape">
+        Appends a rounded rectangle in surface-local logical coordinates with
+        per-shape opacity [0.0, 1.0] to the pending shape list used when mode
+        is shapes. Double-buffered; takes effect on the next wl_surface.commit.
+      </description>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+      <arg name="width" type="fixed"/>
+      <arg name="height" type="fixed"/>
+      <arg name="radius" type="fixed"/>
+      <arg name="alpha" type="fixed"/>
     </request>
   </interface>
 </protocol>

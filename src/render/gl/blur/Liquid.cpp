@@ -605,10 +605,12 @@ void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shad
     const auto  sdfTex =
         (context.blurContext.liquid && effStrength > 0.0F && cache && cache->valid && cache->finalFB && cache->finalFB->isAllocated()) ? cache->finalFB->getTexture() : nullptr;
 
-    const bool hasSdf   = sdfTex && sdfTex->ok();
-    const bool hasShape = !hasSdf && effStrength > 0.0F && context.blurContext.shape && context.blurContext.shape->box.width > 0 && context.blurContext.shape->box.height > 0;
+    const bool hasSdf    = sdfTex && sdfTex->ok();
+    const bool hasShapes = !hasSdf && !context.blurContext.blurShapes.empty();
+    const bool hasShape  = !hasSdf && !hasShapes && effStrength > 0.0F && context.blurContext.shape && context.blurContext.shape->box.width > 0 && context.blurContext.shape->box.height > 0;
 
-    if (!hasSdf && !hasShape) {
+    if (!hasSdf && !hasShapes && !hasShape) {
+        shader->setUniformInt(SHADER_BLUR_SHAPE_COUNT, 0);
         shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_EXTENT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat(SHADER_LIQUID_SHAPE_RADIUS, 0.0F);
@@ -620,6 +622,7 @@ void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shad
     CBox shapeRect;
     CBox sizeBox;
     if (hasSdf) {
+        shader->setUniformInt(SHADER_BLUR_SHAPE_COUNT, 0);
         shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, sc<float>(cache->sdfRect.x), sc<float>(cache->sdfRect.y), sc<float>(cache->sdfRect.w), sc<float>(cache->sdfRect.h));
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_EXTENT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat(SHADER_LIQUID_SHAPE_RADIUS, 0.0F);
@@ -631,8 +634,40 @@ void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shad
 
         shapeRect = cache->renderBox;
         sizeBox   = cache->renderBox;
+    } else if (hasShapes) {
+        const auto&        shapes     = context.blurContext.blurShapes;
+        const int          shapeCount = sc<int>(std::min(shapes.size(), MAX_BLUR_SHAPES));
+        std::vector<float> extents(MAX_BLUR_SHAPES * 4, 0.F);
+        std::vector<float> params(MAX_BLUR_SHAPES * 2, 0.F);
+        double             minX = shapes[0].box.x;
+        double             minY = shapes[0].box.y;
+        double             maxX = shapes[0].box.x + shapes[0].box.width;
+        double             maxY = shapes[0].box.y + shapes[0].box.height;
+        for (int i = 0; i < shapeCount; ++i) {
+            const auto& sh     = shapes[i];
+            extents[i * 4 + 0] = sc<float>(sh.box.x);
+            extents[i * 4 + 1] = sc<float>(sh.box.y);
+            extents[i * 4 + 2] = sc<float>(sh.box.width);
+            extents[i * 4 + 3] = sc<float>(sh.box.height);
+            params[i * 2 + 0]  = std::max(sh.radius, 0.F);
+            params[i * 2 + 1]  = std::clamp(sh.alpha, 0.F, 1.F);
+            minX               = std::min(minX, sh.box.x);
+            minY               = std::min(minY, sh.box.y);
+            maxX               = std::max(maxX, sh.box.x + sh.box.width);
+            maxY               = std::max(maxY, sh.box.y + sh.box.height);
+        }
+        shader->setUniformInt(SHADER_BLUR_SHAPE_COUNT, shapeCount);
+        shader->setUniform4fv(SHADER_BLUR_SHAPE_EXTENTS, sc<GLsizei>(MAX_BLUR_SHAPES), extents);
+        shader->setUniform2fv(SHADER_BLUR_SHAPE_PARAMS, sc<GLsizei>(MAX_BLUR_SHAPES), params);
+        shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, 0.0F, 0.0F, 0.0F, 0.0F);
+        shader->setUniformFloat4(SHADER_LIQUID_SHAPE_EXTENT, 0.0F, 0.0F, 0.0F, 0.0F);
+        shader->setUniformFloat(SHADER_LIQUID_SHAPE_RADIUS, 0.0F);
+
+        shapeRect = CBox{minX, minY, maxX - minX, maxY - minY};
+        sizeBox   = shapeRect;
     } else {
         const auto& sh = *context.blurContext.shape;
+        shader->setUniformInt(SHADER_BLUR_SHAPE_COUNT, 0);
         shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_EXTENT, sc<float>(sh.box.x), sc<float>(sh.box.y), sc<float>(sh.box.width), sc<float>(sh.box.height));
         shader->setUniformFloat(SHADER_LIQUID_SHAPE_RADIUS, std::max(sh.radius, 0.0F));
@@ -641,7 +676,8 @@ void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shad
     }
 
     const auto  scales    = liquidScalesFor(ctx);
-    const float sizeScale = liquidSizeScale(sizeBox, scales.pixel);
+    // Multi-shape mode scales bezel/thickness per winning shape in liquidEffect.glsl.
+    const float sizeScale = hasShapes ? 1.0F : liquidSizeScale(sizeBox, scales.pixel);
     shader->setUniformFloat(SHADER_LIQUID_BEZEL, std::max(cfg.bezelWidth * sizeScale * scales.monitor, 1.0F));
     shader->setUniformFloat(SHADER_LIQUID_THICKNESS, std::max(cfg.thickness * sizeScale * scales.monitor, 0.0F));
     shader->setUniformFloat(SHADER_LIQUID_DISPERSION, std::clamp(cfg.dispersion * scales.dispersion, 0.0F, 0.5F));

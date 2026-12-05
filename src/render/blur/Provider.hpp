@@ -9,6 +9,7 @@
 #include <optional>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace Render {
     class CRenderContext;
@@ -16,7 +17,14 @@ namespace Render {
         CBox  box;
         float radius        = 0.F;
         float roundingPower = 2.F;
+        float alpha         = 1.F;
+
+        bool  operator==(const SBlurShape& o) const {
+            return box == o.box && radius == o.radius && roundingPower == o.roundingPower && alpha == o.alpha;
+        }
     };
+
+    inline constexpr size_t MAX_BLUR_SHAPES = 24;
 
     enum class eBlurType : uint8_t {
         BLUR_DUAL_KAWASE  = 0,
@@ -38,6 +46,7 @@ namespace Render {
         BLUR_MODE_NORMAL     = 0,
         BLUR_MODE_MASK       = 1,
         BLUR_MODE_LIQUID_KEY = 2,
+        BLUR_MODE_SHAPES     = 3,
     };
 
     inline std::optional<eBlurType> parseBlurVariant(std::string_view name) {
@@ -84,6 +93,7 @@ namespace Render {
         std::optional<CBox>               patternBox;
         PHLWINDOWREF                      owner;
         std::optional<SBlurShape>         shape;
+        std::vector<SBlurShape>           blurShapes;
         Render::SWindowRenderPresentation workspacePresentation;
         std::optional<eBlurType>          blurVariant;
         bool                              liquid = false;

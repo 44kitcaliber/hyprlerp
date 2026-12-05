@@ -63,6 +63,8 @@ class CSurfacePassElement : public IPassElement {
         SP<Render::SLiquidMaskCache>      liquidMaskCache;
         float                             liquidIgnoreAlpha = 0.06F;
         uint64_t                          liquidCommitRev   = 0;
+        bool                              useBlurShapes     = false;
+        std::vector<Render::SBlurShape>   blurShapes;
         Render::SWindowRenderPresentation workspacePresentation;
     };
 

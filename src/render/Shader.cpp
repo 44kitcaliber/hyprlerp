@@ -282,6 +282,9 @@ void CShader::getUniformLocations() {
     m_uniformLocations[SHADER_LIQUID_SDF_RECT]             = getUniform("liquidSdfRect");
     m_uniformLocations[SHADER_LIQUID_SHAPE_EXTENT]         = getUniform("liquidShapeExtent");
     m_uniformLocations[SHADER_LIQUID_SHAPE_RADIUS]         = getUniform("liquidShapeRadius");
+    m_uniformLocations[SHADER_BLUR_SHAPE_COUNT]            = getUniform("blurShapeCount");
+    m_uniformLocations[SHADER_BLUR_SHAPE_EXTENTS]          = getUniform("blurShapeExtents");
+    m_uniformLocations[SHADER_BLUR_SHAPE_PARAMS]           = getUniform("blurShapeParams");
     m_uniformLocations[SHADER_LIQUID_BEZEL]                = getUniform("liquidBezel");
     m_uniformLocations[SHADER_LIQUID_THICKNESS]            = getUniform("liquidThickness");
     m_uniformLocations[SHADER_LIQUID_DISPERSION]           = getUniform("liquidDispersion");

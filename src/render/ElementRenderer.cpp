@@ -399,6 +399,8 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
                             .liquidMaskCache       = m_data.liquidMaskCache,
                             .liquidIgnoreAlpha     = m_data.liquidIgnoreAlpha,
                             .liquidCommitRev       = m_data.liquidCommitRev,
+                            .useBlurShapes         = m_data.useBlurShapes,
+                            .blurShapes            = m_data.blurShapes,
                             .workspacePresentation = m_data.workspacePresentation,
                         }),
 
@@ -638,7 +640,51 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
                 liquidSurfaceBox = blurSurfaceBox;
                 liquidBox        = blurSurfaceBox;
             }
-            if (!clipBlurToInputRegion(element->m_data, m_renderData.renderModif, blurSurfaceBox, inverseOpaque, element->m_data.liquid ? &liquidBox : nullptr)) {
+            std::vector<SBlurShape> transformedShapes;
+            if (element->m_data.useBlurShapes) {
+                if (surface && surface->m_current.size.x > 0 && surface->m_current.size.y > 0) {
+                    CBox shapeSrcBox = {{}, surface->m_current.size};
+                    if (const auto WLSURF = Desktop::View::CWLSurface::fromResource(surface)) {
+                        if (const auto WIN = Desktop::View::CWindow::fromView(WLSURF->view()); WIN && WIN->wlSurface() && WIN->wlSurface()->resource() == surface) {
+                            if (const auto CROP = WIN->clientGeometryCrop(); CROP && CROP->width > 0 && CROP->height > 0)
+                                shapeSrcBox = *CROP;
+                        }
+                    }
+                    const double sx = box.width / shapeSrcBox.width;
+                    const double sy = box.height / shapeSrcBox.height;
+                    const double sr = 0.5 * (sx + sy);
+                    const float  ms = m_renderData.renderModif.combinedScale();
+                    CRegion      shapeRegion;
+                    transformedShapes.reserve(std::min(element->m_data.blurShapes.size(), MAX_BLUR_SHAPES));
+                    for (const auto& sh : element->m_data.blurShapes) {
+                        if (transformedShapes.size() >= MAX_BLUR_SHAPES)
+                            break;
+                        CBox b{box.x + (sh.box.x - shapeSrcBox.x) * sx, box.y + (sh.box.y - shapeSrcBox.y) * sy, sh.box.width * sx, sh.box.height * sy};
+                        m_renderData.renderModif.applyToBox(b);
+                        if (b.width < 1.0 || b.height < 1.0)
+                            continue;
+                        transformedShapes.push_back(SBlurShape{
+                            .box           = b,
+                            .radius        = std::max(0.F, sc<float>(sh.radius * sr * ms)),
+                            .roundingPower = sh.roundingPower,
+                            .alpha         = sh.alpha,
+                        });
+                        CBox padded = b.copy().expand(2.0).intersection(blurSurfaceBox);
+                        if (padded.width >= 1.0 && padded.height >= 1.0)
+                            shapeRegion.add(padded);
+                    }
+                    inverseOpaque.intersect(shapeRegion);
+                } else {
+                    inverseOpaque.clear();
+                }
+
+                if (transformedShapes.empty() || inverseOpaque.empty()) {
+                    element->m_data.blur = false;
+                    transformClipRegion();
+                    draw(ctx, element, damage);
+                    return;
+                }
+            } else if (!clipBlurToInputRegion(element->m_data, m_renderData.renderModif, blurSurfaceBox, inverseOpaque, element->m_data.liquid ? &liquidBox : nullptr)) {
                 element->m_data.blur = false;
                 transformClipRegion();
                 draw(ctx, element, damage);
@@ -653,6 +699,7 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
                                                                                    .patternBox            = patternBox,
                                                                                    .owner                 = element->m_data.blurOwner,
                                                                                    .shape                 = shape,
+                                                                                   .blurShapes            = transformedShapes,
                                                                                    .workspacePresentation = element->m_data.workspacePresentation,
                                                                                    .blurVariant           = element->m_data.blurVariant,
                                                                                    .liquid                = element->m_data.liquid,
@@ -669,6 +716,7 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
             element->m_data.liquidDirect         = skippedFinish && element->m_data.blurredBG;
             element->m_data.liquidDirectStrength = BLUR_STRENGTH;
             element->m_data.liquidDirectShape    = shape;
+            element->m_data.blurShapesRender     = std::move(transformedShapes);
         } else
             element->m_data.blurredBG = g_pHyprRenderer->getBlurTexture(ctx);
 

@@ -1,3 +1,20 @@
+#ifndef BLUR_SHAPE_UNIFORMS_DECLARED
+#define BLUR_SHAPE_UNIFORMS_DECLARED
+uniform int       blurShapeCount;
+uniform vec4      blurShapeExtents[24];
+uniform vec2      blurShapeParams[24];
+
+float blurShapeSdf(vec4 ext, float rad, vec2 pos) {
+    vec2  halfSz = 0.5 * ext.zw;
+    vec2  center = ext.xy + halfSz;
+    float r      = clamp(rad, 0.0, min(halfSz.x, halfSz.y));
+    vec2  p      = pos - center;
+    vec2  b      = max(halfSz - vec2(r), vec2(0.0));
+    vec2  q      = abs(p) - b;
+    return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+#endif
+
 uniform sampler2D liquidSdf;
 uniform vec4      liquidSdfRect;
 uniform vec4      liquidShapeExtent;
@@ -67,9 +84,10 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
     vec2  uvMax   = vec2(uvScale) - uvPad;
     vec2  safeUV  = clamp(baseUV, uvMin, uvMax);
 
-    float tS = 0.0;
-    float t  = 0.0;
-    vec2  g  = vec2(0.0);
+    float tS         = 0.0;
+    float t          = 0.0;
+    vec2  g          = vec2(0.0);
+    float shapeScale = 1.0;
 
     if (liquidSdfRect.z > 0.0 && liquidSdfRect.w > 0.0) {
         vec2 sdfUV = (gl_FragCoord.xy - liquidSdfRect.xy) / liquidSdfRect.zw;
@@ -83,6 +101,50 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
             return liquidTinted(texture(bgTex, safeUV));
 
         g = length(dist.ba) > 1e-4 ? normalize(dist.ba) : vec2(0.0);
+    } else if (blurShapeCount > 0) {
+        int   bestIdx = -1;
+        float minSd   = 1e9;
+        for (int i = 0; i < 24; ++i) {
+            if (i >= blurShapeCount)
+                break;
+            vec4  ext = blurShapeExtents[i];
+            float sa  = blurShapeParams[i].y;
+            if (ext.z <= 0.0 || ext.w <= 0.0 || sa <= 1e-4)
+                continue;
+            float sd = blurShapeSdf(ext, blurShapeParams[i].x, gl_FragCoord.xy);
+            if (sd < minSd) {
+                minSd   = sd;
+                bestIdx = i;
+            }
+        }
+        if (bestIdx < 0 || minSd > 1.0)
+            return liquidTinted(texture(bgTex, safeUV));
+
+        vec4  ext    = blurShapeExtents[bestIdx];
+        vec2  halfSz = 0.5 * ext.zw;
+        vec2  center = ext.xy + halfSz;
+        float r      = clamp(blurShapeParams[bestIdx].x, 0.0, min(halfSz.x, halfSz.y));
+        vec2  p      = gl_FragCoord.xy - center;
+        vec2  b      = max(halfSz - vec2(r), vec2(0.0));
+        vec2  q      = abs(p) - b;
+        t            = max(-minSd, 0.001);
+
+        float minDim = min(ext.z, ext.w);
+        float refDim = 180.0 * clamp(pxScale, 0.5, 2.5);
+        shapeScale   = clamp(minDim / refDim, 0.45, 1.0);
+        float effBz  = max(liquidBezel * shapeScale, 1.0);
+
+        vec2 sgn = vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
+        if (q.x > 0.0 && q.y > 0.0) {
+            tS = t;
+            g  = sgn * normalize(q);
+        } else {
+            float k  = clamp(effBz * 0.4, 4.0 * pxScale, 12.0 * pxScale);
+            float h  = clamp(0.5 + 0.5 * (q.x - q.y) / k, 0.0, 1.0);
+            float sm = mix(q.y, q.x, h) + k * h * (1.0 - h);
+            tS       = max(r - sm, 0.001);
+            g        = normalize(vec2(h * sgn.x, (1.0 - h) * sgn.y));
+        }
     } else if (liquidShapeExtent.z > 0.0 && liquidShapeExtent.w > 0.0) {
         vec2  halfSz = 0.5 * liquidShapeExtent.zw;
         vec2  center = liquidShapeExtent.xy + halfSz;
@@ -111,9 +173,9 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
     }
 
     float strength = clamp(liquidStrength, 0.0, 1.0);
-    float bz       = max(liquidBezel, 1.0);
-    // Flat interior fast path: outside the curved bezel and hairline rim, slope/refraction/rim are zero.
-    if ((tS >= bz || strength <= 1e-4) && t > 2.2 * pxScale) {
+    float bz       = max(liquidBezel * shapeScale, 1.0);
+    // Flat interior / frost fast path: skip refraction and rim.
+    if (strength <= 1e-4 || (tS >= bz && t > 2.2 * pxScale)) {
         vec4  c = texture(bgTex, safeUV);
         float luma;
         vec3  vivid;
@@ -126,7 +188,7 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
     float slope    = min((om * sqrt(om)) / sqrt(max(u * (2.0 - u), 1e-4)), 4.0);
     vec3  n        = normalize(vec3(g * slope, 1.0));
     vec3  rd       = refract(vec3(0.0, 0.0, -1.0), n, liquidGlassEta);
-    vec2  disp     = (rd.xy / max(-rd.z, 0.30)) * liquidThickness * liquidOpticalScale * strength;
+    vec2  disp     = (rd.xy / max(-rd.z, 0.30)) * (liquidThickness * shapeScale) * liquidOpticalScale * strength;
 
     float disperse = clamp(liquidDispersion, 0.0, 0.5) * strength;
     vec4  c;

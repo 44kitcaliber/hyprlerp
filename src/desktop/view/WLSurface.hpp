@@ -5,6 +5,7 @@
 #include "../../helpers/signal/Signal.hpp"
 
 #include <optional>
+#include <vector>
 
 class CPointerConstraint;
 class CWLSurfaceResource;
@@ -96,6 +97,16 @@ namespace Desktop::View {
         CRegion m_blurRegion;
 
         // lerp-blur-v1 double-buffered state
+        struct SBackdropShape {
+            CBox  box;
+            float radius = 0.F;
+            float alpha  = 1.F;
+
+            bool  operator==(const SBackdropShape& o) const {
+                return box == o.box && radius == o.radius && alpha == o.alpha;
+            }
+        };
+
         struct SBackdropState {
             bool                             active   = false;
             bool                             disabled = false;
@@ -104,6 +115,7 @@ namespace Desktop::View {
             float                            strength  = 1.F;
             uint64_t                         commitRev = 0;
             SP<Render::SLiquidMaskCache>     liquidMaskCache;
+            std::vector<SBackdropShape>      shapes;
         } m_backdrop;
 
         struct {

@@ -30,7 +30,7 @@ bool CTexPassElement::usesLiveBlur(Render::CRenderContext& ctx) {
     if (m_data.liveBlurOverride.has_value())
         return m_data.blur && *m_data.liveBlurOverride;
 
-    if (m_data.blur && (m_data.liquid || m_data.blurMask > 0.F || m_data.blurVariant.has_value() || m_data.blurStrength < 0.999F))
+    if (m_data.blur && (m_data.liquid || m_data.useBlurShapes || m_data.blurMask > 0.F || m_data.blurVariant.has_value() || m_data.blurStrength < 0.999F))
         return true;
 
     return m_data.blur && (m_data.blockBlurOptimization.value_or(false) || !g_pHyprRenderer->shouldUseNewBlurOptimizations(ctx, m_data.currentLS.lock(), m_data.blurOwner.lock()));
