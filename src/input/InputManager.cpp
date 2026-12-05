@@ -775,8 +775,12 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
             Pointer::Cursor::overrideController()->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_WINDOW_EDGE);
         }
 
-        if (pFoundLayerSurface && (pFoundLayerSurface->m_layerSurface->m_current.keyboardInteractivity != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE) && FOLLOWMOUSE != 3 &&
-            (allowKeyboardRefocus || pFoundLayerSurface->m_layerSurface->m_current.keyboardInteractivity == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE)) {
+        const auto LS_KB = pFoundLayerSurface ? pFoundLayerSurface->m_layerSurface->m_current.keyboardInteractivity : ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
+        const bool LS_FOCUS_ON_MOTION =
+            LS_KB == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE ||
+            (LS_KB == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND && (FOLLOWMOUSE == 1 || refocus));
+        if (pFoundLayerSurface && LS_FOCUS_ON_MOTION && FOLLOWMOUSE != 3 &&
+            (allowKeyboardRefocus || LS_KB == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE)) {
             Desktop::focusState()->rawSurfaceFocus(foundSurface);
         }
 
@@ -984,8 +988,21 @@ void CInputManager::processMouseDownNormal(const IPointer::SButtonEvent& e, SP<I
             if (*PFOLLOWMOUSE == 3) // don't refocus on full loose
                 break;
 
+            const auto KB_SURF     = Seat::mgr()->m_state.keyboardFocus.lock();
+            const auto PTR_SURF    = m_lastFocusOnLS ? Seat::mgr()->m_state.pointerFocus.lock() : nullptr;
+            const auto PTR_HL_SURF = PTR_SURF ? Desktop::View::CWLSurface::fromResource(PTR_SURF) : nullptr;
+            const auto PTR_LS      = PTR_HL_SURF ? Desktop::View::CLayerSurface::fromView(PTR_HL_SURF->view()) : nullptr;
+
+            const bool CLICKED_ON_DEMAND_LS = m_exclusiveKeyboardLSes.empty() && PTR_LS && PTR_LS->m_layerSurface &&
+                PTR_LS->m_layerSurface->m_current.keyboardInteractivity == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND && KB_SURF != PTR_SURF;
+
+            const bool WINDOW_CHANGED = w && !m_lastFocusOnLS && Desktop::focusState()->window() != w;
+
+            const bool ACTIVE_WINDOW_LOST_KB = w && !m_lastFocusOnLS && Desktop::focusState()->window() == w && m_exclusiveKeyboardLSes.empty() &&
+                (!KB_SURF || Desktop::viewState()->query().type(Desktop::View::VIEW_TYPE_LAYER_SURFACE).surface(KB_SURF).runLayer() != nullptr);
+
             if ((Seat::mgr()->m_mouse.expired() || !isConstrained()) /* No constraints */
-                && (w && Desktop::focusState()->window() != w) /* window should change */) {
+                && (WINDOW_CHANGED || ACTIVE_WINDOW_LOST_KB || CLICKED_ON_DEMAND_LS)) {
                 // a bit hacky
                 // if we only pressed one button, allow us to refocus. m_lCurrentlyHeldButtons.size() > 0 will stick the focus
                 if (m_currentlyHeldButtons.size() == 1) {
@@ -996,7 +1013,7 @@ void CInputManager::processMouseDownNormal(const IPointer::SButtonEvent& e, SP<I
                 } else
                     refocus();
 
-                if (*PSWALLOWFOCUSCLICK && Desktop::focusState()->window() == w)
+                if (*PSWALLOWFOCUSCLICK && WINDOW_CHANGED && Desktop::focusState()->window() == w)
                     m_swallowedFocusButtons.emplace_back(e.button, mouse);
             } else if (!w && Desktop::focusState()->window() && Desktop::focusState()->window()->m_monitor != State::monitorState()->query().vec(mouseCoords).run())
                 Desktop::focusState()->rawWindowFocus(nullptr, Desktop::FOCUS_REASON_CLICK);
