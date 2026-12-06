@@ -61,6 +61,7 @@
 #include "../state/MonitorState.hpp"
 #include "../state/workspace/State.hpp"
 #include "macros.hpp"
+#include "decorations/DecorationPositioner.hpp"
 #include "pass/TexPassElement.hpp"
 #include "pass/ClearPassElement.hpp"
 #include "pass/RectPassElement.hpp"
@@ -1053,10 +1054,38 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
         const auto  WIN_BLUR_VAR   = WIN_CAN_BLUR ? Render::parseBlurVariant(Desktop::Rule::BlurEffects::windowBlurVariant(pWindow->m_ruleApplicator.get())) : std::nullopt;
         const float WIN_BLUR_MASK  = WIN_CAN_BLUR ? Desktop::Rule::BlurEffects::windowBlurMask(pWindow->m_ruleApplicator.get()) : 0.F;
 
+        CBox windowRoundBox = {renderdata.pos.x - pMonitor->m_position.x, renderdata.pos.y - pMonitor->m_position.y, renderdata.w, renderdata.h};
+        bool hasFrameDeco   = false;
+        if (renderdata.decorate && !renderdata.dontRound && renderdata.rounding.isRounded()) {
+            const CBox mainBox = pWindow->getWindowMainSurfaceBox();
+            double     extL = 0, extT = 0, extR = 0, extB = 0;
+            for (auto const& wd : pWindow->presentation().decorations()) {
+                if (wd->getDecorationType() == DECORATION_BORDER)
+                    continue;
+                if (!(wd->getDecorationFlags() & DECORATION_PART_OF_MAIN_WINDOW))
+                    continue;
+                const auto dbox = Render::decorationPositioner()->getWindowDecorationBox(wd.get());
+                if (dbox.w <= 0 || dbox.h <= 0)
+                    continue;
+                extL = std::max(extL, mainBox.x - dbox.x);
+                extT = std::max(extT, mainBox.y - dbox.y);
+                extR = std::max(extR, (dbox.x + dbox.w) - (mainBox.x + mainBox.w));
+                extB = std::max(extB, (dbox.y + dbox.h) - (mainBox.y + mainBox.h));
+            }
+            if (extL > 0 || extT > 0 || extR > 0 || extB > 0) {
+                windowRoundBox.x -= extL;
+                windowRoundBox.y -= extT;
+                windowRoundBox.w += extL + extR;
+                windowRoundBox.h += extT + extB;
+                hasFrameDeco = true;
+            }
+        }
+        windowRoundBox.scale(pMonitor->m_scale).round();
+
         renderdata.surfaceCounter = 0;
         pWindow->wlSurface()->resource()->breadthfirst(
-            [this, &ctx, &renderdata, &pWindow, &CROP, &GEOM, OFFSET_FALLBACK, WIN_BLUR_VAR, WIN_BLUR_MASK, WIN_CAN_BLUR](SP<CWLSurfaceResource> s, const Vector2D& offset,
-                                                                                                                          void* data) {
+            [this, &ctx, &renderdata, &pWindow, &CROP, &GEOM, OFFSET_FALLBACK, WIN_BLUR_VAR, WIN_BLUR_MASK, WIN_CAN_BLUR, windowRoundBox, hasFrameDeco](
+                SP<CWLSurfaceResource> s, const Vector2D& offset, void* data) {
                 if (!s->m_current.texture)
                     return;
 
@@ -1101,26 +1130,29 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
                 } else
                     elemData.localPos = offset;
 
-                if (!elemData.mainSurface && !elemData.dontRound && elemData.rounding.isRounded()) {
-                    CBox parentBox = {renderdata.pos.x - elemData.pMonitor->m_position.x, renderdata.pos.y - elemData.pMonitor->m_position.y, renderdata.w, renderdata.h};
-                    parentBox.scale(elemData.pMonitor->m_scale).round();
+                if (!elemData.dontRound && elemData.rounding.isRounded()) {
+                    if (!elemData.mainSurface) {
+                        const CBox& parentBox = windowRoundBox;
 
-                    // Skip rounding shader on interior subsurfaces that don't touch any rounded corner.
-                    CBox subBox = {elemData.pos.x + elemData.localPos.x - elemData.pMonitor->m_position.x, elemData.pos.y + elemData.localPos.y - elemData.pMonitor->m_position.y,
-                                   s->m_current.size.x, s->m_current.size.y};
-                    subBox.scale(elemData.pMonitor->m_scale).round();
-                    const auto r    = elemData.rounding.clamped(parentBox.size());
-                    const auto hits = [&](float rad, double cx, double cy) {
-                        return rad > 0.F && !subBox.intersection(CBox{cx, cy, std::ceil(rad + 1.0), std::ceil(rad + 1.0)}).empty();
-                    };
-                    const double px1 = parentBox.x + parentBox.w;
-                    const double py1 = parentBox.y + parentBox.h;
-                    if (hits(r.topLeft, parentBox.x, parentBox.y) || hits(r.topRight, px1 - std::ceil(r.topRight + 1.0), parentBox.y) ||
-                        hits(r.bottomRight, px1 - std::ceil(r.bottomRight + 1.0), py1 - std::ceil(r.bottomRight + 1.0)) ||
-                        hits(r.bottomLeft, parentBox.x, py1 - std::ceil(r.bottomLeft + 1.0))) {
-                        elemData.roundingBox = parentBox;
-                    } else {
-                        elemData.dontRound = true;
+                        // Skip rounding shader on interior subsurfaces that don't touch any rounded corner.
+                        CBox subBox = {elemData.pos.x + elemData.localPos.x - elemData.pMonitor->m_position.x, elemData.pos.y + elemData.localPos.y - elemData.pMonitor->m_position.y,
+                                       s->m_current.size.x, s->m_current.size.y};
+                        subBox.scale(elemData.pMonitor->m_scale).round();
+                        const auto r    = elemData.rounding.clamped(parentBox.size());
+                        const auto hits = [&](float rad, double cx, double cy) {
+                            return rad > 0.F && !subBox.intersection(CBox{cx, cy, std::ceil(rad + 1.0), std::ceil(rad + 1.0)}).empty();
+                        };
+                        const double px1 = parentBox.x + parentBox.w;
+                        const double py1 = parentBox.y + parentBox.h;
+                        if (hits(r.topLeft, parentBox.x, parentBox.y) || hits(r.topRight, px1 - std::ceil(r.topRight + 1.0), parentBox.y) ||
+                            hits(r.bottomRight, px1 - std::ceil(r.bottomRight + 1.0), py1 - std::ceil(r.bottomRight + 1.0)) ||
+                            hits(r.bottomLeft, parentBox.x, py1 - std::ceil(r.bottomLeft + 1.0))) {
+                            elemData.roundingBox = parentBox;
+                        } else {
+                            elemData.dontRound = true;
+                        }
+                    } else if (hasFrameDeco) {
+                        elemData.roundingBox = windowRoundBox;
                     }
                 }
 
@@ -1152,8 +1184,10 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
                 pWindow->effects().amendTransformedRenderData(ctx, transformedBox, &windowMotionBlur, presentation);
             }
 
-            CBox blurBox = {renderdata.pos.x - pMonitor->m_position.x, renderdata.pos.y - pMonitor->m_position.y, renderdata.w, renderdata.h};
-            blurBox.scale(pMonitor->m_scale).round();
+            CBox blurBox = hasFrameDeco ? windowRoundBox :
+                                          CBox{renderdata.pos.x - pMonitor->m_position.x, renderdata.pos.y - pMonitor->m_position.y, renderdata.w, renderdata.h}
+                                              .scale(pMonitor->m_scale)
+                                              .round();
 
             addPassElement(ctx,
                            makeUnique<CTransformedWindowPassElement>(CTransformedWindowPassElement::SData{
