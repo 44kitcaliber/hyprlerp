@@ -110,7 +110,7 @@ class CPrimarySelectionProtocol : public IWaylandProtocol {
     void setSelection(SP<IDataSource> source);
     void sendSelectionToDevice(SP<CPrimarySelectionDevice> dev, SP<IDataSource> sel);
     void updateSelection();
-    void onPointerFocus();
+    void onKeyboardFocus();
 
     //
     SP<CPrimarySelectionDevice> dataDeviceForClient(wl_client*);
@@ -122,7 +122,7 @@ class CPrimarySelectionProtocol : public IWaylandProtocol {
     friend class Seat::CSeatManager;
 
     struct {
-        CHyprSignalListener onPointerFocusChange;
+        CHyprSignalListener onKeyboardFocusChange;
     } m_listeners;
 };
 

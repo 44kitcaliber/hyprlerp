@@ -208,8 +208,11 @@ bool CKeybindManager::onKeyEvent(std::any event, SP<IKeyboard> keyboard) {
     const auto KEYSYM    = xkb_state_key_get_one_sym(keyboard->m_resolveBindsBySym ? keyboard->m_xkbSymState : m_xkbTranslationState, KEYCODE);
     const auto INTERNAL  = xkb_state_key_get_one_sym(keyboard->m_xkbState, KEYCODE);
 
-    if (KEYSYM == XKB_KEY_Escape || INTERNAL == XKB_KEY_Escape)
-        PROTO::data->abortDndIfPresent();
+    if ((KEYSYM == XKB_KEY_Escape || INTERNAL == XKB_KEY_Escape) && PROTO::data && PROTO::data->dndActive()) {
+        if (KEY_EVENT.state == WL_KEYBOARD_KEY_STATE_PRESSED)
+            PROTO::data->abortDndIfPresent();
+        return false;
+    }
 
     if (!PROTO::inputCapture->isCaptured() && handleInternalKeybinds(INTERNAL))
         return false;

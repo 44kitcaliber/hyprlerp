@@ -109,6 +109,10 @@ namespace XWayland {
             return m_errors != nullptr;
         }
 
+        operator xcb_errors_context_t*() const {
+            return m_errors;
+        }
+
       private:
         xcb_errors_context_t* m_errors = nullptr;
     };
@@ -123,6 +127,12 @@ namespace XWayland {
         SP<IDataOffer>     createX11DataOffer(SP<CWLSurfaceResource> surf, SP<IDataSource> source);
         void               updateWorkArea(int x, int y, int w, int h);
         void               updateXResources();
+
+        // XWayland -> Wayland DnD proxy helpers
+        bool               isX11DragInProgress() const;
+        void               setX11DndProxyMapped(bool mapped);
+        void               setX11DndProxyRaised(bool raised);
+        void               onX11DndFinished();
 
       private:
         void                 setCursor(unsigned char* pixData, uint32_t stride, const Vector2D& size, const Vector2D& hotspot);
@@ -180,7 +190,7 @@ namespace XWayland {
         xcb_atom_t   mimeToAtom(const std::string& mime);
         std::string  mimeFromAtom(xcb_atom_t atom);
         void         setClipboardToWayland(SXSelection& sel);
-        void         getTransferData(SXSelection& sel);
+        void         getTransferData(SXSelection& sel, xcb_window_t requestor = 0);
         std::string  getAtomName(uint32_t atom);
         void         readProp(SP<CXWaylandSurface> XSURF, uint32_t atom, xcb_get_property_reply_t* reply);
 
@@ -188,10 +198,11 @@ namespace XWayland {
 
         //
         UP<CXCBConnection>                        m_connection;
-        xcb_errors_context_t*                     m_errors = nullptr;
+        UP<CXCBErrorContext>                      m_errors;
         xcb_screen_t*                             m_screen = nullptr;
 
-        xcb_window_t                              m_wmWindow;
+        xcb_window_t                              m_wmWindow               = 0;
+        xcb_window_t                              m_clipboardManagerWindow = 0;
 
         wl_event_source*                          m_eventSource = nullptr;
 
@@ -218,6 +229,9 @@ namespace XWayland {
         SXSelection                               m_dndSelection;
         SP<CX11DataDevice>                        m_dndDataDevice = makeShared<CX11DataDevice>();
         std::vector<SP<CX11DataOffer>>            m_dndDataOffers;
+        SP<CX11DataSource>                        m_x11DndSource;
+        bool                                      m_x11DndProxyMapped = false;
+        bool                                      m_x11DndProxyRaised = false;
 
         inline xcb_connection_t*                  getConnection() {
             return m_connection ? *m_connection : nullptr;

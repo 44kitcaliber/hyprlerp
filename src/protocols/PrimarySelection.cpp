@@ -244,8 +244,8 @@ void CPrimarySelectionProtocol::bindManager(wl_client* client, void* data, uint3
     LOG(Log::DEBUG, "New primary_seletion_manager at {:x}", (uintptr_t)RESOURCE.get());
 
     // we need to do it here because protocols come before seatMgr
-    if (!m_listeners.onPointerFocusChange)
-        m_listeners.onPointerFocusChange = Seat::mgr()->m_events.pointerFocusChange.listen([this] { this->onPointerFocus(); });
+    if (!m_listeners.onKeyboardFocusChange)
+        m_listeners.onKeyboardFocusChange = Seat::mgr()->m_events.keyboardFocusChange.listen([this] { this->onKeyboardFocus(); });
 }
 
 void CPrimarySelectionProtocol::destroyResource(CPrimarySelectionManager* resource) {
@@ -296,10 +296,10 @@ void CPrimarySelectionProtocol::setSelection(SP<IDataSource> source) {
     if (!source) {
         LOG(Log::DEBUG, "resetting selection");
 
-        if (!Seat::mgr()->m_state.pointerFocusResource)
+        if (!Seat::mgr()->m_state.keyboardFocusResource)
             return;
 
-        auto DESTDEVICE = dataDeviceForClient(Seat::mgr()->m_state.pointerFocusResource->client());
+        auto DESTDEVICE = dataDeviceForClient(Seat::mgr()->m_state.keyboardFocusResource->client());
         if (DESTDEVICE)
             sendSelectionToDevice(DESTDEVICE, nullptr);
 
@@ -308,13 +308,13 @@ void CPrimarySelectionProtocol::setSelection(SP<IDataSource> source) {
 
     LOG(Log::DEBUG, "New selection for data source {:x}", (uintptr_t)source.get());
 
-    if (!Seat::mgr()->m_state.pointerFocusResource)
+    if (!Seat::mgr()->m_state.keyboardFocusResource)
         return;
 
-    auto DESTDEVICE = dataDeviceForClient(Seat::mgr()->m_state.pointerFocusResource->client());
+    auto DESTDEVICE = dataDeviceForClient(Seat::mgr()->m_state.keyboardFocusResource->client());
 
     if (!DESTDEVICE) {
-        LOG(Log::DEBUG, "CWLDataDeviceProtocol::setSelection: cannot send selection to a client without a data_device");
+        LOG(Log::DEBUG, "CPrimarySelectionProtocol::setSelection: focused client has no primary_selection device, preserving global selection");
         return;
     }
 
@@ -322,21 +322,21 @@ void CPrimarySelectionProtocol::setSelection(SP<IDataSource> source) {
 }
 
 void CPrimarySelectionProtocol::updateSelection() {
-    if (!Seat::mgr()->m_state.pointerFocusResource)
+    if (!Seat::mgr()->m_state.keyboardFocusResource)
         return;
 
     auto selection  = Seat::mgr()->m_selection.currentPrimarySelection.lock();
-    auto DESTDEVICE = dataDeviceForClient(Seat::mgr()->m_state.pointerFocusResource->client());
+    auto DESTDEVICE = dataDeviceForClient(Seat::mgr()->m_state.keyboardFocusResource->client());
 
-    if (!selection || !DESTDEVICE) {
+    if (!DESTDEVICE) {
         LOG(Log::DEBUG, "CPrimarySelectionProtocol::updateSelection: cannot send selection to a client without a data_device");
         return;
     }
 
-    sendSelectionToDevice(DESTDEVICE, Seat::mgr()->m_selection.currentPrimarySelection.lock());
+    sendSelectionToDevice(DESTDEVICE, selection);
 }
 
-void CPrimarySelectionProtocol::onPointerFocus() {
+void CPrimarySelectionProtocol::onKeyboardFocus() {
     for (auto const& o : m_offers) {
         o->m_dead = true;
     }
