@@ -135,7 +135,8 @@ class CInputManager {
     void               unconstrainMouse();
     bool               isConstrained();
     bool               isLocked();
-    bool               hasHeldButtons();
+    bool                    hasHeldButtons();
+    std::optional<uint32_t> lastHeldButton();
 
     bool               anyHidHasCap(eHIDCapabilityType type);
 

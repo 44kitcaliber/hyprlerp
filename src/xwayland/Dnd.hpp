@@ -47,12 +47,25 @@ class CX11DataSource : public IDataSource {
     virtual void                     sendDndDropPerformed();
     virtual void                     sendDndAction(wl_data_device_manager_dnd_action a);
 
-    bool                             m_dnd        = true;
-    bool                             m_dndSuccess = false;
-    bool                             m_dropped    = false;
+    void                             sendStatus();
+    void                             sendFinished(bool accepted);
+
+    bool                             m_dnd          = true;
+    bool                             m_dndSuccess   = false;
+    bool                             m_dropped      = false;
+    bool                             m_accepted     = false;
+    bool                             m_finishedSent = false;
+
+    wl_data_device_manager_dnd_action m_acceptedAction = WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
+#ifndef NO_XWAYLAND
+    xcb_window_t                     m_sourceWindow = 0;
+    xcb_timestamp_t                  m_dropTime     = 0;
+    uint32_t                         m_xdndVersion  = XDND_VERSION;
+    std::vector<xcb_atom_t>          m_mimeAtoms;
+#endif
 
     std::vector<std::string>         m_mimeTypes;
-    uint32_t                         m_supportedActions = 0;
+    uint32_t                         m_supportedActions = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY | WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
 };
 
 class CX11DataDevice : public IDataDevice {
@@ -69,6 +82,8 @@ class CX11DataDevice : public IDataDevice {
     virtual void                      sendSelection(SP<IDataOffer> offer);
     virtual eDataSourceType           type();
     void                              forceCleanupDnd();
+    void                              setAccepted(bool accepted);
+    bool                              isAccepted() const;
 
     WP<CX11DataDevice>                m_self;
 
@@ -82,4 +97,5 @@ class CX11DataDevice : public IDataDevice {
     WP<IDataOffer>       m_lastOffer;
     Vector2D             m_lastSurfaceCoords;
     uint32_t             m_lastTime = 0;
+    bool                 m_accepted = false;
 };

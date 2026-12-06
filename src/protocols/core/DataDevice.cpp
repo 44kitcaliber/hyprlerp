@@ -9,6 +9,8 @@
 #include "../../render/pass/TexPassElement.hpp"
 #include "Seat.hpp"
 #include "Compositor.hpp"
+#include "../FractionalScale.hpp"
+#include "../types/SurfaceRole.hpp"
 #include "../../xwayland/XWayland.hpp"
 #include "../../xwayland/Server.hpp"
 #include "../../managers/input/InputManager.hpp"
@@ -34,6 +36,13 @@ static std::optional<Vector2D> dndSurfaceOrigin(const SP<CWLSurfaceResource>& re
 }
 
 static constexpr uint32_t DND_ACTIONS = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY | WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE | WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK;
+
+class CDndIconSurfaceRole : public ISurfaceRole {
+  public:
+    eSurfaceRole role() override {
+        return SURFACE_ROLE_DND_ICON;
+    }
+};
 
 CWLDataOfferResource::CWLDataOfferResource(SP<CWlDataOffer> resource_, SP<IDataSource> source_) : m_source(source_), m_resource(resource_) {
     if UNLIKELY (!good())
@@ -78,11 +87,6 @@ CWLDataOfferResource::CWLDataOfferResource(SP<CWlDataOffer> resource_, SP<IDataS
 
         LOG(Log::DEBUG, "Offer {:x} asks to send data from source {:x}", (uintptr_t)this, (uintptr_t)m_source.get());
 
-        if (!m_accepted) {
-            LOG(Log::WARN, "Offer was never accepted, sending accept first");
-            m_source->accepted(mime ? mime : "");
-        }
-
         m_source->send(mime ? mime : "", std::move(sendFd));
     });
 
@@ -121,8 +125,6 @@ CWLDataOfferResource::CWLDataOfferResource(SP<CWlDataOffer> resource_, SP<IDataS
             return;
         }
 
-        if (m_inAsk)
-            m_source->sendDndAction(m_action);
         m_dead = true;
         m_source->sendDndFinished();
     });
@@ -147,9 +149,6 @@ void CWLDataOfferResource::updateAction() {
         return;
 
     m_action = ACTION;
-    // ASK sends the final source action in finish
-    if (m_inAsk)
-        return;
 
     m_source->sendDndAction(m_action);
     if (m_resource->version() >= 3)
@@ -164,15 +163,15 @@ void CWLDataOfferResource::sendData() {
     if (!m_source)
         return;
 
+    for (auto const& m : m_source->mimes()) {
+        LOG(Log::DEBUG, " | offer {:x} supports mime {}", (uintptr_t)this, m);
+        m_resource->sendOffer(m.c_str());
+    }
+
     if (m_source->hasDnd()) {
         if (m_resource->version() >= 3)
             m_resource->sendSourceActions(m_source->actions());
         updateAction();
-    }
-
-    for (auto const& m : m_source->mimes()) {
-        LOG(Log::DEBUG, " | offer {:x} supports mime {}", (uintptr_t)this, m);
-        m_resource->sendOffer(m.c_str());
     }
 }
 
@@ -286,6 +285,7 @@ void CWLDataSourceResource::sendDndDropPerformed() {
 }
 
 void CWLDataSourceResource::sendDndFinished() {
+    m_dndSuccess = true;
     if (m_resource->version() < 3)
         return;
     m_resource->sendDndFinished();
@@ -334,6 +334,14 @@ CWLDataDeviceResource::CWLDataDeviceResource(SP<CWlDataDevice> resource_) : m_re
         }
 
         if (!source) {
+            const auto CURRENT = g_pSeatManager->m_selection.currentSelection.lock();
+            if (CURRENT && CURRENT->type() == DATA_SOURCE_TYPE_WAYLAND) {
+                const auto WL_CUR = dynamicPointerCast<CWLDataSourceResource>(CURRENT);
+                if (WL_CUR && WL_CUR->m_device && WL_CUR->m_device->client() != r->client()) {
+                    LOG(Log::DEBUG, "Ignoring wl_data_device.set_selection(NULL) from non-owner client");
+                    return;
+                }
+            }
             LOG(Log::DEBUG, "Reset selection received");
             g_pSeatManager->setCurrentSelection(nullptr);
             return;
@@ -350,30 +358,39 @@ CWLDataDeviceResource::CWLDataDeviceResource(SP<CWlDataDevice> resource_) : m_re
 
     m_resource->setStartDrag([](CWlDataDevice* r, wl_resource* sourceR, wl_resource* origin, wl_resource* icon, uint32_t serial) {
         auto source = sourceR ? CWLDataSourceResource::fromResource(sourceR) : CSharedPointer<CWLDataSourceResource>{};
-        if (!source) {
-            LOG(Log::ERR, "No source in drag");
-            return;
-        }
 
         const auto SEATRES = g_pSeatManager->seatResourceForClient(r->client());
         const auto ORIGIN  = origin ? CWLSurfaceResource::fromResource(origin) : nullptr;
         const bool FOCUSED = (g_pSeatManager->m_state.pointerFocusResource && g_pSeatManager->m_state.pointerFocusResource->client() == r->client()) ||
             (g_pSeatManager->m_state.touchFocusResource && g_pSeatManager->m_state.touchFocusResource->client() == r->client());
+        const bool HAS_IMPLICIT_GRAB = g_pInputManager->hasHeldButtons() || g_pInputManager->m_lastInputTouch;
 
-        if (!SEATRES || !g_pSeatManager->serialValid(SEATRES, serial, false) || !ORIGIN || ORIGIN->client() != r->client() || !FOCUSED) {
-            LOG(Log::DEBUG, "Rejecting wl_data_device.start_drag with invalid serial {}, origin, or focus", serial);
-            source->cancelled();
+        if (!SEATRES || !g_pSeatManager->serialValid(SEATRES, serial, false) || !ORIGIN || ORIGIN->client() != r->client() || !FOCUSED || !HAS_IMPLICIT_GRAB) {
+            LOG(Log::DEBUG, "Rejecting wl_data_device.start_drag with invalid serial {}, origin, focus, or no held button", serial);
+            if (source)
+                source->cancelled();
             return;
         }
 
-        if (source && source->m_used)
-            LOG(Log::WARN, "setSelection on a used resource. By protocol, this is a violation, but firefox et al insist on doing this.");
+        const auto ICON = icon ? CWLSurfaceResource::fromResource(icon) : nullptr;
+        if (ICON && ICON->m_role && ICON->m_role->role() != SURFACE_ROLE_UNASSIGNED && ICON->m_role->role() != SURFACE_ROLE_DND_ICON) {
+            r->error(WL_DATA_DEVICE_ERROR_ROLE, "Given icon surface already has another role");
+            if (source)
+                source->cancelled();
+            return;
+        }
 
-        source->markUsed();
+        if (source) {
+            if (source->used() || source->m_used) {
+                LOG(Log::WARN, "start_drag on a used data_source");
+                source->cancelled();
+                return;
+            }
+            source->markUsed();
+            source->m_dnd = true;
+        }
 
-        source->m_dnd = true;
-
-        PROTO::data->initiateDrag(source, icon ? CWLSurfaceResource::fromResource(icon) : nullptr, ORIGIN);
+        PROTO::data->initiateDrag(source, ICON, ORIGIN);
     });
 }
 
@@ -394,12 +411,17 @@ void CWLDataDeviceResource::sendDataOffer(SP<IDataOffer> offer) {
 }
 
 void CWLDataDeviceResource::sendEnter(uint32_t serial, SP<CWLSurfaceResource> surf, const Vector2D& local, SP<IDataOffer> offer) {
-    if (const auto WL = offer->getWayland(); WL)
+    if (!offer) {
+        m_resource->sendEnterRaw(serial, surf->getResource()->resource(), wl_fixed_from_double(local.x), wl_fixed_from_double(local.y), nullptr);
+    } else if (const auto WL = offer->getWayland(); WL) {
         m_resource->sendEnterRaw(serial, surf->getResource()->resource(), wl_fixed_from_double(local.x), wl_fixed_from_double(local.y), WL->m_resource->resource());
+    }
 
     m_entered = surf;
+}
 
-    // FIXME: X11
+void CWLDataDeviceResource::clearEntered() {
+    m_entered.reset();
 }
 
 void CWLDataDeviceResource::sendLeave() {
@@ -474,6 +496,7 @@ CWLDataDeviceManagerResource::CWLDataDeviceManagerResource(SP<CWlDataDeviceManag
         }
 
         RESOURCE->m_self = RESOURCE;
+        m_device         = RESOURCE;
 
         for (auto const& s : m_sources) {
             if (!s)
@@ -494,6 +517,11 @@ CWLDataDeviceProtocol::CWLDataDeviceProtocol(const wl_interface* iface, const in
         m_listeners.onKeyboardFocusChange   = g_pSeatManager->m_events.keyboardFocusChange.listen([this] { onKeyboardFocus(); });
         m_listeners.onDndPointerFocusChange = g_pSeatManager->m_events.dndPointerFocusChange.listen([this] { onDndPointerFocus(); });
     });
+}
+
+CWLDataDeviceProtocol::~CWLDataDeviceProtocol() {
+    if (m_dndIdleMotionTimer && g_pEventLoopManager)
+        g_pEventLoopManager->removeTimer(m_dndIdleMotionTimer);
 }
 
 void CWLDataDeviceProtocol::bindManager(wl_client* client, void* data, uint32_t ver, uint32_t id) {
@@ -532,8 +560,17 @@ void CWLDataDeviceProtocol::destroyResource(CWLDataOfferResource* resource) {
                 else
                     OFFER->m_source->cancelled();
             }
-        } else if (m_dnd.currentOffer == OFFER)
-            abortDrag();
+        } else if (m_dnd.currentOffer == OFFER) {
+            // Destroying an unwanted offer while hovering is valid per Wayland spec;
+            // clear acceptance on the source without aborting the entire drag session.
+            OFFER->m_dead = true;
+            if (m_dnd.currentSource) {
+                m_dnd.currentSource->accepted("");
+                if (OFFER->m_action != WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE)
+                    m_dnd.currentSource->sendDndAction(WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE);
+            }
+            m_dnd.currentOffer.reset();
+        }
     }
     std::erase_if(m_offers, [&](const auto& other) { return other.get() == resource; });
 }
@@ -643,6 +680,9 @@ void CWLDataDeviceProtocol::updateSelection() {
         return;
     }
 
+    if (DESTDEVICE->type() != DATA_SOURCE_TYPE_WAYLAND)
+        return;
+
     sendSelectionToDevice(DESTDEVICE, g_pSeatManager->m_selection.currentSelection.lock());
 }
 
@@ -660,7 +700,8 @@ void CWLDataDeviceProtocol::onDndPointerFocus() {
     updateDrag();
 }
 
-static constexpr auto DND_IDLE_MOTION_INTERVAL = std::chrono::milliseconds(100);
+static constexpr auto DND_IDLE_MOTION_INITIAL_INTERVAL = std::chrono::milliseconds(20);
+static constexpr auto DND_IDLE_MOTION_INTERVAL         = std::chrono::milliseconds(100);
 
 void CWLDataDeviceProtocol::sendDndMotionAtPointer() {
     if (!m_dnd.focusedDevice || !g_pSeatManager->m_state.dndPointerFocus)
@@ -673,7 +714,7 @@ void CWLDataDeviceProtocol::sendDndMotionAtPointer() {
     m_dnd.focusedDevice->sendMotion(Time::millis(Time::steadyNow()), m_dnd.touchPos.value_or(g_pInputManager->getMouseCoordsInternal()) - *origin);
 }
 
-void CWLDataDeviceProtocol::armDndIdleMotion() {
+void CWLDataDeviceProtocol::armDndIdleMotion(bool fastInitial) {
     if (!g_pEventLoopManager)
         return;
 
@@ -681,7 +722,7 @@ void CWLDataDeviceProtocol::armDndIdleMotion() {
         m_dndIdleMotionTimer = makeShared<CEventLoopTimer>(
             std::nullopt,
             [this](SP<CEventLoopTimer> self, void* data) {
-                if (!dndActive())
+                if (!dndActive() || !m_dnd.focusedDevice)
                     return;
 
                 sendDndMotionAtPointer();
@@ -691,36 +732,130 @@ void CWLDataDeviceProtocol::armDndIdleMotion() {
         g_pEventLoopManager->addTimer(m_dndIdleMotionTimer);
     }
 
-    m_dndIdleMotionTimer->updateTimeout(DND_IDLE_MOTION_INTERVAL);
+    if (!m_dnd.focusedDevice) {
+        m_dndIdleMotionTimer->updateTimeout(std::nullopt);
+        return;
+    }
+
+    m_dndIdleMotionTimer->updateTimeout(fastInitial ? DND_IDLE_MOTION_INITIAL_INTERVAL : DND_IDLE_MOTION_INTERVAL);
 }
 
-void CWLDataDeviceProtocol::initiateDrag(WP<CWLDataSourceResource> currentSource, SP<CWLSurfaceResource> dragSurface, SP<CWLSurfaceResource> origin) {
+void CWLDataDeviceProtocol::onDndMotion(const Vector2D& pos) {
+    if (!dndActive())
+        return;
 
-    if (m_dnd.currentSource) {
+    if (m_dnd.focusedDevice && g_pSeatManager->m_state.dndPointerFocus) {
+        const auto origin = dndSurfaceOrigin(g_pSeatManager->m_state.dndPointerFocus.lock());
+        if (origin.has_value()) {
+            m_dnd.focusedDevice->sendMotion(Time::millis(Time::steadyNow()), pos - *origin);
+            LOG(Log::DEBUG, "Drag motion {}", pos - *origin);
+        }
+    }
+    armDndIdleMotion(false);
+}
+
+bool CWLDataDeviceProtocol::onDndMouseButton(uint32_t button, wl_pointer_button_state state) {
+    if (!dndActive())
+        return false;
+
+    // X11-originated drags must deliver button release to XWayland so the X11 source sends XdndDrop/XdndLeave.
+    if (m_dnd.x11Originated)
+        return false;
+
+    if (state == WL_POINTER_BUTTON_STATE_RELEASED) {
+        if (!m_dnd.dragButton.has_value() || *m_dnd.dragButton == button || !g_pInputManager->hasHeldButtons()) {
+            LOG(Log::DEBUG, "Dropping drag on mouseUp (button {})", button);
+            dropDrag();
+            return true;
+        }
+    }
+    return true;
+}
+
+bool CWLDataDeviceProtocol::isX11OriginatedDnd() {
+    return dndActive() && m_dnd.x11Originated;
+}
+
+void CWLDataDeviceProtocol::initiateX11Drag(SP<IDataSource> source) {
+    if (!source)
+        return;
+    initiateDrag(source, nullptr, nullptr, true);
+}
+
+void CWLDataDeviceProtocol::dropX11Drag() {
+    if (!isX11OriginatedDnd())
+        return;
+    dropDrag();
+}
+
+void CWLDataDeviceProtocol::abortX11Drag() {
+    if (!isX11OriginatedDnd())
+        return;
+    abortDrag();
+}
+
+void CWLDataDeviceProtocol::updateX11DragActions() {
+    if (!isX11OriginatedDnd() || !m_dnd.currentOffer)
+        return;
+    const auto OFFER = m_dnd.currentOffer.lock();
+    if (!OFFER || OFFER->m_dead || !OFFER->m_source)
+        return;
+    if (OFFER->m_resource->version() >= 3)
+        OFFER->m_resource->sendSourceActions(OFFER->m_source->actions());
+    OFFER->updateAction();
+}
+
+void CWLDataDeviceProtocol::initiateDrag(WP<IDataSource> currentSource, SP<CWLSurfaceResource> dragSurface, SP<CWLSurfaceResource> origin, bool x11Originated) {
+
+    if (dndActive()) {
         LOG(Log::WARN, "New drag started while old drag still active??");
         abortDrag();
     }
 
-    Pointer::Cursor::overrideController->setOverride("grabbing", Pointer::Cursor::CURSOR_OVERRIDE_DND);
-    m_dnd.overriddenCursor = true;
+    if (!x11Originated) {
+        Pointer::Cursor::overrideController->setOverride("grabbing", Pointer::Cursor::CURSOR_OVERRIDE_DND);
+        m_dnd.overriddenCursor = true;
+    }
 
-    // For touch-initiated drags, anchor the drag icon to the touch point
-    // right away. Until the first touch motion arrives it would otherwise
-    // be rendered at the (possibly far away) mouse cursor position.
     if (g_pInputManager->m_lastInputTouch)
         m_dnd.touchPos = g_pInputManager->m_touchData.lastTouchPos;
+    else if (!x11Originated)
+        m_dnd.dragButton = g_pInputManager->lastHeldButton();
 
-    LOG(Log::DEBUG, "initiateDrag: source {:x}, surface: {:x}, origin: {:x}", (uintptr_t)currentSource.get(), (uintptr_t)dragSurface.get(), (uintptr_t)origin.get());
+    LOG(Log::DEBUG, "initiateDrag: source {:x}, surface: {:x}, origin: {:x}, x11={}", (uintptr_t)currentSource.get(), (uintptr_t)dragSurface.get(), (uintptr_t)origin.get(),
+        x11Originated);
 
-    currentSource->m_used = true;
+    m_dnd.x11Originated = x11Originated;
 
-    m_dnd.currentSource = currentSource;
+    if (auto src = currentSource.lock(); src) {
+        if (auto wlSrc = dynamicPointerCast<CWLDataSourceResource>(src); wlSrc)
+            wlSrc->m_used = true;
+        m_dnd.currentSource = currentSource;
+        m_dnd.internalOnly  = false;
+    } else {
+        m_dnd.currentSource.reset();
+        m_dnd.internalOnly = true;
+    }
+
     m_dnd.originSurface = origin;
     m_dnd.dndSurface    = dragSurface;
     if (dragSurface) {
+        if (!dragSurface->m_role || dragSurface->m_role->role() != SURFACE_ROLE_DND_ICON)
+            dragSurface->m_role = makeShared<CDndIconSurfaceRole>();
         dragSurface->m_pending.updated.bits.dndIcon = true;
-        m_dnd.dndSurfaceDestroy                     = dragSurface->m_events.destroy.listen([this] { abortDrag(); });
-        m_dnd.dndSurfaceCommit                      = dragSurface->m_events.commit.listen([this] {
+        // Per Wayland spec, destroying the drag icon surface only removes the icon, never aborts the drag.
+        m_dnd.dndSurfaceDestroy = dragSurface->m_events.destroy.listen([this] {
+            if (m_dnd.lastDamageBox.has_value()) {
+                g_pHyprRenderer->damageBox(*m_dnd.lastDamageBox);
+                m_dnd.lastDamageBox.reset();
+            }
+            m_dnd.dndSurface.reset();
+            m_dnd.dndSurfaceCommit.reset();
+            m_dnd.dndSurfaceDestroy.reset();
+        });
+        m_dnd.dndSurfaceCommit = dragSurface->m_events.commit.listen([this] {
+            if (!m_dnd.dndSurface)
+                return;
             if (m_dnd.dndSurface->m_current.texture && !m_dnd.dndSurface->m_mapped) {
                 m_dnd.dndSurface->map();
                 return;
@@ -733,64 +868,45 @@ void CWLDataDeviceProtocol::initiateDrag(WP<CWLDataSourceResource> currentSource
         });
     }
 
-    m_dnd.mouseButton = Event::bus()->m_events.input.mouse.button.listen([this](IPointer::SButtonEvent e, Event::SCallbackInfo&) {
-        if (e.state == WL_POINTER_BUTTON_STATE_RELEASED) {
-            LOG(Log::DEBUG, "Dropping drag on mouseUp");
+    if (!x11Originated) {
+        m_dnd.touchUp = Event::bus()->m_events.input.touch.up.listen([this](ITouch::SUpEvent e, Event::SCallbackInfo&) {
+            LOG(Log::DEBUG, "Dropping drag on touchUp");
             dropDrag();
-        }
-    });
+        });
 
-    m_dnd.touchUp = Event::bus()->m_events.input.touch.up.listen([this](ITouch::SUpEvent e, Event::SCallbackInfo&) {
-        LOG(Log::DEBUG, "Dropping drag on touchUp");
-        dropDrag();
-    });
+        m_dnd.tabletTip = Event::bus()->m_events.input.tablet.tip.listen([this](CTablet::STipEvent e, Event::SCallbackInfo&) {
+            if (!e.in) {
+                LOG(Log::DEBUG, "Dropping drag on tablet tipUp");
+                dropDrag();
+            }
+        });
 
-    m_dnd.tabletTip = Event::bus()->m_events.input.tablet.tip.listen([this](CTablet::STipEvent e, Event::SCallbackInfo&) {
-        if (!e.in) {
-            LOG(Log::DEBUG, "Dropping drag on tablet tipUp");
-            dropDrag();
-        }
-    });
+        m_dnd.touchMove = Event::bus()->m_events.input.touch.motion.listen([this](ITouch::SMotionEvent e, Event::SCallbackInfo&) {
+            if (m_dnd.focusedDevice && g_pSeatManager->m_state.dndPointerFocus) {
+                const auto origin = dndSurfaceOrigin(g_pSeatManager->m_state.dndPointerFocus.lock());
+                if (!origin.has_value())
+                    return;
 
-    m_dnd.mouseMove = Event::bus()->m_events.input.mouse.move.listen([this](Vector2D pos, Event::SCallbackInfo&) {
-        if (m_dnd.focusedDevice && g_pSeatManager->m_state.dndPointerFocus) {
-            const auto origin = dndSurfaceOrigin(g_pSeatManager->m_state.dndPointerFocus.lock());
-            if (!origin.has_value())
-                return;
+                const auto POS = g_pInputManager->m_touchData.lastTouchPos;
 
-            m_dnd.focusedDevice->sendMotion(Time::millis(Time::steadyNow()), pos - *origin);
-            LOG(Log::DEBUG, "Drag motion {}", pos - *origin);
-        }
-        armDndIdleMotion();
-    });
+                m_dnd.touchPos = POS;
 
-    m_dnd.touchMove = Event::bus()->m_events.input.touch.motion.listen([this](ITouch::SMotionEvent e, Event::SCallbackInfo&) {
-        // Mirror the mouse drag path: the input layer (CInputManager::onTouchMove)
-        // refocuses dndPointerFocus from the global touch position; here we just
-        // send surface-local motion against the currently focused dnd surface.
-        if (m_dnd.focusedDevice && g_pSeatManager->m_state.dndPointerFocus) {
-            const auto origin = dndSurfaceOrigin(g_pSeatManager->m_state.dndPointerFocus.lock());
-            if (!origin.has_value())
-                return;
+                m_dnd.focusedDevice->sendMotion(e.timeMs, POS - *origin);
+                LOG(Log::DEBUG, "Drag motion {}", POS - *origin);
+            }
+        });
 
-            const auto POS = g_pInputManager->m_touchData.lastTouchPos;
+        const auto LASTDNDFOCUS = g_pInputManager->m_lastInputTouch ? WP<CWLSurfaceResource>{origin} : g_pSeatManager->m_state.dndPointerFocus;
+        g_pSeatManager->setPointerFocus(nullptr, {});
+        g_pSeatManager->m_state.dndPointerFocus = LASTDNDFOCUS;
 
-            m_dnd.touchPos = POS;
-
-            m_dnd.focusedDevice->sendMotion(e.timeMs, POS - *origin);
-            LOG(Log::DEBUG, "Drag motion {}", POS - *origin);
-        }
-    });
-
-    // unfocus the pointer from the surface, this is part of """standard""" wayland procedure and gtk will freak out if this isn't happening.
-    // BTW, the spec does NOT require this explicitly...
-    // Fuck you gtk.
-    const auto LASTDNDFOCUS = g_pSeatManager->m_state.dndPointerFocus;
-    g_pSeatManager->setPointerFocus(nullptr, {});
-    g_pSeatManager->m_state.dndPointerFocus = LASTDNDFOCUS;
-
-    // make a new offer, etc
-    updateDrag();
+        updateDrag();
+    } else {
+        // For X11-originated drags, keep XWayland's wl_pointer focus intact so the X11 source
+        // continues receiving pointer motion and release; find the Wayland target under the cursor.
+        g_pSeatManager->m_state.dndPointerFocus.reset();
+        g_pInputManager->simulateMouseMovement();
+    }
 }
 
 void CWLDataDeviceProtocol::updateDrag() {
@@ -802,63 +918,90 @@ void CWLDataDeviceProtocol::updateDrag() {
 
     m_dnd.focusedDevice.reset();
     if (m_dnd.currentOffer) {
-        if (m_dnd.currentOffer->m_action != WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE)
-            m_dnd.currentSource->sendDndAction(WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE);
+        if (m_dnd.currentSource) {
+            m_dnd.currentSource->accepted("");
+            if (m_dnd.currentOffer->m_action != WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE)
+                m_dnd.currentSource->sendDndAction(WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE);
+        }
         m_dnd.currentOffer->m_dead = true;
         m_dnd.currentOffer.reset();
+    } else if (m_dnd.currentSource) {
+        m_dnd.currentSource->accepted("");
+        m_dnd.currentSource->sendDndAction(WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE);
     }
 
     auto surface = g_pSeatManager->m_state.dndPointerFocus.lock();
-    if (!surface)
+    if (!surface) {
+        armDndIdleMotion(false);
         return;
+    }
+
+    if (m_dnd.internalOnly && (!m_dnd.originSurface || surface->client() != m_dnd.originSurface->client())) {
+        armDndIdleMotion(false);
+        return;
+    }
 
     m_dnd.focusedDevice = dataDeviceForClient(surface->client());
 
-    if (!m_dnd.focusedDevice)
+    if (!m_dnd.focusedDevice || (m_dnd.x11Originated && m_dnd.focusedDevice->type() != DATA_SOURCE_TYPE_WAYLAND)) {
+        m_dnd.focusedDevice.reset();
+        armDndIdleMotion(false);
         return;
+    }
 
     SP<IDataOffer> offer;
 
-    if (const auto WL = m_dnd.focusedDevice->getWayland(); WL) {
-        const auto OFFER =
-            m_offers.emplace_back(makeShared<CWLDataOfferResource>(makeShared<CWlDataOffer>(WL->m_resource->client(), WL->m_resource->version(), 0), m_dnd.currentSource.lock()));
-        if (!OFFER->good()) {
-            WL->m_resource->noMemory();
-            m_offers.pop_back();
-            return;
+    if (!m_dnd.internalOnly) {
+        if (const auto WL = m_dnd.focusedDevice->getWayland(); WL) {
+            const auto OFFER = m_offers.emplace_back(
+                makeShared<CWLDataOfferResource>(makeShared<CWlDataOffer>(WL->m_resource->client(), WL->m_resource->version(), 0), m_dnd.currentSource.lock()));
+            if (!OFFER->good()) {
+                WL->m_resource->noMemory();
+                m_offers.pop_back();
+                return;
+            }
+            OFFER->m_self      = OFFER;
+            m_dnd.currentOffer = OFFER;
+            offer              = OFFER;
         }
-        OFFER->m_self      = OFFER;
-        m_dnd.currentOffer = OFFER;
-        offer              = OFFER;
-    }
 #ifndef NO_XWAYLAND
-    else if (const auto X11 = m_dnd.focusedDevice->getX11(); X11)
-        offer = g_pXWayland->m_wm->createX11DataOffer(g_pSeatManager->m_state.keyboardFocus.lock(), m_dnd.currentSource.lock());
+        else if (const auto X11 = m_dnd.focusedDevice->getX11(); X11)
+            offer = g_pXWayland->m_wm->createX11DataOffer(surface, m_dnd.currentSource.lock());
 #endif
 
-    if (!offer) {
-        LOG(Log::ERR, "No offer could be created in updateDrag");
-        return;
+        if (!offer) {
+            LOG(Log::ERR, "No offer could be created in updateDrag");
+            m_dnd.focusedDevice.reset();
+            armDndIdleMotion(false);
+            return;
+        }
+
+        LOG(Log::DEBUG, "New {} dnd offer {:x} for data source {:x}", offer->type() == DATA_SOURCE_TYPE_WAYLAND ? "wayland" : "X11", (uintptr_t)offer.get(),
+            (uintptr_t)m_dnd.currentSource.get());
+
+        m_dnd.focusedDevice->sendDataOffer(offer);
+        if (const auto WL = offer->getWayland(); WL)
+            WL->sendData();
     }
 
-    LOG(Log::DEBUG, "New {} dnd offer {:x} for data source {:x}", offer->type() == DATA_SOURCE_TYPE_WAYLAND ? "wayland" : "X11", (uintptr_t)offer.get(),
-        (uintptr_t)m_dnd.currentSource.get());
-
-    m_dnd.focusedDevice->sendDataOffer(offer);
-    if (const auto WL = offer->getWayland(); WL)
-        WL->sendData();
     Vector2D enterLocal = surface->m_current.size / 2.F;
     if (const auto ORIGIN = dndSurfaceOrigin(surface); ORIGIN.has_value()) {
         const auto POS = m_dnd.touchPos.value_or(g_pInputManager->getMouseCoordsInternal());
         enterLocal     = POS - *ORIGIN;
     }
     m_dnd.focusedDevice->sendEnter(wl_display_next_serial(g_pCompositor->m_wlDisplay), surface, enterLocal, offer);
-    armDndIdleMotion();
+    // Send an immediate motion so X11 gets initial XdndPosition and GTK4 can accept right away,
+    // then arm a fast 20ms follow-up tick for async targets like Chromium's dragover.
+    m_dnd.focusedDevice->sendMotion(Time::millis(Time::steadyNow()), enterLocal);
+    armDndIdleMotion(true);
 }
 
 void CWLDataDeviceProtocol::cleanupDndState() {
     if (m_dndIdleMotionTimer)
         m_dndIdleMotionTimer->updateTimeout(std::nullopt);
+
+    if (m_dnd.lastDamageBox.has_value())
+        g_pHyprRenderer->damageBox(*m_dnd.lastDamageBox);
 
     if (m_dnd.overriddenCursor)
         Pointer::Cursor::overrideController->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_DND);
@@ -866,12 +1009,11 @@ void CWLDataDeviceProtocol::cleanupDndState() {
     m_dnd = {};
 
     g_pInputManager->simulateMouseMovement();
-    g_pSeatManager->resendEnterEvents();
 }
 
 void CWLDataDeviceProtocol::dropDrag() {
     if (!canDrop()) {
-        if (m_dnd.currentSource)
+        if (dndActive())
             abortDrag();
         return;
     }
@@ -883,15 +1025,25 @@ void CWLDataDeviceProtocol::dropDrag() {
     // The protocol doesn't specify the order, but Weston, KWin and wlroots all send drop first.
     // Chromium relies on this: dnd_drop_performed clears its drop target, losing same-client drops if sent first.
     m_dnd.focusedDevice->sendDrop();
-    m_dnd.currentSource->sendDndDropPerformed();
+    if (m_dnd.currentSource)
+        m_dnd.currentSource->sendDndDropPerformed();
 
-    m_dnd.focusedDevice->sendLeave();
-    // end the input drag, the offer can still be used after drop
+    // Per Wayland spec, do NOT send wl_data_device.leave after wl_data_device.drop;
+    // the offer stays alive until the client calls finish() and destroys it.
+    if (const auto WL = m_dnd.focusedDevice->getWayland(); WL)
+        WL->clearEntered();
+
     cleanupDndState();
 }
 
 bool CWLDataDeviceProtocol::canDrop() {
-    if (!m_dnd.currentSource || !m_dnd.focusedDevice)
+    if (!dndActive() || !m_dnd.focusedDevice)
+        return false;
+
+    if (m_dnd.internalOnly)
+        return true;
+
+    if (!m_dnd.currentSource)
         return false;
 
     if (m_dnd.currentOffer) {
@@ -902,29 +1054,33 @@ bool CWLDataDeviceProtocol::canDrop() {
     }
 
 #ifndef NO_XWAYLAND
-    if (m_dnd.focusedDevice->getX11())
-        return true;
+    if (const auto X11 = m_dnd.focusedDevice->getX11(); X11)
+        return X11->isAccepted();
 #endif
 
     return false;
 }
 
 void CWLDataDeviceProtocol::abortDrag() {
-    if (!m_dnd.focusedDevice && !m_dnd.currentSource)
+    if (!m_dnd.focusedDevice && !m_dnd.currentSource && !m_dnd.internalOnly)
         return;
 
-    if (m_dnd.focusedDevice) {
+    auto focusedDevice = m_dnd.focusedDevice.lock();
+    auto currentOffer  = m_dnd.currentOffer.lock();
+    auto currentSource = m_dnd.currentSource.lock();
+
+    if (focusedDevice) {
+        focusedDevice->sendLeave();
 #ifndef NO_XWAYLAND
-        if (auto x11Device = m_dnd.focusedDevice->getX11(); x11Device)
+        if (auto x11Device = focusedDevice->getX11(); x11Device)
             x11Device->forceCleanupDnd();
 #endif
-        m_dnd.focusedDevice->sendLeave();
     }
 
-    if (m_dnd.currentOffer)
-        m_dnd.currentOffer->m_dead = true;
-    if (m_dnd.currentSource)
-        m_dnd.currentSource->cancelled();
+    if (currentOffer)
+        currentOffer->m_dead = true;
+    if (currentSource)
+        currentSource->cancelled();
 
     cleanupDndState();
 }
@@ -932,6 +1088,12 @@ void CWLDataDeviceProtocol::abortDrag() {
 void CWLDataDeviceProtocol::renderDND(Render::CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& when) {
     if (!m_dnd.dndSurface || !m_dnd.dndSurface->m_current.texture)
         return;
+
+    if (pMonitor) {
+        m_dnd.dndSurface->enter(pMonitor);
+        if (PROTO::fractional)
+            PROTO::fractional->sendScale(m_dnd.dndSurface.lock(), pMonitor->m_scale);
+    }
 
     const auto POS = m_dnd.touchPos.value_or(g_pInputManager->getMouseCoordsInternal());
 
@@ -947,13 +1109,16 @@ void CWLDataDeviceProtocol::renderDND(Render::CRenderContext& ctx, PHLMONITOR pM
     g_pHyprRenderer->addPassElement(ctx, makeUnique<CTexPassElement>(std::move(data)));
 
     CBox damageBox = CBox{surfacePos, m_dnd.dndSurface->m_current.size}.expand(5);
+    if (m_dnd.lastDamageBox.has_value() && *m_dnd.lastDamageBox != damageBox)
+        g_pHyprRenderer->damageBox(*m_dnd.lastDamageBox);
     g_pHyprRenderer->damageBox(damageBox);
+    m_dnd.lastDamageBox = damageBox;
 
     m_dnd.dndSurface->frame(when);
 }
 
 bool CWLDataDeviceProtocol::dndActive() {
-    return !!m_dnd.currentSource;
+    return !!m_dnd.currentSource || m_dnd.internalOnly;
 }
 
 void CWLDataDeviceProtocol::abortDndIfPresent() {

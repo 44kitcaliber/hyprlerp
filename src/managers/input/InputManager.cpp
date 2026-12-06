@@ -27,6 +27,10 @@
 #include "../../protocols/LayerShell.hpp"
 #include "../../protocols/core/Seat.hpp"
 #include "../../protocols/core/DataDevice.hpp"
+#ifndef NO_XWAYLAND
+#include "../../xwayland/XWayland.hpp"
+#include "../../xwayland/Server.hpp"
+#endif
 #include "../../protocols/core/Compositor.hpp"
 #include "../../protocols/InputCapture.hpp"
 #include "../../hotkeys/Manager.hpp"
@@ -290,7 +294,17 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
     static auto PRESIZEONBORDER       = CConfigValue<Config::INTEGER>("general:resize_on_border");
     static auto PRESIZECURSORICON     = CConfigValue<Config::INTEGER>("general:hover_icon_on_border");
 
-    const auto  FOLLOWMOUSE = *PFOLLOWONDND && PROTO::data->dndActive() ? 1 : *PFOLLOWMOUSE;
+    const bool  DND_ACTIVE    = PROTO::data && PROTO::data->dndActive();
+    const bool  X11_DND_ACTIVE = PROTO::data && PROTO::data->isX11OriginatedDnd();
+#ifndef NO_XWAYLAND
+    const bool  X11_DRAG_IN_PROGRESS = g_pXWayland && g_pXWayland->m_wm && g_pXWayland->m_wm->isX11DragInProgress();
+#else
+    const bool  X11_DRAG_IN_PROGRESS = false;
+#endif
+    const auto  PREV_DND_SURF = DND_ACTIVE ? g_pSeatManager->m_state.dndPointerFocus.lock() : nullptr;
+    // Keep click-to-focus (follow_mouse == 0) keyboard focus untouched during DnD;
+    // dndPointerFocus is updated unconditionally below without coercing keyboard focus.
+    const auto  FOLLOWMOUSE = (*PFOLLOWONDND && DND_ACTIVE && *PFOLLOWMOUSE != 0) ? 1 : *PFOLLOWMOUSE;
 
     if (!pointerOnly) {
         if (FOLLOWMOUSE == 1 && m_lastCursorMovement.getSeconds() < 0.5)
@@ -411,8 +425,8 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
     }
 
     // if we are holding a pointer button,
-    // and we're not dnd-ing, don't refocus. Keep focus on last surface.
-    if (!overridePos.has_value() && !PROTO::data->dndActive() && !m_currentlyHeldButtons.empty() && Desktop::focusState()->surface() &&
+    // and we're not dnd-ing (nor in an X11-originated XDnD drag), don't refocus. Keep focus on last surface.
+    if (!overridePos.has_value() && !DND_ACTIVE && !X11_DRAG_IN_PROGRESS && !m_currentlyHeldButtons.empty() && Desktop::focusState()->surface() &&
         Desktop::focusState()->surface()->m_mapped && g_pSeatManager->m_state.pointerFocus && !m_hardInput) {
         foundSurface = g_pSeatManager->m_state.pointerFocus.lock();
 
@@ -571,12 +585,19 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
             if (!pFoundWindow->backend().isX11()) {
                 foundSurface = Desktop::viewState()->hitTest().windowSurfaceAt(mouseCoords, pFoundWindow, surfaceCoords);
                 if (!foundSurface && !isInCroppedMargin(pFoundWindow, mouseCoords)) {
-                    foundSurface = pFoundWindow->wlSurface()->resource();
-                    surfacePos   = pFoundWindow->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+                    // During DnD, do not synthesize negative-Y coordinates onto the main surface when hovering a titlebar/decoration.
+                    const auto MAIN_BOX = pFoundWindow->getWindowMainSurfaceBox();
+                    if (!DND_ACTIVE || MAIN_BOX.containsPoint(mouseCoords)) {
+                        foundSurface = pFoundWindow->wlSurface()->resource();
+                        surfacePos   = pFoundWindow->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+                    }
                 }
             } else {
-                foundSurface = pFoundWindow->wlSurface()->resource();
-                surfacePos   = pFoundWindow->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+                const auto MAIN_BOX = pFoundWindow->getWindowMainSurfaceBox();
+                if (!DND_ACTIVE || MAIN_BOX.containsPoint(mouseCoords)) {
+                    foundSurface = pFoundWindow->wlSurface()->resource();
+                    surfacePos   = pFoundWindow->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+                }
             }
         }
     }
@@ -618,12 +639,47 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
         }
     }
 
+    if (X11_DRAG_IN_PROGRESS || X11_DND_ACTIVE) {
+#ifndef NO_XWAYLAND
+        // Keep delivering pointer motion to the XWayland drag source so it continues tracking XDnD.
+        if (!pointerOnly && g_pSeatManager->m_state.pointerFocus && g_pXWayland && g_pXWayland->m_server &&
+            g_pSeatManager->m_state.pointerFocus->client() == g_pXWayland->m_server->m_xwaylandClient) {
+            auto xSurf = Desktop::View::CWLSurface::fromResource(g_pSeatManager->m_state.pointerFocus.lock());
+            if (xSurf) {
+                if (const auto xWin = Desktop::View::CWindow::fromView(xSurf->view()); xWin) {
+                    const auto xLocal = xWin->backend().surfaceLocalToBuffer(mouseCoords - xWin->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT));
+                    g_pSeatManager->sendPointerMotion(time, xLocal);
+                }
+            }
+        }
+
+        const bool OVER_WAYLAND = foundSurface && g_pXWayland && g_pXWayland->m_server && foundSurface->client() != g_pXWayland->m_server->m_xwaylandClient;
+        if (g_pXWayland && g_pXWayland->m_wm)
+            g_pXWayland->m_wm->setX11DndProxyRaised(OVER_WAYLAND);
+
+        if (X11_DND_ACTIVE) {
+            if (OVER_WAYLAND) {
+                Vector2D xDndLocal = surfacePos == Vector2D(-1337, -1337) ? surfaceCoords : mouseCoords - surfacePos;
+                g_pSeatManager->setPointerFocus(foundSurface, xDndLocal);
+                if (!pointerOnly && g_pSeatManager->m_state.dndPointerFocus.lock() == PREV_DND_SURF)
+                    PROTO::data->onDndMotion(mouseCoords);
+            } else {
+                g_pSeatManager->setPointerFocus(nullptr, {});
+            }
+            return;
+        }
+        if (X11_DRAG_IN_PROGRESS)
+            return;
+#endif
+    }
+
     if (!foundSurface) {
         if (!m_emptyFocusCursorSet) {
             g_pHyprRenderer->setCursorFromName("left_ptr");
             m_emptyFocusCursorSet = true;
         }
 
+        m_lastFocusOnLS = false;
         g_pSeatManager->setPointerFocus(nullptr, {});
 
         if (!pointerOnly && (refocus || !Desktop::focusState()->window())) // if we are forcing a refocus, and we don't find a surface, clear the kb focus too!
@@ -640,6 +696,7 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
         surfaceLocal = pFoundWindow->backend().surfaceLocalToBuffer(surfaceLocal);
 
     if (pointerOnly) {
+        m_lastFocusOnLS = (pFoundLayerSurface != nullptr);
         g_pSeatManager->setPointerFocus(foundSurface, surfaceLocal);
         return;
     }
@@ -695,13 +752,19 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
             if (pFoundWindow == Desktop::focusState()->window())
                 g_pSeatManager->setPointerFocus(foundSurface, surfaceLocal);
 
-            if (FOLLOWMOUSE != 0 || pFoundWindow == Desktop::focusState()->window())
+            if (DND_ACTIVE || FOLLOWMOUSE != 0 || pFoundWindow == Desktop::focusState()->window())
                 g_pSeatManager->setPointerFocus(foundSurface, surfaceLocal);
+
+            if (DND_ACTIVE && !pointerOnly) {
+                if (g_pSeatManager->m_state.dndPointerFocus.lock() == PREV_DND_SURF)
+                    PROTO::data->onDndMotion(mouseCoords);
+            }
 
             if (g_pSeatManager->m_state.pointerFocus == foundSurface && !m_pointerConstraints.apply(time, mouseCoords))
                 g_pSeatManager->sendPointerMotion(time, surfaceLocal);
 
-            m_lastFocusOnLS = false;
+            if (g_pSeatManager->m_state.pointerFocus == foundSurface || DND_ACTIVE)
+                m_lastFocusOnLS = false;
             return; // don't enter any new surfaces
         } else {
             auto lastFocus = m_lastMouseFocus.lock();
@@ -739,7 +802,7 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
         const auto LS_KB = pFoundLayerSurface ? pFoundLayerSurface->m_layerSurface->m_current.keyboardInteractivity : ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
         const bool LS_FOCUS_ON_MOTION =
             LS_KB == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE ||
-            (LS_KB == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND && (FOLLOWMOUSE == 1 || refocus));
+            (!DND_ACTIVE && LS_KB == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND && (FOLLOWMOUSE == 1 || refocus));
         if (pFoundLayerSurface && LS_FOCUS_ON_MOTION && FOLLOWMOUSE != 3 &&
             (allowKeyboardRefocus || LS_KB == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE)) {
             Desktop::focusState()->rawSurfaceFocus(foundSurface);
@@ -751,8 +814,14 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
 
     if (!overridePos.has_value()) {
         g_pSeatManager->setPointerFocus(foundSurface, surfaceLocal);
+        if (DND_ACTIVE && !pointerOnly) {
+            if (g_pSeatManager->m_state.dndPointerFocus.lock() == PREV_DND_SURF)
+                PROTO::data->onDndMotion(mouseCoords);
+        }
         if (!m_pointerConstraints.apply(time, mouseCoords))
             g_pSeatManager->sendPointerMotion(time, surfaceLocal);
+    } else if (DND_ACTIVE) {
+        g_pSeatManager->setPointerFocus(foundSurface, surfaceLocal);
     }
 }
 
@@ -800,6 +869,11 @@ void CInputManager::onMouseButton(IPointer::SButtonEvent e, SP<IPointer> mouse) 
             return;
         }
         std::erase_if(m_currentlyHeldButtons, [&](const auto& held) { return held.button == e.button && held.pointer.lock() == mouse; });
+    }
+
+    if (PROTO::data && PROTO::data->dndActive() && PROTO::data->onDndMouseButton(e.button, e.state)) {
+        g_pSeatManager->sendPointerFrame();
+        return;
     }
 
     switch (m_clickBehavior) {
@@ -2078,6 +2152,12 @@ CPointerConstraintController& CInputManager::pointerConstraints() {
 
 bool CInputManager::hasHeldButtons() {
     return !m_currentlyHeldButtons.empty();
+}
+
+std::optional<uint32_t> CInputManager::lastHeldButton() {
+    if (m_currentlyHeldButtons.empty())
+        return std::nullopt;
+    return m_currentlyHeldButtons.back().button;
 }
 
 void CInputManager::updateCapabilities() {

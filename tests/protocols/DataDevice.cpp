@@ -336,13 +336,13 @@ TEST_F(CDataDeviceTest, NormalDropFreezesAction) {
     expectActions({COPY});
 }
 
-TEST_F(CDataDeviceTest, AskDefersFinalSourceNotificationAndSendsNoPostDropOfferAction) {
+TEST_F(CDataDeviceTest, AskEmitsFinalActionImmediatelyAfterDrop) {
     offer();
     setActions(COPY | MOVE | ASK, ASK);
     drop();
     setActions(MOVE, MOVE);
     EXPECT_EQ(selectedAction(), MOVE);
-    expectActions({ASK});
+    expectActions({ASK, MOVE});
 }
 
 TEST_F(CDataDeviceTest, InvalidActionMaskRaisesProtocolError) {
@@ -664,7 +664,9 @@ TEST_F(CDataDeviceDragTest, AskReportsFinalActionBeforeFinish) {
     accept();
     performDrop();
     setActions(MOVE, MOVE);
-    EXPECT_EQ(m_source->m_actions, std::vector<uint32_t>{ASK});
+    // Per Wayland spec, the resolved final action must be emitted immediately on set_actions
+    // so the destination knows the negotiated action before receive()/finish().
+    EXPECT_EQ(m_source->m_actions, (std::vector<uint32_t>{ASK, MOVE}));
     EXPECT_EQ(m_source->m_finished, 0);
     request(3);
     EXPECT_EQ(m_source->m_actions, (std::vector<uint32_t>{ASK, MOVE}));
@@ -891,9 +893,19 @@ TEST_F(CDataDeviceDragTest, RealAskSourceReceivesFinalActionImmediatelyBeforeFin
     accept();
     performDrop();
     setActions(MOVE, MOVE);
-    expectSourceEvents({{WL_DATA_SOURCE_ACTION, ASK}, {WL_DATA_SOURCE_DND_DROP_PERFORMED, 0}});
+    expectSourceEvents({{WL_DATA_SOURCE_ACTION, ASK}, {WL_DATA_SOURCE_DND_DROP_PERFORMED, 0}, {WL_DATA_SOURCE_ACTION, MOVE}});
     request(3);
-    expectSourceEvents({{WL_DATA_SOURCE_ACTION, MOVE}, {WL_DATA_SOURCE_DND_FINISHED, 0}});
+    expectSourceEvents({{WL_DATA_SOURCE_DND_FINISHED, 0}});
+}
+
+TEST_F(CDataDeviceDragTest, DestroyingUnwantedHoveredOfferDoesNotAbortDrag) {
+    currentOffer();
+    setActions(COPY, COPY);
+    accept();
+    destroyOffer();
+    EXPECT_TRUE(PROTO::data->dndActive());
+    EXPECT_EQ(m_source->m_cancelled, 0);
+    EXPECT_EQ(m_source->m_actions, (std::vector<uint32_t>{COPY, 0}));
 }
 
 TEST_F(CDataDeviceDragTest, RealSourceGetsOneCancellationWhenDroppedOfferIsDestroyed) {

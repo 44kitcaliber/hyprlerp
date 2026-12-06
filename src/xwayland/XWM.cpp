@@ -21,6 +21,7 @@
 #include "../helpers/string/StringUtils.hpp"
 #include "../protocols/XWaylandShell.hpp"
 #include "../protocols/core/Compositor.hpp"
+#include "../protocols/core/DataDevice.hpp"
 #include "../desktop/state/FocusState.hpp"
 #include "../desktop/view/window/X11Backend.hpp"
 using Hyprutils::Memory::CUniquePointer;
@@ -391,6 +392,152 @@ void CXWM::handlePropertyNotify(xcb_property_notify_event_t* e) {
 }
 
 void CXWM::handleClientMessage(xcb_client_message_event_t* e) {
+    // XdndStatus and XdndFinished are delivered to our WM source window (m_dndSelection.window),
+    // which is skipped by handleCreate() and therefore not in m_surfaces.
+    if (e->window == m_dndSelection.window && e->type == HYPRATOMS["XdndStatus"]) {
+        if (m_dndDataOffers.empty() || !m_dndDataOffers.at(0)->getSource()) {
+            LOG(Log::TRACE, "[xwm] Rejecting XdndStatus message: nothing to get");
+            return;
+        }
+
+        xcb_client_message_data_t* data     = &e->data;
+        const bool                 ACCEPTED = data->data32[1] & 1;
+        const auto                 SOURCE   = m_dndDataOffers.at(0)->getSource();
+
+        if (m_dndDataDevice)
+            m_dndDataDevice->setAccepted(ACCEPTED);
+
+        if (ACCEPTED) {
+            const auto MIMES = SOURCE->mimes();
+            SOURCE->accepted(!MIMES.empty() ? MIMES.front() : "");
+
+            const xcb_atom_t                  ACTION_ATOM = data->data32[4];
+            wl_data_device_manager_dnd_action action      = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+            if (ACTION_ATOM == HYPRATOMS["XdndActionMove"])
+                action = WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
+            else if (ACTION_ATOM == HYPRATOMS["XdndActionAsk"])
+                action = WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK;
+            else if (ACTION_ATOM == 0)
+                action = WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
+            SOURCE->sendDndAction(action);
+        } else {
+            SOURCE->accepted("");
+            SOURCE->sendDndAction(WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE);
+        }
+
+        LOG(Log::DEBUG, "[xwm] XdndStatus: accepted: {}", ACCEPTED);
+        return;
+    }
+
+    if (e->window == m_dndSelection.window && e->type == HYPRATOMS["XdndFinished"]) {
+        if (m_dndDataOffers.empty() || !m_dndDataOffers.at(0)->getSource()) {
+            LOG(Log::TRACE, "[xwm] Rejecting XdndFinished message: nothing to get");
+            return;
+        }
+
+        const bool ACCEPTED = e->data.data32[1] & 1;
+        const auto SOURCE   = m_dndDataOffers.at(0)->getSource();
+        if (ACCEPTED)
+            SOURCE->sendDndFinished();
+        else
+            SOURCE->cancelled();
+
+        m_dndDataOffers.clear();
+        LOG(Log::DEBUG, "[xwm] XdndFinished: accepted: {}", ACCEPTED);
+        return;
+    }
+
+    // XWayland -> Wayland DnD messages sent by an X11 drag source to our XdndAware proxy window
+    if (e->window == m_dndSelection.window && e->type == HYPRATOMS["XdndEnter"]) {
+        const xcb_window_t srcWin    = e->data.data32[0];
+        const uint32_t     ver       = e->data.data32[1] >> 24;
+        const bool         moreThan3 = (e->data.data32[1] & 1) != 0;
+
+        auto source            = makeShared<CX11DataSource>();
+        source->m_sourceWindow = srcWin;
+        source->m_xdndVersion  = std::min<uint32_t>(ver ? ver : XDND_VERSION, XDND_VERSION);
+
+        std::vector<xcb_atom_t> atoms;
+        if (moreThan3) {
+            xcb_get_property_cookie_t              ck = xcb_get_property(getConnection(), 0, srcWin, HYPRATOMS["XdndTypeList"], XCB_ATOM_ATOM, 0, 1024);
+            XCBReplyPtr<xcb_get_property_reply_t>  rep(xcb_get_property_reply(getConnection(), ck, nullptr));
+            if (rep && rep->type == XCB_ATOM_ATOM) {
+                const auto* arr = sc<const xcb_atom_t*>(xcb_get_property_value(rep.get()));
+                const auto  len = xcb_get_property_value_length(rep.get()) / sizeof(xcb_atom_t);
+                atoms.assign(arr, arr + len);
+            }
+        }
+        if (atoms.empty()) {
+            for (int i = 2; i < 5; ++i) {
+                if (e->data.data32[i] != XCB_ATOM_NONE)
+                    atoms.push_back(e->data.data32[i]);
+            }
+        }
+
+        for (const auto a : atoms) {
+            const auto mime = mimeFromAtom(a);
+            if (mime == "INVALID" || mime.empty())
+                continue;
+            source->m_mimeTypes.push_back(mime);
+            source->m_mimeAtoms.push_back(a);
+        }
+
+        LOG(Log::DEBUG, "[xwm] XdndEnter from src {:x} v{} ({} mimes)", srcWin, source->m_xdndVersion, source->m_mimeTypes.size());
+        m_x11DndSource = source;
+        if (PROTO::data)
+            PROTO::data->initiateX11Drag(source);
+        return;
+    }
+
+    if (e->window == m_dndSelection.window && e->type == HYPRATOMS["XdndPosition"]) {
+        if (!m_x11DndSource || m_x11DndSource->m_sourceWindow != e->data.data32[0])
+            return;
+
+        const xcb_atom_t actAtom = e->data.data32[4];
+        uint32_t         actions = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY | WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
+        if (actAtom == HYPRATOMS["XdndActionCopy"])
+            actions = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+        else if (actAtom == HYPRATOMS["XdndActionMove"])
+            actions = WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
+        else if (actAtom == HYPRATOMS["XdndActionAsk"])
+            actions = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY | WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE | WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK;
+
+        if (m_x11DndSource->m_supportedActions != actions) {
+            m_x11DndSource->m_supportedActions = actions;
+            if (PROTO::data)
+                PROTO::data->updateX11DragActions();
+        }
+        m_x11DndSource->sendStatus();
+        return;
+    }
+
+    if (e->window == m_dndSelection.window && e->type == HYPRATOMS["XdndLeave"]) {
+        if (m_x11DndSource && m_x11DndSource->m_sourceWindow == e->data.data32[0] && !m_x11DndSource->m_dropped) {
+            LOG(Log::DEBUG, "[xwm] XdndLeave from src {:x}", e->data.data32[0]);
+            if (PROTO::data)
+                PROTO::data->abortX11Drag();
+            m_x11DndSource.reset();
+        }
+        return;
+    }
+
+    if (e->window == m_dndSelection.window && e->type == HYPRATOMS["XdndDrop"]) {
+        if (!m_x11DndSource || m_x11DndSource->m_sourceWindow != e->data.data32[0])
+            return;
+
+        m_x11DndSource->m_dropTime = e->data.data32[2];
+        LOG(Log::DEBUG, "[xwm] XdndDrop from src {:x} ts={}", m_x11DndSource->m_sourceWindow, m_x11DndSource->m_dropTime);
+        if (PROTO::data) {
+            auto src = m_x11DndSource;
+            PROTO::data->dropX11Drag();
+            // If the Wayland target couldn't accept the drop, dropX11Drag aborted it without m_dropped;
+            // still send XdndFinished(accepted=0) so the X11 source never hangs.
+            if (!src->m_dropped && !src->m_finishedSent)
+                src->sendFinished(false);
+        }
+        return;
+    }
+
     const auto XSURF = windowForXID(e->window);
 
     if (!XSURF)
@@ -485,44 +632,6 @@ void CXWM::handleClientMessage(xcb_client_message_event_t* e) {
         XSURF->m_events.stateChanged.emit();
     } else if (e->type == HYPRATOMS["_NET_ACTIVE_WINDOW"]) {
         XSURF->m_events.activate.emit();
-    } else if (e->type == HYPRATOMS["XdndStatus"]) {
-        if (m_dndDataOffers.empty() || !m_dndDataOffers.at(0)->getSource()) {
-            LOG(Log::TRACE, "[xwm] Rejecting XdndStatus message: nothing to get");
-            return;
-        }
-
-        xcb_client_message_data_t* data     = &e->data;
-        const bool                 ACCEPTED = data->data32[1] & 1;
-        const auto                 SOURCE   = m_dndDataOffers.at(0)->getSource();
-
-        if (ACCEPTED) {
-            const auto MIMES = SOURCE->mimes();
-            SOURCE->accepted(!MIMES.empty() ? MIMES.front() : "");
-
-            const xcb_atom_t                  ACTION_ATOM = data->data32[4];
-            wl_data_device_manager_dnd_action action      = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
-            if (ACTION_ATOM == HYPRATOMS["XdndActionMove"])
-                action = WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
-            else if (ACTION_ATOM == HYPRATOMS["XdndActionAsk"])
-                action = WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK;
-            else if (ACTION_ATOM == 0)
-                action = WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
-            SOURCE->sendDndAction(action);
-        } else {
-            SOURCE->accepted("");
-            SOURCE->sendDndAction(WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE);
-        }
-
-        LOG(Log::DEBUG, "[xwm] XdndStatus: accepted: {}", ACCEPTED);
-    } else if (e->type == HYPRATOMS["XdndFinished"]) {
-        if (m_dndDataOffers.empty() || !m_dndDataOffers.at(0)->getSource()) {
-            LOG(Log::TRACE, "[xwm] Rejecting XdndFinished message: nothing to get");
-            return;
-        }
-
-        m_dndDataOffers.at(0)->getSource()->sendDndFinished();
-
-        LOG(Log::DEBUG, "[xwm] XdndFinished");
     } else {
         LOG(Log::TRACE, "[xwm] Unhandled message prop {} -> {}", e->type, propName);
         return;
@@ -612,16 +721,20 @@ void CXWM::focusWindow(SP<CXWaylandSurface> surf) {
 }
 
 void CXWM::handleError(xcb_value_error_t* e) {
-    const char* major_name = xcb_errors_get_name_for_major_code(m_errors, e->major_opcode);
+    if (!m_errors || !m_errors->isValid()) {
+        LOG(Log::ERR, "[xwm] xcb error: major {}, minor {}, code {}, seq {}, val {}", e->major_opcode, e->minor_opcode, e->error_code, e->sequence, e->bad_value);
+        return;
+    }
+    const char* major_name = xcb_errors_get_name_for_major_code(*m_errors, e->major_opcode);
     if (!major_name) {
         LOG(Log::ERR, "xcb error happened, but could not get major name");
         return;
     }
 
-    const char* minor_name = xcb_errors_get_name_for_minor_code(m_errors, e->major_opcode, e->minor_opcode);
+    const char* minor_name = xcb_errors_get_name_for_minor_code(*m_errors, e->major_opcode, e->minor_opcode);
 
     const char* extension;
-    const char* error_name = xcb_errors_get_name_for_error(m_errors, e->error_code, &extension);
+    const char* error_name = xcb_errors_get_name_for_error(*m_errors, e->error_code, &extension);
     if (!error_name) {
         LOG(Log::ERR, "xcb error happened, but could not get error name");
         return;
@@ -688,7 +801,9 @@ void CXWM::handleSelectionNotify(xcb_selection_notify_event_t* e) {
     }
 
     if (e->property == XCB_ATOM_NONE) {
-        auto it = std::ranges::find_if(sel->transfers, [](const auto& t) { return !t->propertyReply; });
+        auto it = std::ranges::find_if(sel->transfers, [e](const auto& t) { return t->incomingWindow == e->requestor; });
+        if (it == sel->transfers.end())
+            it = std::ranges::find_if(sel->transfers, [](const auto& t) { return !t->propertyReply; });
         if (it != sel->transfers.end()) {
             LOG(Log::TRACE, "[xwm] converting selection failed");
             sel->transfers.erase(it);
@@ -701,7 +816,7 @@ void CXWM::handleSelectionNotify(xcb_selection_notify_event_t* e) {
 
         setClipboardToWayland(*sel);
     } else if (!sel->transfers.empty())
-        getTransferData(*sel);
+        getTransferData(*sel, e->requestor);
 }
 
 bool CXWM::handleSelectionPropertyNotify(xcb_property_notify_event_t* e) {
@@ -712,9 +827,12 @@ bool CXWM::handleSelectionPropertyNotify(xcb_property_notify_event_t* e) {
 
         auto& transfer = *it;
 
+        if (e->atom != HYPRATOMS["_WL_SELECTION"])
+            return true;
+
         if (e->state == XCB_PROPERTY_NEW_VALUE) {
             if (!transfer->incremental) {
-                getTransferData(*sel);
+                getTransferData(*sel, e->window);
                 return true;
             }
 
@@ -728,8 +846,6 @@ bool CXWM::handleSelectionPropertyNotify(xcb_property_notify_event_t* e) {
             if (result == 1 && !transfer->eventSource) {
                 transfer->eventSource = wl_event_loop_add_fd(g_pCompositor->m_wlEventLoop, transfer->wlFD.get(), WL_EVENT_WRITABLE, ::writeDataSource, sel);
             }
-        } else if (e->state == XCB_PROPERTY_DELETE) {
-            getTransferData(*sel);
         }
         return true;
     }
@@ -837,8 +953,24 @@ bool CXWM::handleSelectionXFixesNotify(xcb_xfixes_selection_notify_event_t* e) {
         return true;
     }
 
-    if (sel == &m_dndSelection)
+    if (sel == &m_dndSelection) {
+        if (e->owner == XCB_WINDOW_NONE) {
+            m_dndSelection.owner = 0;
+            if (PROTO::data && PROTO::data->isX11OriginatedDnd())
+                PROTO::data->abortX11Drag();
+            m_x11DndSource.reset();
+            setX11DndProxyMapped(false);
+        } else {
+            m_dndSelection.owner     = e->owner;
+            m_dndSelection.timestamp = e->timestamp;
+            if (e->owner != m_dndSelection.window) {
+                // External X11 client started an XDnD drag: map our XdndAware proxy window below X11 windows.
+                setX11DndProxyMapped(true);
+                setX11DndProxyRaised(false);
+            }
+        }
         return true;
+    }
 
     if (e->owner == XCB_WINDOW_NONE) {
         if (sel->owner != sel->window) {
@@ -1047,9 +1179,10 @@ CXWM::CXWM() : m_connection(makeUnique<CXCBConnection>(g_pXWayland->m_server->m_
         return;
     }
 
-    CXCBErrorContext xcbErrCtx(getConnection());
-    if (!xcbErrCtx.isValid()) {
+    m_errors = makeUnique<CXCBErrorContext>(getConnection());
+    if (!m_errors->isValid()) {
         LOG(Log::ERR, "[xwm] Couldn't allocate errors context");
+        m_errors.reset();
         return;
     }
 
@@ -1307,7 +1440,50 @@ void CXWM::updateWorkArea(int x, int y, int w, int h) {
 }
 
 bool CXWM::isWMWindow(xcb_window_t w) {
-    return w == m_wmWindow || w == m_clipboard.window || w == m_dndSelection.window;
+    if (w == m_wmWindow || w == m_clipboardManagerWindow || w == m_clipboard.window || w == m_primarySelection.window || w == m_dndSelection.window)
+        return true;
+
+    for (const auto* sel : {&m_clipboard, &m_primarySelection, &m_dndSelection}) {
+        if (std::ranges::any_of(sel->transfers, [w](const auto& t) { return t && t->incomingWindow == w; }))
+            return true;
+    }
+    return false;
+}
+
+bool CXWM::isX11DragInProgress() const {
+    return m_dndSelection.owner != 0 && m_dndSelection.owner != m_dndSelection.window;
+}
+
+void CXWM::setX11DndProxyMapped(bool mapped) {
+    if (!getConnection() || !m_dndSelection.window || m_x11DndProxyMapped == mapped)
+        return;
+
+    m_x11DndProxyMapped = mapped;
+    if (mapped) {
+        xcb_map_window(getConnection(), m_dndSelection.window);
+    } else {
+        m_x11DndProxyRaised = false;
+        xcb_unmap_window(getConnection(), m_dndSelection.window);
+    }
+    xcb_flush(getConnection());
+}
+
+void CXWM::setX11DndProxyRaised(bool raised) {
+    if (!getConnection() || !m_dndSelection.window || !m_x11DndProxyMapped || m_x11DndProxyRaised == raised)
+        return;
+
+    m_x11DndProxyRaised = raised;
+    const uint32_t mode = raised ? XCB_STACK_MODE_ABOVE : XCB_STACK_MODE_BELOW;
+    xcb_configure_window(getConnection(), m_dndSelection.window, XCB_CONFIG_WINDOW_STACK_MODE, &mode);
+    xcb_flush(getConnection());
+}
+
+void CXWM::onX11DndFinished() {
+    m_x11DndSource.reset();
+    if (!isX11DragInProgress())
+        setX11DndProxyMapped(false);
+    else
+        setX11DndProxyRaised(false);
 }
 
 void CXWM::updateOverrideRedirect(SP<CXWaylandSurface> surf, bool overrideRedirect) {
@@ -1327,10 +1503,13 @@ void CXWM::initSelection() {
         const uint16_t width  = inputOnly ? 8192 : 10;
         const uint16_t height = inputOnly ? 8192 : 10;
 
-        xcb_create_window(getConnection(), XCB_COPY_FROM_PARENT, window, m_screen->root, 0, 0, width, height, 0,
-                          inputOnly ? XCB_WINDOW_CLASS_INPUT_ONLY : XCB_WINDOW_CLASS_INPUT_OUTPUT, m_screen->root_visual, XCB_CW_EVENT_MASK, &windowMask);
-
-        if (!inputOnly) {
+        if (inputOnly) {
+            const uint32_t values[2] = {1 /* override_redirect */, windowMask};
+            xcb_create_window(getConnection(), XCB_COPY_FROM_PARENT, window, m_screen->root, 0, 0, width, height, 0, XCB_WINDOW_CLASS_INPUT_ONLY, m_screen->root_visual,
+                              XCB_CW_OVERRIDE_REDIRECT | XCB_CW_EVENT_MASK, values);
+        } else {
+            xcb_create_window(getConnection(), XCB_COPY_FROM_PARENT, window, m_screen->root, 0, 0, width, height, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT, m_screen->root_visual,
+                              XCB_CW_EVENT_MASK, &windowMask);
             xcb_set_selection_owner(getConnection(), window, HYPRATOMS[atomName], XCB_TIME_CURRENT_TIME);
             xcb_xfixes_select_selection_input(getConnection(), window, HYPRATOMS[atomName], xfixesMask);
         }
@@ -1338,7 +1517,7 @@ void CXWM::initSelection() {
         return window;
     };
 
-    createSelectionWindow(m_clipboard.window, "CLIPBOARD_MANAGER");
+    createSelectionWindow(m_clipboardManagerWindow, "CLIPBOARD_MANAGER");
     createSelectionWindow(m_clipboard.window, "CLIPBOARD");
     m_clipboard.listeners.setSelection        = g_pSeatManager->m_events.setSelection.listen([this] { m_clipboard.onSelection(); });
     m_clipboard.listeners.keyboardFocusChange = g_pSeatManager->m_events.keyboardFocusChange.listen([this] { m_clipboard.onKeyboardFocus(); });
@@ -1347,9 +1526,10 @@ void CXWM::initSelection() {
     m_primarySelection.listeners.setSelection        = g_pSeatManager->m_events.setPrimarySelection.listen([this] { m_primarySelection.onSelection(); });
     m_primarySelection.listeners.keyboardFocusChange = g_pSeatManager->m_events.keyboardFocusChange.listen([this] { m_primarySelection.onKeyboardFocus(); });
 
-    createSelectionWindow(m_dndSelection.window, "XdndAware", true);
+    createSelectionWindow(m_dndSelection.window, "XdndSelection", true);
     const uint32_t xdndVersion = XDND_VERSION;
     xcb_change_property(getConnection(), XCB_PROP_MODE_REPLACE, m_dndSelection.window, HYPRATOMS["XdndAware"], XCB_ATOM_ATOM, 32, 1, &xdndVersion);
+    xcb_xfixes_select_selection_input(getConnection(), m_dndSelection.window, HYPRATOMS["XdndSelection"], xfixesMask);
 }
 
 void CXWM::setClipboardToWayland(SXSelection& sel) {
@@ -1374,10 +1554,14 @@ static int writeDataSource(int fd, uint32_t mask, void* data) {
     return selection->onWrite();
 }
 
-void CXWM::getTransferData(SXSelection& sel) {
+void CXWM::getTransferData(SXSelection& sel, xcb_window_t requestor) {
     LOG(Log::DEBUG, "[xwm] getTransferData");
 
-    auto it = std::ranges::find_if(sel.transfers, [](const auto& t) { return !t->propertyReply; });
+    auto it = sel.transfers.end();
+    if (requestor)
+        it = std::ranges::find_if(sel.transfers, [requestor](const auto& t) { return t->incomingWindow == requestor && !t->propertyReply; });
+    if (it == sel.transfers.end())
+        it = std::ranges::find_if(sel.transfers, [](const auto& t) { return !t->propertyReply; });
     if (it == sel.transfers.end()) {
         LOG(Log::ERR, "[xwm] No pending transfer found");
         return;

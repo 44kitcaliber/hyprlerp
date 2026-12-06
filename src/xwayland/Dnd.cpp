@@ -1,4 +1,7 @@
 #include "Dnd.hpp"
+#include <algorithm>
+#include <cmath>
+#include <fcntl.h>
 #ifndef NO_XWAYLAND
 #include "XWM.hpp"
 #include "XWayland.hpp"
@@ -132,12 +135,16 @@ void CX11DataDevice::sendEnter(uint32_t serial, SP<CWLSurfaceResource> surf, con
     xcb_client_message_data_t data = {{0}};
     data.data32[0]                 = g_pXWayland->m_wm->m_dndSelection.window;
     data.data32[1]                 = XDND_VERSION << 24;
-    data.data32[1] |= 1;
+    if (targets.size() > 3)
+        data.data32[1] |= 1;
+    for (size_t i = 0; i < targets.size() && i < 3; ++i)
+        data.data32[2 + i] = targets[i];
 
     sendDndEvent(targetWindow, HYPRATOMS["XdndEnter"], data);
 
     m_lastSurface = XSURF;
     m_lastOffer   = offer;
+    m_accepted    = false;
 
     auto hlSurface = XSURF->m_surface.lock();
     if (!hlSurface) {
@@ -155,6 +162,15 @@ void CX11DataDevice::cleanupState() {
     m_lastOffer.reset();
     m_lastSurfaceCoords = {};
     m_lastTime          = 0;
+    m_accepted          = false;
+}
+
+void CX11DataDevice::setAccepted(bool accepted) {
+    m_accepted = accepted;
+}
+
+bool CX11DataDevice::isAccepted() const {
+    return m_accepted;
 }
 
 void CX11DataDevice::sendLeave() {
@@ -180,8 +196,10 @@ void CX11DataDevice::sendMotion(uint32_t timeMs, const Vector2D& local) {
 
     xcb_window_t              targetWindow = getProxyWindow(m_lastSurface->m_xID);
 
-    const auto                XCOORDS = g_pXWaylandManager->waylandToXWaylandCoords(m_lastSurfaceCoords + local);
-    const uint32_t            coords  = (sc<uint32_t>(XCOORDS.x) << 16) | sc<uint32_t>(XCOORDS.y);
+    const auto     XCOORDS = g_pXWaylandManager->waylandToXWaylandCoords(m_lastSurfaceCoords + local);
+    const uint32_t xPacked = sc<uint32_t>(std::clamp<long>(std::lround(XCOORDS.x), 0, 0xFFFF));
+    const uint32_t yPacked = sc<uint32_t>(std::clamp<long>(std::lround(XCOORDS.y), 0, 0xFFFF));
+    const uint32_t coords  = (xPacked << 16) | (yPacked & 0xFFFF);
 
     xcb_client_message_data_t data = {{0}};
     data.data32[0]                 = g_pXWayland->m_wm->m_dndSelection.window;
@@ -234,17 +252,112 @@ std::vector<std::string> CX11DataSource::mimes() {
     return m_mimeTypes;
 }
 
+void CX11DataSource::sendStatus() {
+#ifndef NO_XWAYLAND
+    if (!m_sourceWindow || !g_pXWayland || !g_pXWayland->m_wm || !g_pXWayland->m_wm->getConnection())
+        return;
+
+    const bool                ACCEPT = m_accepted && m_acceptedAction != WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
+    xcb_client_message_event_t ev    = {
+        .response_type = XCB_CLIENT_MESSAGE,
+        .format        = 32,
+        .sequence      = 0,
+        .window        = m_sourceWindow,
+        .type          = HYPRATOMS["XdndStatus"],
+        .data          = {{0}},
+    };
+    ev.data.data32[0] = g_pXWayland->m_wm->m_dndSelection.window;
+    ev.data.data32[1] = ACCEPT ? 1 : 0; // bit 1 cleared => keep receiving XdndPosition updates
+    ev.data.data32[4] = ACCEPT ? dndActionToAtom(m_acceptedAction) : 0;
+
+    xcb_send_event(g_pXWayland->m_wm->getConnection(), 0, m_sourceWindow, XCB_EVENT_MASK_NO_EVENT, rc<const char*>(&ev));
+    xcb_flush(g_pXWayland->m_wm->getConnection());
+#endif
+}
+
+void CX11DataSource::sendFinished(bool accepted) {
+#ifndef NO_XWAYLAND
+    if (m_finishedSent || !m_sourceWindow || !g_pXWayland || !g_pXWayland->m_wm || !g_pXWayland->m_wm->getConnection())
+        return;
+
+    m_finishedSent = true;
+    xcb_client_message_event_t ev = {
+        .response_type = XCB_CLIENT_MESSAGE,
+        .format        = 32,
+        .sequence      = 0,
+        .window        = m_sourceWindow,
+        .type          = HYPRATOMS["XdndFinished"],
+        .data          = {{0}},
+    };
+    ev.data.data32[0] = g_pXWayland->m_wm->m_dndSelection.window;
+    if (m_xdndVersion >= 5) {
+        ev.data.data32[1] = accepted ? 1 : 0;
+        ev.data.data32[2] = accepted ? dndActionToAtom(m_acceptedAction) : 0;
+    }
+
+    xcb_send_event(g_pXWayland->m_wm->getConnection(), 0, m_sourceWindow, XCB_EVENT_MASK_NO_EVENT, rc<const char*>(&ev));
+    xcb_flush(g_pXWayland->m_wm->getConnection());
+#endif
+}
+
 void CX11DataSource::send(const std::string& mime, CFileDescriptor fd) {
-    ; // no-op
+#ifndef NO_XWAYLAND
+    if (!g_pXWayland || !g_pXWayland->m_wm || !g_pXWayland->m_wm->getConnection())
+        return;
+
+    xcb_atom_t mimeAtom = 0;
+    for (size_t i = 0; i < m_mimeTypes.size() && i < m_mimeAtoms.size(); ++i) {
+        if (m_mimeTypes[i] == mime) {
+            mimeAtom = m_mimeAtoms[i];
+            break;
+        }
+    }
+    if (!mimeAtom) {
+        if (mime == "text/plain")
+            mimeAtom = HYPRATOMS["TEXT"];
+        else if (mime == "text/plain;charset=utf-8")
+            mimeAtom = HYPRATOMS["UTF8_STRING"];
+    }
+
+    if (!mimeAtom) {
+        LOG(Log::ERR, "[CX11DataSource] mime atom not found for {}", mime);
+        return;
+    }
+
+    auto&          sel       = g_pXWayland->m_wm->m_dndSelection;
+    auto           transfer  = makeUnique<SXTransfer>(sel);
+    transfer->incomingWindow = xcb_generate_id(g_pXWayland->m_wm->getConnection());
+    const uint32_t MASK      = XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | XCB_EVENT_MASK_PROPERTY_CHANGE;
+    xcb_create_window(g_pXWayland->m_wm->getConnection(), XCB_COPY_FROM_PARENT, transfer->incomingWindow, g_pXWayland->m_wm->m_screen->root, 0, 0, 10, 10, 0,
+                      XCB_WINDOW_CLASS_INPUT_OUTPUT, g_pXWayland->m_wm->m_screen->root_visual, XCB_CW_EVENT_MASK, &MASK);
+
+    const xcb_window_t win = transfer->incomingWindow;
+    fcntl(fd.get(), F_SETFL, O_WRONLY | O_NONBLOCK);
+    transfer->wlFD = std::move(fd);
+    sel.transfers.emplace_back(std::move(transfer));
+
+    xcb_convert_selection(g_pXWayland->m_wm->getConnection(), win, HYPRATOMS["XdndSelection"], mimeAtom, HYPRATOMS["_WL_SELECTION"],
+                          m_dropTime ? m_dropTime : static_cast<xcb_timestamp_t>(XCB_TIME_CURRENT_TIME));
+    xcb_flush(g_pXWayland->m_wm->getConnection());
+    LOG(Log::DEBUG, "[CX11DataSource] requested XdndSelection mime {} (atom {}) on win {:x}", mime, mimeAtom, win);
+#endif
 }
 
 void CX11DataSource::accepted(const std::string& mime) {
-    ; // no-op
+    m_accepted = !mime.empty();
+    if (!m_dropped)
+        sendStatus();
 }
 
 void CX11DataSource::cancelled() {
     m_dndSuccess = false;
-    m_dropped    = false;
+    if (m_dropped && !m_finishedSent)
+        sendFinished(false);
+    m_dropped = false;
+#ifndef NO_XWAYLAND
+    if (g_pXWayland && g_pXWayland->m_wm)
+        g_pXWayland->m_wm->onX11DndFinished();
+#endif
 }
 
 bool CX11DataSource::hasDnd() {
@@ -252,17 +365,24 @@ bool CX11DataSource::hasDnd() {
 }
 
 bool CX11DataSource::dndDone() {
-    return m_dropped;
+    return m_dndSuccess;
 }
 
 void CX11DataSource::error(uint32_t code, const std::string& msg) {
     LOG(Log::ERR, "CX11DataSource error: code {} msg {}", code, msg);
     m_dndSuccess = false;
-    m_dropped    = false;
+    if (m_dropped && !m_finishedSent)
+        sendFinished(false);
+    m_dropped = false;
 }
 
 void CX11DataSource::sendDndFinished() {
     m_dndSuccess = true;
+    sendFinished(true);
+#ifndef NO_XWAYLAND
+    if (g_pXWayland && g_pXWayland->m_wm)
+        g_pXWayland->m_wm->onX11DndFinished();
+#endif
 }
 
 uint32_t CX11DataSource::actions() {
@@ -278,25 +398,17 @@ void CX11DataSource::sendDndDropPerformed() {
 }
 
 void CX11DataSource::sendDndAction(wl_data_device_manager_dnd_action a) {
-    ; // no-op
+    m_acceptedAction = a;
+    if (!m_dropped)
+        sendStatus();
 }
 
 void CX11DataDevice::forceCleanupDnd() {
 #ifndef NO_XWAYLAND
-    if (m_lastOffer) {
-        auto source = m_lastOffer->getSource();
-        if (source) {
-            source->sendDndFinished();
-            source->cancelled();
-        }
-    }
-
     xcb_set_selection_owner(g_pXWayland->m_wm->getConnection(), XCB_ATOM_NONE, HYPRATOMS["XdndSelection"], XCB_TIME_CURRENT_TIME);
     xcb_flush(g_pXWayland->m_wm->getConnection());
 
+    g_pXWayland->m_wm->m_dndDataOffers.clear();
     cleanupState();
-
-    g_pSeatManager->setPointerFocus(nullptr, {});
-    g_pInputManager->simulateMouseMovement();
 #endif
 }

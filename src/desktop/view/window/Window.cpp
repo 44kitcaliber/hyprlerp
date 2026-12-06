@@ -2393,7 +2393,8 @@ void CWindow::minimizeWindow(const PHLWINDOW& self) {
         }
     }
 
-    if (g_pSeatManager && !g_pSeatManager->m_mouse.expired() && windowForSurface(g_pSeatManager->m_state.pointerFocus.lock()) == self) {
+    if (g_pSeatManager && !g_pSeatManager->m_mouse.expired() &&
+        (windowForSurface(g_pSeatManager->m_state.pointerFocus.lock()) == self || windowForSurface(g_pSeatManager->m_state.dndPointerFocus.lock()) == self)) {
         g_pSeatManager->setPointerFocus(nullptr, {});
         g_pInputManager->refocusPointer();
     }

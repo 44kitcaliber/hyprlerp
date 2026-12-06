@@ -351,13 +351,17 @@ void CSeatManager::sendKeyboardMods(uint32_t depressed, uint32_t latched, uint32
 }
 
 void CSeatManager::setPointerFocus(SP<CWLSurfaceResource> surf, const Vector2D& local) {
-    const bool dndActive = PROTO::data && PROTO::data->dndActive();
+    const bool dndActive     = PROTO::data && PROTO::data->dndActive();
+    const bool x11Originated = PROTO::data && PROTO::data->isX11OriginatedDnd();
 
-    if (dndActive && (surf || !m_state.pointerFocus)) {
+    if (dndActive && (surf || !m_state.pointerFocus || x11Originated)) {
         if (m_state.dndPointerFocus == surf)
             return;
         LOG(Log::DEBUG, "[seatmgr] Refusing pointer focus during an active dnd, but setting dndPointerFocus");
+        m_listeners.pointerSurfaceDestroy.reset();
         m_state.dndPointerFocus = surf;
+        if (surf)
+            m_listeners.pointerSurfaceDestroy = surf->m_events.destroy.listen([this] { setPointerFocus(nullptr, {}); });
         m_events.dndPointerFocusChange.emit();
         return;
     }
@@ -443,7 +447,7 @@ void CSeatManager::sendPointerMotion(uint32_t timeMs, const Vector2D& local) {
 }
 
 void CSeatManager::sendPointerButton(uint32_t timeMs, uint32_t key, wl_pointer_button_state state_) {
-    if (!m_state.pointerFocusResource || (PROTO::data && PROTO::data->dndActive()))
+    if (!m_state.pointerFocusResource || (PROTO::data && PROTO::data->dndActive() && !PROTO::data->isX11OriginatedDnd()))
         return;
 
     if (state_ == WL_POINTER_BUTTON_STATE_PRESSED) {

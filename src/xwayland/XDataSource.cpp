@@ -51,17 +51,18 @@ std::vector<std::string> CXDataSource::mimes() {
 void CXDataSource::send(const std::string& mime, CFileDescriptor fd) {
     xcb_atom_t mimeAtom = 0;
 
-    if (mime == "text/plain")
-        mimeAtom = HYPRATOMS["TEXT"];
-    else if (mime == "text/plain;charset=utf-8")
-        mimeAtom = HYPRATOMS["UTF8_STRING"];
-    else {
-        for (size_t i = 0; i < m_mimeTypes.size(); ++i) {
-            if (m_mimeTypes[i] == mime) {
-                mimeAtom = m_mimeAtoms[i];
-                break;
-            }
+    for (size_t i = 0; i < m_mimeTypes.size() && i < m_mimeAtoms.size(); ++i) {
+        if (m_mimeTypes[i] == mime) {
+            mimeAtom = m_mimeAtoms[i];
+            break;
         }
+    }
+
+    if (!mimeAtom) {
+        if (mime == "text/plain")
+            mimeAtom = HYPRATOMS["TEXT"];
+        else if (mime == "text/plain;charset=utf-8")
+            mimeAtom = HYPRATOMS["UTF8_STRING"];
     }
 
     if (!mimeAtom) {

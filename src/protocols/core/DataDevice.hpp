@@ -122,6 +122,7 @@ class CWLDataDeviceResource : public IDataDevice {
     virtual void                      sendLeave();
     virtual void                      sendMotion(uint32_t timeMs, const Vector2D& local);
     virtual void                      sendDrop();
+    void                              clearEntered();
     virtual void                      sendSelection(SP<IDataOffer> offer);
     virtual eDataSourceType           type();
 
@@ -152,6 +153,7 @@ class CWLDataDeviceManagerResource {
 class CWLDataDeviceProtocol : public IWaylandProtocol {
   public:
     CWLDataDeviceProtocol(const wl_interface* iface, const int& ver, const std::string& name);
+    ~CWLDataDeviceProtocol();
 
     virtual void bindManager(wl_client* client, void* data, uint32_t ver, uint32_t id);
 
@@ -160,6 +162,18 @@ class CWLDataDeviceProtocol : public IWaylandProtocol {
     // for inputmgr to force refocus
     // TODO: move handling to seatmgr
     bool dndActive();
+    bool isX11OriginatedDnd();
+
+    // called by CInputManager after hit-testing updates dndPointerFocus
+    void onDndMotion(const Vector2D& pos);
+    // called by CInputManager on mouse button release during DnD (returns true if consumed)
+    bool onDndMouseButton(uint32_t button, wl_pointer_button_state state);
+
+    // XWayland -> Wayland DnD bridge hooks (called by CXWM)
+    void initiateX11Drag(SP<IDataSource> source);
+    void dropX11Drag();
+    void abortX11Drag();
+    void updateX11DragActions();
 
     // called on an escape key pressed, for moments where it gets stuck
     void abortDndIfPresent();
@@ -192,13 +206,15 @@ class CWLDataDeviceProtocol : public IWaylandProtocol {
         WP<CWLSurfaceResource>   dndSurface;
         WP<CWLSurfaceResource>   originSurface;
         std::optional<Vector2D>  touchPos;
+        std::optional<uint32_t>  dragButton;
+        std::optional<CBox>      lastDamageBox;
+        bool                     internalOnly     = false;
+        bool                     x11Originated    = false;
         bool                     overriddenCursor = false;
         CHyprSignalListener      dndSurfaceDestroy;
         CHyprSignalListener      dndSurfaceCommit;
 
         // for ending a dnd
-        CHyprSignalListener mouseMove;
-        CHyprSignalListener mouseButton;
         CHyprSignalListener touchUp;
         CHyprSignalListener touchMove;
         CHyprSignalListener tabletTip;
@@ -208,10 +224,10 @@ class CWLDataDeviceProtocol : public IWaylandProtocol {
     // page's dragover on motion, still learn the drop target (e.g. after alt-tabbing into a window).
     SP<CEventLoopTimer> m_dndIdleMotionTimer;
     void                sendDndMotionAtPointer();
-    void                armDndIdleMotion();
+    void                armDndIdleMotion(bool fastInitial = false);
 
     void abortDrag();
-    void initiateDrag(WP<CWLDataSourceResource> currentSource, SP<CWLSurfaceResource> dragSurface, SP<CWLSurfaceResource> origin);
+    void initiateDrag(WP<IDataSource> currentSource, SP<CWLSurfaceResource> dragSurface, SP<CWLSurfaceResource> origin, bool x11Originated = false);
     void updateDrag();
     void dropDrag();
     void cleanupDndState();
