@@ -669,6 +669,41 @@ namespace {
         };
     }
 
+    // Shader layout: tint = (r, g, b, amount), look = (saturation, rim, grain, bezel); -1 inherits.
+    void writeShapeMaterial(const SLiquidMaterial& m, float monitorScale, float* tint, float* look) {
+        if (m.tintColor) {
+            tint[0] = sc<float>(m.tintColor->r);
+            tint[1] = sc<float>(m.tintColor->g);
+            tint[2] = sc<float>(m.tintColor->b);
+        }
+        if (m.tint)
+            tint[3] = std::clamp(*m.tint, 0.0F, 1.0F);
+        if (m.saturation)
+            look[0] = std::clamp(*m.saturation, 0.0F, 2.0F);
+        if (m.rim)
+            look[1] = std::clamp(*m.rim, 0.0F, 2.0F);
+        if (m.grain)
+            look[2] = std::clamp(*m.grain, 0.0F, 0.5F);
+        if (m.bezelWidth)
+            look[3] = std::max(*m.bezelWidth * monitorScale, 1.0F);
+    }
+
+    SLiquidConfig applyMaterial(SLiquidConfig cfg, const SLiquidMaterial& m) {
+        if (m.tint)
+            cfg.tint = std::clamp(*m.tint, 0.0F, 1.0F);
+        if (m.tintColor)
+            cfg.tintColor = *m.tintColor;
+        if (m.saturation)
+            cfg.saturation = std::clamp(*m.saturation, 0.0F, 2.0F);
+        if (m.rim)
+            cfg.rim = std::clamp(*m.rim, 0.0F, 2.0F);
+        if (m.grain)
+            cfg.grain = std::clamp(*m.grain, 0.0F, 0.5F);
+        if (m.bezelWidth)
+            cfg.bezelWidth = std::max(*m.bezelWidth, 0.0F);
+        return cfg;
+    }
+
     SLiquidScales liquidScalesFor(const CRenderContext& ctx) {
         const auto& mon = ctx.m_data.pMonitor;
         if (!mon)
@@ -771,7 +806,7 @@ void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shad
 }
 
 void Render::GL::bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context, int sdfTexUnit) {
-    const auto cfg = readLiquidConfig();
+    const auto cfg = applyMaterial(readLiquidConfig(), context.blurContext.liquidMaterial);
     shader->setUniformFloat(SHADER_LIQUID_TINT, cfg.tint);
     shader->setUniformFloat3(SHADER_LIQUID_TINT_COLOR, sc<float>(cfg.tintColor.r), sc<float>(cfg.tintColor.g), sc<float>(cfg.tintColor.b));
     shader->setUniformFloat(SHADER_LIQUID_SATURATION, cfg.saturation);
@@ -811,7 +846,14 @@ void Render::GL::bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP
 
         shapeRect = cache->renderBox;
     } else if (hasShapes) {
-        uploadBlurShapes(shader, context.blurContext.blurShapes, &shapeRect);
+        const int          shapeCount   = uploadBlurShapes(shader, context.blurContext.blurShapes, &shapeRect);
+        std::vector<float> tints(MAX_BLUR_SHAPES * 4, -1.F);
+        std::vector<float> looks(MAX_BLUR_SHAPES * 4, -1.F);
+        const float        monitorScale = liquidScalesFor(ctx).monitor;
+        for (int i = 0; i < shapeCount; ++i)
+            writeShapeMaterial(context.blurContext.blurShapes[i].material, monitorScale, &tints[i * 4], &looks[i * 4]);
+        shader->setUniform4fv(SHADER_LIQUID_SHAPE_TINT, sc<GLsizei>(MAX_BLUR_SHAPES), tints);
+        shader->setUniform4fv(SHADER_LIQUID_SHAPE_LOOK, sc<GLsizei>(MAX_BLUR_SHAPES), looks);
         shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_EXTENT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_RADIUS, 0.0F, 0.0F, 0.0F, 0.0F);

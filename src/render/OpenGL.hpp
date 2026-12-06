@@ -215,6 +215,7 @@ namespace Render::GL {
             float                       liquidDirectStrength = 1.F;
             SP<SLiquidMaskCache>        liquidMaskCache;
             std::optional<SBlurShape>   liquidDirectShape;
+            SLiquidMaterial             liquidMaterial;
             std::span<const SBlurShape> blurShapes;
         };
 

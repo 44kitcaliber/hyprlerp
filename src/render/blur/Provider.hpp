@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../desktop/DesktopTypes.hpp"
+#include "LiquidMaterial.hpp"
 #include "../../helpers/math/Math.hpp"
 #include "../../helpers/math/CornerRadii.hpp"
 #include "../Framebuffer.hpp"
@@ -21,9 +22,10 @@ namespace Render {
         Math::SCornerRadii radius;
         float              roundingPower = 2.F;
         float              alpha         = 1.F;
+        SLiquidMaterial    material;
 
         bool               operator==(const SBlurShape& o) const {
-            return box == o.box && radius == o.radius && roundingPower == o.roundingPower && alpha == o.alpha;
+            return box == o.box && radius == o.radius && roundingPower == o.roundingPower && alpha == o.alpha && material == o.material;
         }
     };
 
@@ -106,6 +108,7 @@ namespace Render {
         CBox                              liquidSurfaceBox;
         float                             liquidIgnoreAlpha = 0.06F;
         uint64_t                          liquidCommitRev   = 0;
+        SLiquidMaterial                   liquidMaterial;
         bool                              skipFinish        = false;
         bool*                             skippedFinishOut  = nullptr;
     };

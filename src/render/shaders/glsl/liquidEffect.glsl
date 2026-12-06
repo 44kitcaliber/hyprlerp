@@ -24,6 +24,41 @@ uniform float     liquidGrain;
 uniform float     liquidStrength;
 uniform vec2      liquidLightDir;
 uniform vec3      liquidPointer;
+// Per-shape material (lerp-blur-v1 set_material); a negative component inherits the surface value.
+uniform vec4      liquidShapeTint[24]; // rgb tint colour, a = tint amount
+uniform vec4      liquidShapeLook[24]; // saturation, rim, grain, bezel
+
+float lqTint;
+vec3  lqTintColor;
+float lqSaturation;
+float lqRim;
+float lqGrain;
+float lqBezel;
+
+void liquidUseMaterial(int idx) {
+    lqTint       = liquidTint;
+    lqTintColor  = liquidTintColor;
+    lqSaturation = liquidSaturation;
+    lqRim        = liquidRim;
+    lqGrain      = liquidGrain;
+    lqBezel      = liquidBezel;
+    if (idx < 0)
+        return;
+    vec4 tc = liquidShapeTint[idx];
+    vec4 lk = liquidShapeLook[idx];
+    if (tc.r >= 0.0)
+        lqTintColor = tc.rgb;
+    if (tc.a >= 0.0)
+        lqTint = tc.a;
+    if (lk.x >= 0.0)
+        lqSaturation = lk.x;
+    if (lk.y >= 0.0)
+        lqRim = lk.y;
+    if (lk.z >= 0.0)
+        lqGrain = lk.z;
+    if (lk.w >= 0.0)
+        lqBezel = lk.w;
+}
 
 const vec3  liquidRimCol       = vec3(0.98, 0.99, 1.0);
 const vec2  liquidDefaultLight = vec2(-0.70710678, -0.70710678);
@@ -39,7 +74,7 @@ float liquidHash(vec2 p) {
 
 vec3 liquidTintColorApply(vec3 col, float tintAmount) {
     float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    return mix(mix(vec3(l), col, liquidSaturation), liquidTintColor, tintAmount);
+    return mix(mix(vec3(l), col, lqSaturation), lqTintColor, tintAmount);
 }
 
 vec3 liquidUnpremul(vec4 c) {
@@ -47,7 +82,7 @@ vec3 liquidUnpremul(vec4 c) {
 }
 
 vec4 liquidTinted(vec4 c) {
-    vec3 col = liquidTintColorApply(liquidUnpremul(c), liquidTint);
+    vec3 col = liquidTintColorApply(liquidUnpremul(c), lqTint);
     return vec4(max(col, 0.0) * c.a, c.a);
 }
 
@@ -57,17 +92,17 @@ vec2 liquidRefractedUV(vec2 baseUV, vec2 dp, vec2 dx, vec2 dy, vec2 uvMin, vec2 
 
 vec3 liquidApplyTint(vec3 refracted, out float luma, out vec3 vivid) {
     luma           = dot(refracted, vec3(0.2126, 0.7152, 0.0722));
-    vivid          = mix(vec3(luma), refracted, liquidSaturation);
+    vivid          = mix(vec3(luma), refracted, lqSaturation);
     float sdrLuma  = clamp(luma, 0.0, 1.0);
     float contrast = mix(1.0 - sdrLuma, sdrLuma, liquidDark);
-    float tintGate = smoothstep(0.0, 0.05, liquidTint);
-    float effTint  = clamp(liquidTint + 0.06 * contrast * tintGate, 0.0, 0.90);
-    return mix(vivid, liquidTintColor, effTint) + mix(0.025, 0.0, liquidDark) * tintGate;
+    float tintGate = smoothstep(0.0, 0.05, lqTint);
+    float effTint  = clamp(lqTint + 0.06 * contrast * tintGate, 0.0, 0.90);
+    return mix(vivid, lqTintColor, effTint) + mix(0.025, 0.0, liquidDark) * tintGate;
 }
 
 vec3 liquidApplyGrain(vec3 col) {
-    if (liquidGrain > 1e-4)
-        col += (liquidHash(gl_FragCoord.xy) + liquidHash(gl_FragCoord.xy * 1.7 + 17.0) - 1.0) * liquidGrain;
+    if (lqGrain > 1e-4)
+        col += (liquidHash(gl_FragCoord.xy) + liquidHash(gl_FragCoord.xy * 1.7 + 17.0) - 1.0) * lqGrain;
     return col;
 }
 
@@ -102,6 +137,7 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
     vec2  uvMin   = uvPad;
     vec2  uvMax   = vec2(uvScale) - uvPad;
     vec2  safeUV  = clamp(baseUV, uvMin, uvMax);
+    liquidUseMaterial(-1);
 
     float tS         = 0.0;
     float t          = 0.0;
@@ -138,15 +174,16 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
         }
         if (bestIdx < 0 || minSd > 1.0)
             return liquidTinted(texture(bgTex, safeUV));
+        liquidUseMaterial(bestIdx);
 
         vec4  ext    = blurShapeExtents[bestIdx];
         float minDim = min(ext.z, ext.w);
         float refDim = 180.0 * clamp(pxScale, 0.5, 2.5);
         shapeScale   = clamp(minDim / refDim, 0.45, 1.0);
-        float effBz  = max(liquidBezel * shapeScale, 1.0);
+        float effBz  = max(lqBezel * shapeScale, 1.0);
         liquidRoundedRectSdf(ext, vec4(blurShapeParams[bestIdx].x), gl_FragCoord.xy, effBz, pxScale, 0.001, t, tS, g);
     } else if (liquidShapeExtent.z > 0.0 && liquidShapeExtent.w > 0.0) {
-        liquidRoundedRectSdf(liquidShapeExtent, liquidShapeRadius, gl_FragCoord.xy, liquidBezel, pxScale, 0.0, t, tS, g);
+        liquidRoundedRectSdf(liquidShapeExtent, liquidShapeRadius, gl_FragCoord.xy, lqBezel, pxScale, 0.0, t, tS, g);
         if (t <= 0.0)
             return liquidTinted(texture(bgTex, safeUV));
     } else {
@@ -154,7 +191,7 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
     }
 
     float strength = clamp(liquidStrength, 0.0, 1.0);
-    float bz       = max(liquidBezel * shapeScale, 1.0);
+    float bz       = max(lqBezel * shapeScale, 1.0);
     // Flat interior / frost fast path: skip refraction and rim.
     if (strength <= 1e-4 || (tS >= bz && t > 2.2 * pxScale)) {
         vec4  c = texture(bgTex, safeUV);
@@ -190,7 +227,7 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
     vec3  vivid;
     vec3  col = liquidApplyTint(refracted, luma, vivid);
 
-    float rim     = clamp(liquidRim, 0.0, 2.0) * strength;
+    float rim     = clamp(lqRim, 0.0, 2.0) * strength;
     float sp      = clamp(liquidSplay, 0.0, 1.0);
     vec2  light   = dot(liquidLightDir, liquidLightDir) > 1e-4 ? liquidLightDir : liquidDefaultLight;
     float lDot    = dot(g, light);
