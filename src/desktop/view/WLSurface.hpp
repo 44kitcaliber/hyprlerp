@@ -3,6 +3,7 @@
 #include "../../defines.hpp"
 #include "../../helpers/math/Math.hpp"
 #include "../../helpers/signal/Signal.hpp"
+#include "../../render/blur/LiquidMaterial.hpp"
 
 #include <optional>
 #include <vector>
@@ -98,12 +99,13 @@ namespace Desktop::View {
 
         // lerp-blur-v1 double-buffered state
         struct SBackdropShape {
-            CBox  box;
-            float radius = 0.F;
-            float alpha  = 1.F;
+            CBox                    box;
+            float                   radius = 0.F;
+            float                   alpha  = 1.F;
+            Render::SLiquidMaterial material;
 
-            bool  operator==(const SBackdropShape& o) const {
-                return box == o.box && radius == o.radius && alpha == o.alpha;
+            bool                    operator==(const SBackdropShape& o) const {
+                return box == o.box && radius == o.radius && alpha == o.alpha && material == o.material;
             }
         };
 
@@ -116,6 +118,7 @@ namespace Desktop::View {
             uint64_t                         commitRev = 0;
             SP<Render::SLiquidMaskCache>     liquidMaskCache;
             std::vector<SBackdropShape>      shapes;
+            Render::SLiquidMaterial          material;
         } m_backdrop;
 
         struct {

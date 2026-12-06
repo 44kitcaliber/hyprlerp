@@ -399,6 +399,7 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
                             .liquidMaskCache       = m_data.liquidMaskCache,
                             .liquidIgnoreAlpha     = m_data.liquidIgnoreAlpha,
                             .liquidCommitRev       = m_data.liquidCommitRev,
+                            .liquidMaterial        = m_data.liquidMaterial,
                             .useBlurShapes         = m_data.useBlurShapes,
                             .blurShapes            = m_data.blurShapes,
                             .workspacePresentation = m_data.workspacePresentation,
@@ -668,6 +669,7 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
                             .radius        = std::max(0.F, sc<float>(sh.radius * sr * ms)),
                             .roundingPower = sh.roundingPower,
                             .alpha         = sh.alpha,
+                            .material      = sh.material,
                         });
                         CBox padded = b.copy().expand(2.0).intersection(blurSurfaceBox);
                         if (padded.width >= 1.0 && padded.height >= 1.0)
@@ -709,6 +711,7 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
                                                                                    .liquidSurfaceBox      = liquidSurfaceBox,
                                                                                    .liquidIgnoreAlpha     = element->m_data.liquidIgnoreAlpha,
                                                                                    .liquidCommitRev       = element->m_data.liquidCommitRev,
+                                                                                   .liquidMaterial        = element->m_data.liquidMaterial,
                                                                                    .skipFinish            = WANT_DIRECT_LIQ,
                                                                                    .skippedFinishOut      = &skippedFinish,
                                                                                });

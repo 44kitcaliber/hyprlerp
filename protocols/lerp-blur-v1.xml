@@ -18,7 +18,7 @@
     FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
   </copyright>
 
-  <interface name="lerp_blur_manager_v1" version="1">
+  <interface name="lerp_blur_manager_v1" version="2">
     <description summary="compositor-managed surface blur manager">
       Allows any Wayland client (windows, layer surfaces, popups, or
       subsurfaces) to request a compositor-rendered blur variant on a
@@ -48,7 +48,7 @@
     </request>
   </interface>
 
-  <interface name="lerp_blur_surface_v1" version="1">
+  <interface name="lerp_blur_surface_v1" version="2">
     <description summary="per-surface blur material state">
       Double-buffered blur state attached to a wl_surface. Changes take effect
       on the next wl_surface.commit. The compositor retains global
@@ -142,6 +142,27 @@
       <arg name="height" type="fixed"/>
       <arg name="radius" type="fixed"/>
       <arg name="alpha" type="fixed"/>
+    </request>
+
+    <request name="set_material" since="2">
+      <description summary="override the glass material of this surface">
+        Sets the Liquid Glass / Frost material used for this surface's
+        backdrop and for every shape appended with add_shape after this
+        request, until the next set_material. In shapes mode each shape keeps
+        the material that was current when it was added, so one surface can
+        carry differently tinted glass. A negative value, or a tint_color with
+        zero alpha, inherits the compositor's decoration:lerp_liquid setting.
+        tint (mix toward tint_color) and grain are clamped to [0, 1],
+        saturation and rim to [0, 2]; bezel_width is the refracting rim width
+        in logical pixels. Double-buffered; takes effect on the next
+        wl_surface.commit.
+      </description>
+      <arg name="tint" type="fixed"/>
+      <arg name="tint_color" type="uint" summary="0xAARRGGBB; zero alpha inherits"/>
+      <arg name="saturation" type="fixed"/>
+      <arg name="rim" type="fixed"/>
+      <arg name="grain" type="fixed"/>
+      <arg name="bezel_width" type="fixed"/>
     </request>
   </interface>
 </protocol>

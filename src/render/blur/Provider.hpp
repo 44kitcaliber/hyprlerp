@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../desktop/DesktopTypes.hpp"
+#include "LiquidMaterial.hpp"
 #include "../../helpers/math/Math.hpp"
 #include "../Framebuffer.hpp"
 #include "../WindowRenderPresentation.hpp"
@@ -14,13 +15,14 @@
 namespace Render {
     class CRenderContext;
     struct SBlurShape {
-        CBox  box;
-        float radius        = 0.F;
-        float roundingPower = 2.F;
-        float alpha         = 1.F;
+        CBox            box;
+        float           radius        = 0.F;
+        float           roundingPower = 2.F;
+        float           alpha         = 1.F;
+        SLiquidMaterial material;
 
-        bool  operator==(const SBlurShape& o) const {
-            return box == o.box && radius == o.radius && roundingPower == o.roundingPower && alpha == o.alpha;
+        bool            operator==(const SBlurShape& o) const {
+            return box == o.box && radius == o.radius && roundingPower == o.roundingPower && alpha == o.alpha && material == o.material;
         }
     };
 
@@ -103,6 +105,7 @@ namespace Render {
         CBox                              liquidSurfaceBox;
         float                             liquidIgnoreAlpha = 0.06F;
         uint64_t                          liquidCommitRev   = 0;
+        SLiquidMaterial                   liquidMaterial;
         bool                              skipFinish        = false;
         bool*                             skippedFinishOut  = nullptr;
     };

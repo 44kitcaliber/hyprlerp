@@ -503,6 +503,41 @@ namespace {
         };
     }
 
+    // Shader layout: tint = (r, g, b, amount), look = (saturation, rim, grain, bezel); -1 inherits.
+    void writeShapeMaterial(const SLiquidMaterial& m, float monitorScale, float* tint, float* look) {
+        if (m.tintColor) {
+            tint[0] = sc<float>(m.tintColor->r);
+            tint[1] = sc<float>(m.tintColor->g);
+            tint[2] = sc<float>(m.tintColor->b);
+        }
+        if (m.tint)
+            tint[3] = std::clamp(*m.tint, 0.0F, 1.0F);
+        if (m.saturation)
+            look[0] = std::clamp(*m.saturation, 0.0F, 2.0F);
+        if (m.rim)
+            look[1] = std::clamp(*m.rim, 0.0F, 2.0F);
+        if (m.grain)
+            look[2] = std::clamp(*m.grain, 0.0F, 0.5F);
+        if (m.bezelWidth)
+            look[3] = std::max(*m.bezelWidth * monitorScale, 1.0F);
+    }
+
+    SLiquidConfig applyMaterial(SLiquidConfig cfg, const SLiquidMaterial& m) {
+        if (m.tint)
+            cfg.tint = std::clamp(*m.tint, 0.0F, 1.0F);
+        if (m.tintColor)
+            cfg.tintColor = *m.tintColor;
+        if (m.saturation)
+            cfg.saturation = std::clamp(*m.saturation, 0.0F, 2.0F);
+        if (m.rim)
+            cfg.rim = std::clamp(*m.rim, 0.0F, 2.0F);
+        if (m.grain)
+            cfg.grain = std::clamp(*m.grain, 0.0F, 0.5F);
+        if (m.bezelWidth)
+            cfg.bezelWidth = std::max(*m.bezelWidth, 0.0F);
+        return cfg;
+    }
+
     SLiquidScales liquidScalesFor(const CRenderContext& ctx) {
         const auto& mon = ctx.m_data.pMonitor;
         if (!mon)
@@ -594,7 +629,7 @@ void CLiquidBlurMaterial::bindFinish(CRenderContext& ctx, WP<CShader> shader, co
 }
 
 void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context, int sdfTexUnit) const {
-    const auto cfg = readLiquidConfig();
+    const auto cfg = applyMaterial(readLiquidConfig(), context.blurContext.liquidMaterial);
     shader->setUniformFloat(SHADER_LIQUID_TINT, cfg.tint);
     shader->setUniformFloat3(SHADER_LIQUID_TINT_COLOR, sc<float>(cfg.tintColor.r), sc<float>(cfg.tintColor.g), sc<float>(cfg.tintColor.b));
     shader->setUniformFloat(SHADER_LIQUID_SATURATION, cfg.saturation);
@@ -639,6 +674,9 @@ void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shad
         const int          shapeCount = sc<int>(std::min(shapes.size(), MAX_BLUR_SHAPES));
         std::vector<float> extents(MAX_BLUR_SHAPES * 4, 0.F);
         std::vector<float> params(MAX_BLUR_SHAPES * 2, 0.F);
+        std::vector<float> tints(MAX_BLUR_SHAPES * 4, -1.F);
+        std::vector<float> looks(MAX_BLUR_SHAPES * 4, -1.F);
+        const float        monitorScale = liquidScalesFor(ctx).monitor;
         double             minX = shapes[0].box.x;
         double             minY = shapes[0].box.y;
         double             maxX = shapes[0].box.x + shapes[0].box.width;
@@ -651,6 +689,7 @@ void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shad
             extents[i * 4 + 3] = sc<float>(sh.box.height);
             params[i * 2 + 0]  = std::max(sh.radius, 0.F);
             params[i * 2 + 1]  = std::clamp(sh.alpha, 0.F, 1.F);
+            writeShapeMaterial(sh.material, monitorScale, &tints[i * 4], &looks[i * 4]);
             minX               = std::min(minX, sh.box.x);
             minY               = std::min(minY, sh.box.y);
             maxX               = std::max(maxX, sh.box.x + sh.box.width);
@@ -659,6 +698,8 @@ void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shad
         shader->setUniformInt(SHADER_BLUR_SHAPE_COUNT, shapeCount);
         shader->setUniform4fv(SHADER_BLUR_SHAPE_EXTENTS, sc<GLsizei>(MAX_BLUR_SHAPES), extents);
         shader->setUniform2fv(SHADER_BLUR_SHAPE_PARAMS, sc<GLsizei>(MAX_BLUR_SHAPES), params);
+        shader->setUniform4fv(SHADER_LIQUID_SHAPE_TINT, sc<GLsizei>(MAX_BLUR_SHAPES), tints);
+        shader->setUniform4fv(SHADER_LIQUID_SHAPE_LOOK, sc<GLsizei>(MAX_BLUR_SHAPES), looks);
         shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_EXTENT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat(SHADER_LIQUID_SHAPE_RADIUS, 0.0F);

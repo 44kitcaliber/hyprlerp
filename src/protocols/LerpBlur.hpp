@@ -11,6 +11,9 @@
 class CWLSurfaceResource;
 class CLerpBlurProtocol;
 
+// lerp-blur-v1 set_material arguments: negative values and a zero-alpha color inherit decoration:lerp_liquid.
+Render::SLiquidMaterial decodeMaterial(wl_fixed_t tint, uint32_t tintColor, wl_fixed_t saturation, wl_fixed_t rim, wl_fixed_t grain, wl_fixed_t bezel);
+
 class CLerpBlurSurface {
   public:
     CLerpBlurSurface(SP<CLerpBlurSurfaceV1> resource, SP<CWLSurfaceResource> surface);
@@ -27,6 +30,7 @@ class CLerpBlurSurface {
     Render::eBlurMode                m_pendingMode     = Render::eBlurMode::BLUR_MODE_NORMAL;
     float                            m_pendingStrength = 1.F;
     std::vector<Render::SBlurShape>  m_pendingShapes;
+    Render::SLiquidMaterial          m_pendingMaterial;
     bool                             m_pendingDirty    = true;
 
     void                             destroy();

@@ -30,6 +30,25 @@ static bool decodeVariant(lerpBlurSurfaceV1Variant v, bool& outDisabled, std::op
     return false;
 }
 
+static std::optional<float> optionalFixed(wl_fixed_t value, float hi) {
+    const double V = wl_fixed_to_double(value);
+    if (V < 0.0)
+        return std::nullopt;
+    return std::clamp(sc<float>(V), 0.F, hi);
+}
+
+Render::SLiquidMaterial decodeMaterial(wl_fixed_t tint, uint32_t tintColor, wl_fixed_t saturation, wl_fixed_t rim, wl_fixed_t grain, wl_fixed_t bezel) {
+    Render::SLiquidMaterial m;
+    m.tint       = optionalFixed(tint, 1.F);
+    m.saturation = optionalFixed(saturation, 2.F);
+    m.rim        = optionalFixed(rim, 2.F);
+    m.grain      = optionalFixed(grain, 1.F);
+    m.bezelWidth = optionalFixed(bezel, 512.F);
+    if ((tintColor >> 24) != 0)
+        m.tintColor = CHyprColor(sc<uint64_t>(tintColor));
+    return m;
+}
+
 static bool decodeMode(lerpBlurSurfaceV1Mode m, Render::eBlurMode& outMode) {
     switch (m) {
         case LERP_BLUR_SURFACE_V1_MODE_NORMAL: outMode = Render::eBlurMode::BLUR_MODE_NORMAL; return true;
@@ -128,11 +147,21 @@ void CLerpBlurSurface::setResource(SP<CLerpBlurSurfaceV1> resource) {
             return;
 
         m_pendingShapes.push_back(Render::SBlurShape{
-            .box    = CBox{wl_fixed_to_double(x), wl_fixed_to_double(y), fw, fh},
-            .radius = std::max(sc<float>(wl_fixed_to_double(r)), 0.F),
-            .alpha  = fa,
+            .box      = CBox{wl_fixed_to_double(x), wl_fixed_to_double(y), fw, fh},
+            .radius   = std::max(sc<float>(wl_fixed_to_double(r)), 0.F),
+            .alpha    = fa,
+            .material = m_pendingMaterial,
         });
         m_pendingDirty = true;
+    });
+
+    m_resource->setSetMaterial([this](CLerpBlurSurfaceV1*, wl_fixed_t tint, uint32_t tintColor, wl_fixed_t saturation, wl_fixed_t rim, wl_fixed_t grain, wl_fixed_t bezel) {
+        if UNLIKELY (!m_surface) {
+            m_resource->error(LERP_BLUR_SURFACE_V1_ERROR_SURFACE_DESTROYED, "set_material called for destroyed wl_surface");
+            return;
+        }
+        m_pendingMaterial = decodeMaterial(tint, tintColor, saturation, rim, grain, bezel);
+        m_pendingDirty    = true;
     });
 
     m_listeners.surfaceCommitted = m_surface->m_events.commit.listen([this] { applyCommitted(); });
@@ -159,11 +188,11 @@ void CLerpBlurSurface::applyCommitted() {
     std::vector<Desktop::View::CWLSurface::SBackdropShape> nextShapes;
     nextShapes.reserve(m_pendingShapes.size());
     for (const auto& sh : m_pendingShapes)
-        nextShapes.push_back({.box = sh.box, .radius = sh.radius, .alpha = sh.alpha});
+        nextShapes.push_back({.box = sh.box, .radius = sh.radius, .alpha = sh.alpha, .material = sh.material});
 
     auto&      bd             = hlSurface->m_backdrop;
     const bool propsChanged   = !bd.active || bd.disabled != m_pendingDisabled || bd.variant != m_pendingVariant || bd.mode != m_pendingMode ||
-        std::abs(bd.strength - m_pendingStrength) > 1e-4F;
+        std::abs(bd.strength - m_pendingStrength) > 1e-4F || bd.material != m_pendingMaterial;
     const bool shapesChanged  = bd.shapes != nextShapes;
     const bool anyChanged     = m_pendingDirty || propsChanged || shapesChanged;
     m_pendingDirty            = false;
@@ -178,6 +207,7 @@ void CLerpBlurSurface::applyCommitted() {
     bd.variant  = m_pendingVariant;
     bd.mode     = m_pendingMode;
     bd.strength = m_pendingStrength;
+    bd.material = m_pendingMaterial;
     bd.shapes   = std::move(nextShapes);
     bd.commitRev++;
 
@@ -218,6 +248,7 @@ void CLerpBlurSurface::destroy() {
     m_pendingMode     = Render::eBlurMode::BLUR_MODE_NORMAL;
     m_pendingStrength = 1.F;
     m_pendingShapes.clear();
+    m_pendingMaterial = {};
     m_pendingDirty    = true;
     if (!m_surface)
         PROTO::lerpBlur->destroyBlur(this);

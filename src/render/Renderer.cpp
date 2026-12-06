@@ -705,7 +705,8 @@ static void applySurfaceBackdrop(CSurfacePassElement::SRenderData& elemData, SP<
         return;
     }
 
-    elemData.blur = true;
+    elemData.blur           = true;
+    elemData.liquidMaterial = bd.material;
     if (!elemData.mainSurface)
         elemData.subsurfaceBlur = true;
 
@@ -714,7 +715,7 @@ static void applySurfaceBackdrop(CSurfacePassElement::SRenderData& elemData, SP<
         elemData.blurShapes.clear();
         elemData.blurShapes.reserve(bd.shapes.size());
         for (const auto& sh : bd.shapes)
-            elemData.blurShapes.push_back(Render::SBlurShape{.box = sh.box, .radius = sh.radius, .alpha = sh.alpha});
+            elemData.blurShapes.push_back(Render::SBlurShape{.box = sh.box, .radius = sh.radius, .alpha = sh.alpha, .material = sh.material});
         elemData.blurMask        = 0.F;
         elemData.liquidMaskCache.reset();
         elemData.liquidCommitRev = 0;
