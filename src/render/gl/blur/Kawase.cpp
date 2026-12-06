@@ -159,7 +159,7 @@ float CDualKawaseBlurProvider::damageRadius(const CRenderContext& ctx) const {
     return kawaseRadius(ctx) + m_material->sampleRadius(ctx);
 }
 
-CDualKawaseBlurProvider::SBlurParams CDualKawaseBlurProvider::resolveBlurParams(const CRenderContext& ctx, float strength) const {
+CDualKawaseBlurProvider::SBlurParams CDualKawaseBlurProvider::resolveBlurParams(const CRenderContext& ctx, float strength, const SBlurContext* context) const {
     static auto PBLURSIZE   = CConfigValue<Config::INTEGER>("decoration:blur:size");
     static auto PBLURPASSES = CConfigValue<Config::INTEGER>("decoration:blur:passes");
 
@@ -173,10 +173,10 @@ CDualKawaseBlurProvider::SBlurParams CDualKawaseBlurProvider::resolveBlurParams(
     params.monH    = std::max(1, sc<int>(params.monSize.y));
 
     params.baseShift        = pyramidBaseShift(params.monW, params.monH);
-    const int64_t rawPasses = std::clamp<int64_t>(m_material->blurPasses(ctx, *PBLURPASSES), 0, 8);
+    const int64_t rawPasses = std::clamp<int64_t>(context ? m_material->blurPasses(ctx, *context, *PBLURPASSES) : m_material->blurPasses(ctx, *PBLURPASSES), 0, 8);
     params.blurPasses       = rawPasses > 0 ? std::clamp<int64_t>(rawPasses, 1, std::max(1, 8 - params.baseShift)) : 0;
 
-    const float rawRadius = m_material->blurSize(ctx, *PBLURSIZE, strength);
+    const float rawRadius = context ? m_material->blurSize(ctx, *context, *PBLURSIZE, strength) : m_material->blurSize(ctx, *PBLURSIZE, strength);
     params.blurRadius     = params.baseShift > 0 ? std::max(0.5F, rawRadius / sc<float>(1 << params.baseShift)) : rawRadius;
 
     const float rawSample = m_material->sampleRadius(ctx);
@@ -390,7 +390,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     };
     m_material->prepareForFrame(ctx, materialContext);
 
-    const SBlurParams  PARAMS                  = resolveBlurParams(ctx, strength);
+    const SBlurParams  PARAMS                  = resolveBlurParams(ctx, strength, &context);
     const auto         BLUR_PASSES             = PARAMS.blurPasses;
     const float        BLUR_RADIUS             = PARAMS.blurRadius;
     const auto         MATERIAL_REQUIREMENTS   = m_material->requirements();

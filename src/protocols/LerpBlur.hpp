@@ -12,7 +12,10 @@ class CWLSurfaceResource;
 class CLerpBlurProtocol;
 
 // lerp-blur-v1 set_material arguments: negative values and a zero-alpha color inherit decoration:lerp_liquid.
+// Only the colour/look fields of the result are set; set_lens fills the optics.
 Render::SLiquidMaterial decodeMaterial(wl_fixed_t tint, uint32_t tintColor, wl_fixed_t saturation, wl_fixed_t rim, wl_fixed_t grain, wl_fixed_t bezel);
+// lerp-blur-v1 set_lens arguments applied onto `m`; returns false for an unknown profile.
+bool decodeLens(Render::SLiquidMaterial& m, wl_fixed_t blur, wl_fixed_t thickness, wl_fixed_t dispersion, uint32_t profile);
 
 class CLerpBlurSurface {
   public:
@@ -32,6 +35,8 @@ class CLerpBlurSurface {
     std::vector<Render::SBlurShape>  m_pendingShapes;
     Render::SLiquidMaterial          m_pendingMaterial;
     bool                             m_pendingDirty    = true;
+
+    Render::SLiquidMaterialReach     m_reach;
 
     void                             destroy();
     void                             applyCommitted();
@@ -54,6 +59,7 @@ class CLerpBlurProtocol : public IWaylandProtocol {
     void                                                             destroyManager(CLerpBlurManagerV1* res);
     void                                                             destroyBlur(CLerpBlurSurface* blur);
     void                                                             getBlur(CLerpBlurManagerV1* manager, uint32_t id, SP<CWLSurfaceResource> surface);
+    void                                                             updateReach();
 
     std::vector<UP<CLerpBlurManagerV1>>                              m_managers;
     std::unordered_map<WP<CWLSurfaceResource>, UP<CLerpBlurSurface>> m_blurs;

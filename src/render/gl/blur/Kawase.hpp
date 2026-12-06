@@ -70,7 +70,7 @@ namespace Render::GL {
             bool     cacheableMaterial     = false;
         };
 
-        SBlurParams                      resolveBlurParams(const CRenderContext& ctx, float strength) const;
+        SBlurParams                      resolveBlurParams(const CRenderContext& ctx, float strength, const SBlurContext* context = nullptr) const;
         SMonitorBlurPyramid*             findPyramid(const PHLMONITOR& pMonitor);
         const SMonitorBlurPyramid*       findPyramid(const PHLMONITOR& pMonitor) const;
         SMonitorBlurPyramid*             acquirePyramid(CRenderContext& ctx, DRMFormat format, int64_t maxLevel, bool needHalfUp, bool needHalfFinish);
