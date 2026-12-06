@@ -259,6 +259,9 @@ void CDefaultFloatingAlgorithm::dragBegan(SP<ITarget> target, const Vector2D& po
     if (!target)
         return;
 
+    if (const auto WIN = target->window())
+        WIN->setPlacement(Desktop::View::WINDOW_PLACEMENT_NONE);
+
     if (const auto IT = m_tiledTargets.find(target); IT != m_tiledTargets.end()) {
         const SEdgeTileData RECORD = IT->second;
         m_tiledTargets.erase(IT);
@@ -373,6 +376,7 @@ void CDefaultFloatingAlgorithm::applyEdgeSnap(const SP<ITarget>& target, const S
     } else
         setGeomWithTransition(target, DEST_BOX);
     WIN->backend().setTiledEdges(zone.tiledEdges);
+    WIN->setPlacement(Desktop::View::placementFromTiledEdges(zone.tiledEdges));
 
     const CBox TILED_BOX = target->position();
     const CBox OUTER_BOX = TILED_BOX.copy().addExtents(RESERVED);

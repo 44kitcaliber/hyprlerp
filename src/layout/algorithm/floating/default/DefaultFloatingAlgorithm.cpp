@@ -326,7 +326,13 @@ void CDefaultFloatingAlgorithm::removeTarget(SP<ITarget> target) {
     }
 }
 
+static void clearPlacement(const SP<ITarget>& target) {
+    if (const auto WINDOW = target ? target->window() : nullptr)
+        WINDOW->setPlacement(Desktop::View::WINDOW_PLACEMENT_NONE);
+}
+
 void CDefaultFloatingAlgorithm::resizeTarget(const Vector2D& Δ, SP<ITarget> target, eRectCorner corner) {
+    clearPlacement(target);
     auto pos = target->position();
     pos.w += Δ.x;
     pos.h += Δ.y;
@@ -342,6 +348,7 @@ void CDefaultFloatingAlgorithm::resizeTarget(const Vector2D& Δ, SP<ITarget> tar
 }
 
 void CDefaultFloatingAlgorithm::moveTarget(const Vector2D& Δ, SP<ITarget> target) {
+    clearPlacement(target);
     auto pos = target->position();
     pos.translate(Δ);
     if (const auto IT = m_datas.find(target); IT != m_datas.end()) {
@@ -355,12 +362,15 @@ void CDefaultFloatingAlgorithm::moveTarget(const Vector2D& Δ, SP<ITarget> targe
 }
 
 void CDefaultFloatingAlgorithm::swapTargets(SP<ITarget> a, SP<ITarget> b) {
+    clearPlacement(a);
+    clearPlacement(b);
     auto posABackup = a->position();
     setPositionGlobal(a, b->position(), TARGET_UPDATE_NO_UPDATE_RESTORE_CACHE);
     setPositionGlobal(b, posABackup, TARGET_UPDATE_NO_UPDATE_RESTORE_CACHE);
 }
 
 void CDefaultFloatingAlgorithm::moveTargetInDirection(SP<ITarget> t, Math::eDirection dir, bool silent) {
+    clearPlacement(t);
     auto       pos  = t->position();
     auto       work = m_parent->space()->workArea(true);
 
@@ -444,6 +454,7 @@ void CDefaultFloatingAlgorithm::recalculate(eRecalculateReason reason) {
                 continue;
             }
             m_tiledTargets.erase(IT);
+            clearPlacement(TARGET);
         }
 
         const auto DATA    = m_datas.find(TARGET);

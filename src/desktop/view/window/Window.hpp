@@ -11,6 +11,7 @@
 #include "../../../helpers/AnimatedVariable.hpp"
 #include "../../../macros.hpp"
 #include "../../DesktopTypes.hpp"
+#include "WindowPlacement.hpp"
 #include "../../types/MultiAnimatedVariable.hpp"
 #include "../WLSurface.hpp"
 #include "../../../workspace/HLWorkspace.hpp"
@@ -330,6 +331,12 @@ namespace Desktop::View {
         SP<Desktop::CWindowFadeout>        sizeChangeGhost() const;
         bool                               sizeChangeAnimationActive() const;
         bool                               shouldStretchSurfaceForSizeChange() const;
+        // Stores a compositor-chosen snap placement; WINDOW_PLACEMENT_NONE clears it.
+        void                               setPlacement(eWindowPlacement placement);
+        // Effective placement: fullscreen/maximized/tiled state first, then the stored snap/zoom placement.
+        eWindowPlacement                   placement() const;
+        // Posts windowplacement>>ADDRESS,NAME when the effective placement changed since the last report.
+        void                               refreshPlacement();
 
         //
         PHLWINDOWREF m_self;
@@ -399,6 +406,8 @@ namespace Desktop::View {
         void                           startSizeChangeCrossFade();
         void                           cancelSizeChangeTimer();
         bool                           m_minimized                   = false;
+        eWindowPlacement               m_placement                   = WINDOW_PLACEMENT_NONE;
+        eWindowPlacement               m_reportedPlacement           = WINDOW_PLACEMENT_NONE;
         bool                           m_minimizeVisualTakenOver     = false;
         bool                           m_unmapping                   = false;
         bool                           m_sizeChangePending           = false;

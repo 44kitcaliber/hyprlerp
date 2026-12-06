@@ -542,6 +542,7 @@ std::string CCommandFormatter::getWindowData(PHLWINDOW w, eHyprCtlOutputFormat f
     "tearingHint": {},
     "csd": {},
     "appMenu": {},
+    "placement": "{}",
     "stableId": "{:x}"
 }},)#",
             rc<uintptr_t>(w.get()),
@@ -586,6 +587,7 @@ std::string CCommandFormatter::getWindowData(PHLWINDOW w, eHyprCtlOutputFormat f
             ((w->m_hints & Desktop::View::WINDOW_HINT_TEAR) ? "true" : "false"),
             (w->backend().traits().csd ? "true" : "false"),
             getAppMenuData(w, format),
+            Desktop::View::placementName(w->placement()),
             w->metadata().stableID());
     } else {
         return std::format(
@@ -626,6 +628,7 @@ std::string CCommandFormatter::getWindowData(PHLWINDOW w, eHyprCtlOutputFormat f
             "tearingHint: {}\n\t"
             "csd: {}\n\t"
             "appMenu: {}\n\t"
+            "placement: {}\n\t"
             "stableID: {:x}\n\n",
             rc<uintptr_t>(w.get()),
             w->metadata().title(),
@@ -667,6 +670,7 @@ std::string CCommandFormatter::getWindowData(PHLWINDOW w, eHyprCtlOutputFormat f
             sc<int>(sc<bool>(w->m_hints & Desktop::View::WINDOW_HINT_TEAR)),
             sc<int>(w->backend().traits().csd),
             getAppMenuData(w, format),
+            Desktop::View::placementName(w->placement()),
             w->metadata().stableID());
     }
     // clang-format on

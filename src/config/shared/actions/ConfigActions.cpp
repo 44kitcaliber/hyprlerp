@@ -717,6 +717,7 @@ ActionResult Actions::center(std::optional<PHLWINDOW> w) {
     if (!PMONITOR)
         return actionError("Window has no monitor", eActionErrorLevel::WARNING, eActionErrorCode::INVALID_STATE);
 
+    window->setPlacement(Desktop::View::WINDOW_PLACEMENT_NONE);
     Layout::mgr()->setTargetGeom(
         CBox{PMONITOR->logicalBoxMinusReserved().middle() - window->size(Desktop::View::IGeometric::GEOMETRIC_GOAL) / 2.F, window->layoutTarget()->position().size()},
         window->layoutTarget());
