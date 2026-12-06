@@ -17,6 +17,19 @@ Render::SLiquidMaterial decodeMaterial(wl_fixed_t tint, uint32_t tintColor, wl_f
 // lerp-blur-v1 set_lens arguments applied onto `m`; returns false for an unknown profile.
 bool decodeLens(Render::SLiquidMaterial& m, wl_fixed_t blur, wl_fixed_t thickness, wl_fixed_t dispersion, uint32_t profile);
 
+// Everything a lerp-blur-v1 object asked for up to one wl_surface.commit. It rides the surface's
+// state queue so it applies with the buffer of that commit, even when the buffer waits for a fence
+// and the client has meanwhile sent the next frame's requests.
+struct SLerpBlurCommit {
+    bool                             alive    = true; // false: the object was destroyed before this commit
+    bool                             disabled = false;
+    std::optional<Render::eBlurType> variant;
+    Render::eBlurMode                mode     = Render::eBlurMode::BLUR_MODE_NORMAL;
+    float                            strength = 1.F;
+    std::vector<Render::SBlurShape>  shapes;
+    Render::SLiquidMaterial          material;
+};
+
 class CLerpBlurSurface {
   public:
     CLerpBlurSurface(SP<CLerpBlurSurfaceV1> resource, SP<CWLSurfaceResource> surface);
@@ -39,9 +52,11 @@ class CLerpBlurSurface {
     Render::SLiquidMaterialReach     m_reach;
 
     void                             destroy();
-    void                             applyCommitted();
+    void                             latchPending();
+    void                             applyCommitted(const SLerpBlurCommit& state);
 
     struct {
+        CHyprSignalListener surfacePrecommit;
         CHyprSignalListener surfaceCommitted;
         CHyprSignalListener surfaceDestroyed;
     } m_listeners;

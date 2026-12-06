@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <protocols/LerpBlur.hpp>
+#include <protocols/types/SurfaceState.hpp>
 
 #include <wayland-util.h>
 
@@ -73,4 +74,42 @@ TEST(LerpBlurMaterial, ReachCoversLargestLens) {
     EXPECT_FLOAT_EQ(r.blur, 6.F);
     EXPECT_FLOAT_EQ(r.thickness, 53.F);
     EXPECT_FLOAT_EQ(r.dispersion, 0.1F);
+}
+
+// The blur state rides the surface state queue: a commit that waits for its buffer keeps the
+// blur state it was committed with, while the next frame's requests build up separately.
+TEST(LerpBlurMaterial, CommitStateTravelsWithItsSurfaceState) {
+    SSurfaceState pending;
+    auto          first           = makeShared<SLerpBlurCommit>();
+    first->shapes                 = {Render::SBlurShape{.box = {0, 0, 100, 40}, .radius = 8.F}};
+    pending.lerpBlur              = first;
+    pending.updated.bits.lerpBlur = true;
+
+    SSurfaceState queued = pending; // what wl_surface.commit enqueues
+    pending.reset();
+    EXPECT_FALSE(pending.lerpBlur);
+    EXPECT_FALSE(pending.updated.bits.lerpBlur);
+
+    // The client already sends the next frame's shapes before the queued state applies.
+    auto second                   = makeShared<SLerpBlurCommit>();
+    second->shapes                = {Render::SBlurShape{.box = {0, 0, 100, 200}, .radius = 8.F}};
+    pending.lerpBlur              = second;
+    pending.updated.bits.lerpBlur = true;
+
+    SSurfaceState current;
+    current.updateFrom(queued);
+    ASSERT_TRUE(current.updated.bits.lerpBlur);
+    ASSERT_TRUE(current.lerpBlur);
+    EXPECT_EQ(current.lerpBlur->shapes.front().box.height, 40);
+
+    // A commit without blur requests keeps what is applied and reports no blur change.
+    SSurfaceState plain;
+    current.updateFrom(plain);
+    EXPECT_FALSE(current.updated.bits.lerpBlur);
+    EXPECT_EQ(current.lerpBlur, first);
+
+    // Merged states (synced subsurfaces, dropped fifo states) keep the newest blur state.
+    SSurfaceState merged = queued;
+    merged.mergeFrom(pending);
+    EXPECT_EQ(merged.lerpBlur, second);
 }
