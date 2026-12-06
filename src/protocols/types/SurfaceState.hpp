@@ -13,6 +13,7 @@ class CDRMSyncPointState;
 class CWLCallbackResource;
 class CPresentationFeedback;
 struct SReadableWaiter;
+struct SLerpBlurCommit;
 
 enum eLockReason : uint8_t {
     LOCK_REASON_NONE  = 0,
@@ -68,6 +69,7 @@ struct SSurfaceState {
             bool cursor : 1;
             bool xwayland : 1;
             bool xdgPopup : 1;
+            bool lerpBlur : 1;
         } bits;
     } updated;
 
@@ -94,6 +96,9 @@ struct SSurfaceState {
 
     // for wp_presentation feedbacks, tied to this commit.
     std::vector<WP<CPresentationFeedback>> presentationFeedbacks;
+
+    // lerp-blur-v1 state latched by this commit; applied with this state, not when it was queued.
+    SP<SLerpBlurCommit> lerpBlur;
 
     // viewporter protocol surface state
     struct {

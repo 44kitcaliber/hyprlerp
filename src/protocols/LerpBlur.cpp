@@ -192,7 +192,12 @@ void CLerpBlurSurface::setResource(SP<CLerpBlurSurfaceV1> resource) {
         m_pendingDirty = true;
     });
 
-    m_listeners.surfaceCommitted = m_surface->m_events.commit.listen([this] { applyCommitted(); });
+    m_listeners.surfacePrecommit = m_surface->m_events.precommit.listen([this] { latchPending(); });
+    m_listeners.surfaceCommitted = m_surface->m_events.commit.listen([this] {
+        const auto surface = m_surface.lock();
+        if (surface && surface->m_current.updated.bits.lerpBlur && surface->m_current.lerpBlur)
+            applyCommitted(*surface->m_current.lerpBlur);
+    });
 
     m_listeners.surfaceDestroyed = m_surface->m_events.destroy.listen([this] {
         if (!m_resource)
@@ -200,42 +205,61 @@ void CLerpBlurSurface::setResource(SP<CLerpBlurSurfaceV1> resource) {
     });
 }
 
-void CLerpBlurSurface::applyCommitted() {
+void CLerpBlurSurface::latchPending() {
+    const auto surface = m_surface.lock();
+    if (!surface || !m_pendingDirty)
+        return;
+
+    auto state      = makeShared<SLerpBlurCommit>();
+    state->alive    = !!m_resource;
+    state->disabled = m_pendingDisabled;
+    state->variant  = m_pendingVariant;
+    state->mode     = m_pendingMode;
+    state->strength = m_pendingStrength;
+    state->shapes   = m_pendingShapes;
+    state->material = m_pendingMaterial;
+
+    surface->m_pending.lerpBlur                = std::move(state);
+    surface->m_pending.updated.bits.lerpBlur   = true;
+    m_pendingDirty                             = false;
+}
+
+void CLerpBlurSurface::applyCommitted(const SLerpBlurCommit& state) {
     auto hlSurface = Desktop::View::CWLSurface::fromResource(m_surface.lock());
     if (!hlSurface)
         return;
 
-    if (!m_resource) {
+    if (!state.alive) {
         hlSurface->m_backdrop = {};
         if (auto box = hlSurface->getSurfaceBoxGlobal(); box.has_value())
             g_pHyprRenderer->damageBox(*box);
-        PROTO::lerpBlur->destroyBlur(this);
+        // A new object may have taken over this surface since; only an orphan goes away.
+        if (!m_resource)
+            PROTO::lerpBlur->destroyBlur(this);
         return;
     }
 
     std::vector<Desktop::View::CWLSurface::SBackdropShape> nextShapes;
-    nextShapes.reserve(m_pendingShapes.size());
-    for (const auto& sh : m_pendingShapes)
+    nextShapes.reserve(state.shapes.size());
+    for (const auto& sh : state.shapes)
         nextShapes.push_back({.box = sh.box, .radius = sh.radius, .alpha = sh.alpha, .material = sh.material});
 
-    auto&      bd             = hlSurface->m_backdrop;
-    const bool propsChanged   = !bd.active || bd.disabled != m_pendingDisabled || bd.variant != m_pendingVariant || bd.mode != m_pendingMode ||
-        std::abs(bd.strength - m_pendingStrength) > 1e-4F || bd.material != m_pendingMaterial;
-    const bool shapesChanged  = bd.shapes != nextShapes;
-    const bool anyChanged     = m_pendingDirty || propsChanged || shapesChanged;
-    m_pendingDirty            = false;
+    auto&      bd           = hlSurface->m_backdrop;
+    const bool propsChanged = !bd.active || bd.disabled != state.disabled || bd.variant != state.variant || bd.mode != state.mode ||
+        std::abs(bd.strength - state.strength) > 1e-4F || bd.material != state.material;
+    const bool shapesChanged = bd.shapes != nextShapes;
 
-    if (!anyChanged)
+    if (!propsChanged && !shapesChanged)
         return;
 
     const auto prevShapes = bd.shapes;
 
     bd.active   = true;
-    bd.disabled = m_pendingDisabled;
-    bd.variant  = m_pendingVariant;
-    bd.mode     = m_pendingMode;
-    bd.strength = m_pendingStrength;
-    bd.material = m_pendingMaterial;
+    bd.disabled = state.disabled;
+    bd.variant  = state.variant;
+    bd.mode     = state.mode;
+    bd.strength = state.strength;
+    bd.material = state.material;
     bd.shapes   = std::move(nextShapes);
     bd.commitRev++;
 
@@ -250,7 +274,7 @@ void CLerpBlurSurface::applyCommitted() {
         PROTO::lerpBlur->updateReach();
     }
 
-    if (m_pendingMode == Render::eBlurMode::BLUR_MODE_LIQUID_KEY && !bd.disabled) {
+    if (state.mode == Render::eBlurMode::BLUR_MODE_LIQUID_KEY && !bd.disabled) {
         if (!bd.liquidMaskCache)
             bd.liquidMaskCache = makeShared<Render::SLiquidMaskCache>();
     } else if (bd.liquidMaskCache) {

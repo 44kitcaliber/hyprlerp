@@ -84,6 +84,7 @@ void SSurfaceState::reset() {
 
     callbacks.clear();
     presentationFeedbacks.clear();
+    lerpBlur.reset();
     lockMask = LOCK_REASON_NONE;
 
     barrierSet            = false;
@@ -136,6 +137,9 @@ void SSurfaceState::mergeFrom(SSurfaceState& ref) {
         damage.add(ref.damage);
         bufferDamage.add(ref.bufferDamage);
     }
+
+    if (ref.updated.bits.lerpBlur)
+        lerpBlur = ref.lerpBlur;
 
     if (ref.updated.bits.input) {
         input           = ref.input;
@@ -205,6 +209,9 @@ void SSurfaceState::updateFrom(SSurfaceState& ref) {
         damage.clear();
         bufferDamage.clear();
     }
+
+    if (ref.updated.bits.lerpBlur)
+        lerpBlur = ref.lerpBlur;
 
     if (ref.updated.bits.input) {
         input           = ref.input;
