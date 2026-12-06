@@ -45,6 +45,8 @@ namespace Render::GL {
         int64_t                   blurPasses(const CRenderContext& ctx, int64_t passes) const override;
         float                     blurSize(int64_t size, float strength) const override;
         float                     blurSize(const CRenderContext& ctx, int64_t size, float strength) const override;
+        int64_t                   blurPasses(const CRenderContext& ctx, const SBlurContext& context, int64_t passes) const override;
+        float                     blurSize(const CRenderContext& ctx, const SBlurContext& context, int64_t size, float strength) const override;
         int64_t                   blurSizeForDamage(int64_t size) const override;
         int64_t                   blurSizeForDamage(const CRenderContext& ctx, int64_t size) const override;
         float                     sampleRadius() const override;

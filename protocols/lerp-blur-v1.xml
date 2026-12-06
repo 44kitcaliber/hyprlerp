@@ -63,6 +63,8 @@
              summary="unknown blur variant enum value"/>
       <entry name="invalid_mode" value="2"
              summary="unknown blur mode enum value"/>
+      <entry name="invalid_profile" value="3" since="2"
+             summary="unknown refraction profile enum value"/>
     </enum>
 
     <enum name="variant">
@@ -150,12 +152,13 @@
         backdrop and for every shape appended with add_shape after this
         request, until the next set_material. In shapes mode each shape keeps
         the material that was current when it was added, so one surface can
-        carry differently tinted glass. A negative value, or a tint_color with
-        zero alpha, inherits the compositor's decoration:lerp_liquid setting.
-        tint (mix toward tint_color) and grain are clamped to [0, 1],
-        saturation and rim to [0, 2]; bezel_width is the refracting rim width
-        in logical pixels. Double-buffered; takes effect on the next
-        wl_surface.commit.
+        carry differently tinted glass, and the surface-level material is not
+        used. A negative value, or a tint_color with zero alpha, inherits the
+        compositor's decoration:lerp_liquid setting. tint (mix toward
+        tint_color) and grain are clamped to [0, 1], saturation and rim to
+        [0, 2]; bezel_width is the refracting rim width in logical pixels,
+        used as given (inherited bezels are scaled to the monitor and shape
+        size). Double-buffered; takes effect on the next wl_surface.commit.
       </description>
       <arg name="tint" type="fixed"/>
       <arg name="tint_color" type="uint" summary="0xAARRGGBB; zero alpha inherits"/>
@@ -163,6 +166,35 @@
       <arg name="rim" type="fixed"/>
       <arg name="grain" type="fixed"/>
       <arg name="bezel_width" type="fixed"/>
+    </request>
+
+    <enum name="profile" since="2">
+      <description summary="edge refraction profile">
+        How the refracting rim bends the backdrop.
+      </description>
+      <entry name="inherit" value="0" summary="compositor default"/>
+      <entry name="convex" value="1" summary="the built-in convex lens"/>
+      <entry name="squircle" value="2"
+             summary="convex squircle rim refracted by n = 1.5 glass: strong at the edge, falling off quickly inward"/>
+    </enum>
+
+    <request name="set_lens" since="2">
+      <description summary="override the lens optics of this surface">
+        Sets the Liquid Glass optics with the same scoping as set_material:
+        the surface and every shape appended after this request, until the
+        next set_lens. blur is the backdrop blur radius and thickness the
+        largest edge displacement, both in logical pixels used as given;
+        dispersion is the chromatic split as a fraction of the displacement,
+        clamped to [0, 0.5]. Negative values inherit decoration:lerp_liquid.
+        The backdrop is blurred once per surface, so in shapes mode the
+        surface uses the largest blur among its shapes (an inheriting shape
+        counts as the global blur). Double-buffered; takes effect on the next
+        wl_surface.commit.
+      </description>
+      <arg name="blur" type="fixed"/>
+      <arg name="thickness" type="fixed"/>
+      <arg name="dispersion" type="fixed"/>
+      <arg name="profile" type="uint" enum="profile"/>
     </request>
   </interface>
 </protocol>

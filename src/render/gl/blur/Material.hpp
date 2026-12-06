@@ -34,6 +34,9 @@ namespace Render::GL {
         virtual int64_t                   blurPasses(const CRenderContext& ctx, int64_t passes) const;
         virtual float                     blurSize(int64_t size, float strength) const;
         virtual float                     blurSize(const CRenderContext& ctx, int64_t size, float strength) const;
+        // Blur actually applied for one surface; defaults to the context-free values above.
+        virtual int64_t                   blurPasses(const CRenderContext& ctx, const SBlurContext& context, int64_t passes) const;
+        virtual float                     blurSize(const CRenderContext& ctx, const SBlurContext& context, int64_t size, float strength) const;
         virtual int64_t                   blurSizeForDamage(int64_t size) const;
         virtual int64_t                   blurSizeForDamage(const CRenderContext& ctx, int64_t size) const;
         virtual float                     sampleRadius() const;

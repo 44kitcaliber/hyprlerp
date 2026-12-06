@@ -179,8 +179,8 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     static auto                PBLURCONTRAST         = CConfigValue<Config::FLOAT>("decoration:blur:contrast");
     static auto                PBLURBRIGHTNESS       = CConfigValue<Config::FLOAT>("decoration:blur:brightness");
 
-    const auto                 BLUR_PASSES = std::clamp<int64_t>(m_material->blurPasses(ctx, *PBLURPASSES), 0, 8);
-    const float                BLUR_RADIUS = m_material->blurSize(ctx, *PBLURSIZE, strength);
+    const auto                 BLUR_PASSES = std::clamp<int64_t>(m_material->blurPasses(ctx, context, *PBLURPASSES), 0, 8);
+    const float                BLUR_RADIUS = m_material->blurSize(ctx, context, *PBLURSIZE, strength);
 
     CRegion                    outputDamage{originalDamage};
     outputDamage.intersect(MONITORBOX);

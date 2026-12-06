@@ -37,6 +37,8 @@ uniform vec3      liquidPointer;
 // Per-shape material (lerp-blur-v1 set_material); a negative component inherits the surface value.
 uniform vec4      liquidShapeTint[24]; // rgb tint colour, a = tint amount
 uniform vec4      liquidShapeLook[24]; // saturation, rim, grain, bezel
+uniform vec4      liquidShapeLens[24]; // thickness, dispersion, profile, unused
+uniform float     liquidProfile;       // 0 inherit, 1 convex, 2 squircle
 
 float lqTint;
 vec3  lqTintColor;
@@ -44,18 +46,32 @@ float lqSaturation;
 float lqRim;
 float lqGrain;
 float lqBezel;
+float lqThickness;
+float lqDispersion;
+float lqProfile;
 
-void liquidUseMaterial(int idx) {
+// Inherited lengths scale with the shape (shapeScale); per-shape overrides are absolute pixels.
+void liquidUseMaterial(int idx, float shapeScale) {
     lqTint       = liquidTint;
     lqTintColor  = liquidTintColor;
     lqSaturation = liquidSaturation;
     lqRim        = liquidRim;
     lqGrain      = liquidGrain;
-    lqBezel      = liquidBezel;
+    lqBezel      = liquidBezel * shapeScale;
+    lqThickness  = liquidThickness * shapeScale;
+    lqDispersion = liquidDispersion;
+    lqProfile    = liquidProfile;
     if (idx < 0)
         return;
     vec4 tc = liquidShapeTint[idx];
     vec4 lk = liquidShapeLook[idx];
+    vec4 ln = liquidShapeLens[idx];
+    if (ln.x >= 0.0)
+        lqThickness = ln.x;
+    if (ln.y >= 0.0)
+        lqDispersion = ln.y;
+    if (ln.z >= 0.0)
+        lqProfile = ln.z;
     if (tc.r >= 0.0)
         lqTintColor = tc.rgb;
     if (tc.a >= 0.0)
@@ -75,6 +91,18 @@ const vec2  liquidDefaultLight = vec2(-0.70710678, -0.70710678);
 const float liquidGlassEta     = 1.0 / 1.52;
 // Paired with liquidSampleRadius() in Liquid.cpp: max |rd.xy / -rd.z| (~0.735 at slope=4, IOR=1.52) * 1.35 ~= 1.0.
 const float liquidOpticalScale = 1.35;
+
+// Squircle lens: rim height h(t) = (1 - (1 - t)^4)^(1/4) (t = 0 at the edge, 1 at the end of the bezel),
+// slope scaled 2.5x, refracted by n = 1.5 glass; the deviation tan(theta - asin(sin(theta) / n)) is
+// normalised by its edge maximum, cot(asin(1 / 1.5)) = sqrt(5) / 2.
+float liquidSquircleLens(float t) {
+    float u     = 1.0 - clamp(t, 1e-4, 1.0);
+    float u3    = u * u * u;
+    float slope = 2.5 * u3 / pow(max(1.0 - u3 * u, 1e-6), 0.75);
+    float th    = atan(slope);
+    float tr    = asin(sin(th) / 1.5);
+    return tan(th - tr) / 1.11803399;
+}
 
 float liquidHash(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -118,7 +146,7 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
     vec2  uvMin   = uvPad;
     vec2  uvMax   = vec2(uvScale) - uvPad;
     vec2  safeUV  = clamp(baseUV, uvMin, uvMax);
-    liquidUseMaterial(-1);
+    liquidUseMaterial(-1, 1.0);
 
     float tS         = 0.0;
     float t          = 0.0;
@@ -155,7 +183,6 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
         }
         if (bestIdx < 0 || minSd > 1.0)
             return liquidTinted(texture(bgTex, safeUV));
-        liquidUseMaterial(bestIdx);
 
         vec4  ext    = blurShapeExtents[bestIdx];
         vec2  halfSz = 0.5 * ext.zw;
@@ -169,7 +196,8 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
         float minDim = min(ext.z, ext.w);
         float refDim = 180.0 * clamp(pxScale, 0.5, 2.5);
         shapeScale   = clamp(minDim / refDim, 0.45, 1.0);
-        float effBz  = max(lqBezel * shapeScale, 1.0);
+        liquidUseMaterial(bestIdx, shapeScale);
+        float effBz  = max(lqBezel, 1.0);
 
         vec2 sgn = vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
         if (q.x > 0.0 && q.y > 0.0) {
@@ -210,7 +238,7 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
     }
 
     float strength = clamp(liquidStrength, 0.0, 1.0);
-    float bz       = max(lqBezel * shapeScale, 1.0);
+    float bz       = max(lqBezel, 1.0);
     // Flat interior / frost fast path: skip refraction and rim.
     if (strength <= 1e-4 || (tS >= bz && t > 2.2 * pxScale)) {
         vec4  c = texture(bgTex, safeUV);
@@ -224,10 +252,15 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
     float om       = 1.0 - u;
     float slope    = min((om * sqrt(om)) / sqrt(max(u * (2.0 - u), 1e-4)), 4.0);
     vec3  n        = normalize(vec3(g * slope, 1.0));
-    vec3  rd       = refract(vec3(0.0, 0.0, -1.0), n, liquidGlassEta);
-    vec2  disp     = (rd.xy / max(-rd.z, 0.30)) * (liquidThickness * shapeScale) * liquidOpticalScale * strength;
+    vec2  disp;
+    if (lqProfile > 1.5)
+        disp = -g * (lqThickness * liquidSquircleLens(u)) * strength;
+    else {
+        vec3 rd = refract(vec3(0.0, 0.0, -1.0), n, liquidGlassEta);
+        disp    = (rd.xy / max(-rd.z, 0.30)) * lqThickness * liquidOpticalScale * strength;
+    }
 
-    float disperse = clamp(liquidDispersion, 0.0, 0.5) * strength;
+    float disperse = clamp(lqDispersion, 0.0, 0.5) * strength;
     vec4  c;
     if (disperse <= 1e-3 || dot(disp, disp) < 0.25)
         c = texture(bgTex, liquidRefractedUV(baseUV, disp, dx, dy, uvMin, uvMax));

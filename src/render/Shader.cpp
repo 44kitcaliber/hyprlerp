@@ -303,6 +303,8 @@ void CShader::getUniformLocations() {
     m_uniformLocations[SHADER_LIQUID_POINTER]              = getUniform("liquidPointer");
     m_uniformLocations[SHADER_LIQUID_SHAPE_TINT]           = getUniform("liquidShapeTint");
     m_uniformLocations[SHADER_LIQUID_SHAPE_LOOK]           = getUniform("liquidShapeLook");
+    m_uniformLocations[SHADER_LIQUID_SHAPE_LENS]           = getUniform("liquidShapeLens");
+    m_uniformLocations[SHADER_LIQUID_PROFILE]              = getUniform("liquidProfile");
     m_uniformLocations[SHADER_LIQUID_UV_ORIGIN]            = getUniform("uvOrigin");
     m_uniformLocations[SHADER_LIQUID_UV_PER_TEXEL]         = getUniform("uvPerTexel");
     m_uniformLocations[SHADER_LIQUID_MASK_PADDING]         = getUniform("maskPadding");

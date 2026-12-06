@@ -36,6 +36,14 @@ float IGLBlurMaterial::blurSize(const CRenderContext& /*ctx*/, int64_t size, flo
     return blurSize(size, strength);
 }
 
+int64_t IGLBlurMaterial::blurPasses(const CRenderContext& ctx, const SBlurContext& /*context*/, int64_t passes) const {
+    return blurPasses(ctx, passes);
+}
+
+float IGLBlurMaterial::blurSize(const CRenderContext& ctx, const SBlurContext& /*context*/, int64_t size, float strength) const {
+    return blurSize(ctx, size, strength);
+}
+
 int64_t IGLBlurMaterial::blurSizeForDamage(int64_t size) const {
     return size;
 }

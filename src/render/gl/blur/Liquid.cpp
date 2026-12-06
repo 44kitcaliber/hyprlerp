@@ -450,6 +450,7 @@ namespace {
         float monitor    = 1.0F;
         float dispersion = 1.0F;
         float pixel      = 1.0F;
+        float logical    = 1.0F; // logical -> physical pixels, for set_lens/set_material lengths
     };
 
     struct SLiquidConfig {
@@ -503,8 +504,9 @@ namespace {
         };
     }
 
-    // Shader layout: tint = (r, g, b, amount), look = (saturation, rim, grain, bezel); -1 inherits.
-    void writeShapeMaterial(const SLiquidMaterial& m, float monitorScale, float* tint, float* look) {
+    // Shader layout: tint = (r, g, b, amount), look = (saturation, rim, grain, bezel),
+    // lens = (thickness, dispersion, profile, unused); -1 inherits. Lengths are physical pixels.
+    void writeShapeMaterial(const SLiquidMaterial& m, float logicalScale, float* tint, float* look, float* lens) {
         if (m.tintColor) {
             tint[0] = sc<float>(m.tintColor->r);
             tint[1] = sc<float>(m.tintColor->g);
@@ -519,7 +521,13 @@ namespace {
         if (m.grain)
             look[2] = std::clamp(*m.grain, 0.0F, 0.5F);
         if (m.bezelWidth)
-            look[3] = std::max(*m.bezelWidth * monitorScale, 1.0F);
+            look[3] = std::max(*m.bezelWidth * logicalScale, 1.0F);
+        if (m.thickness)
+            lens[0] = std::max(*m.thickness * logicalScale, 0.0F);
+        if (m.dispersion)
+            lens[1] = std::clamp(*m.dispersion, 0.0F, 0.5F);
+        if (m.profile != LIQUID_PROFILE_INHERIT)
+            lens[2] = sc<float>(m.profile);
     }
 
     SLiquidConfig applyMaterial(SLiquidConfig cfg, const SLiquidMaterial& m) {
@@ -533,8 +541,6 @@ namespace {
             cfg.rim = std::clamp(*m.rim, 0.0F, 2.0F);
         if (m.grain)
             cfg.grain = std::clamp(*m.grain, 0.0F, 0.5F);
-        if (m.bezelWidth)
-            cfg.bezelWidth = std::max(*m.bezelWidth, 0.0F);
         return cfg;
     }
 
@@ -546,6 +552,7 @@ namespace {
             .monitor    = liquidMonitorScale(mon->m_transformedSize, mon->m_scale),
             .dispersion = liquidDispersionScale(mon->m_transformedSize),
             .pixel      = liquidPixelScale(mon->m_scale),
+            .logical    = std::max(mon->m_scale, 0.1F),
         };
     }
 
@@ -553,23 +560,63 @@ namespace {
         const auto& monState = State::monitorState();
         if (!monState || monState->monitors().empty())
             return {};
-        SLiquidScales out{0.0F, 0.0F, 1.0F};
+        SLiquidScales out{0.0F, 0.0F, 1.0F, 0.0F};
         for (const auto& mon : monState->monitors()) {
             if (!mon)
                 continue;
             out.monitor    = std::max(out.monitor, liquidMonitorScale(mon->m_transformedSize, mon->m_scale));
             out.dispersion = std::max(out.dispersion, liquidDispersionScale(mon->m_transformedSize));
+            out.logical    = std::max(out.logical, mon->m_scale);
         }
-        return {out.monitor > 0.0F ? out.monitor : 1.0F, out.dispersion > 0.0F ? out.dispersion : 1.0F, 1.0F};
+        return {out.monitor > 0.0F ? out.monitor : 1.0F, out.dispersion > 0.0F ? out.dispersion : 1.0F, 1.0F, out.logical > 0.0F ? out.logical : 1.0F};
+    }
+
+    // Damage and cache padding cover the largest blur/lens any surface asked for (Render::liquidMaterialReach).
+    float damageBlurRadius(const SLiquidConfig& cfg, const SLiquidScales& scales) {
+        return std::max(cfg.blur * scales.monitor, liquidMaterialReach().blur * scales.logical);
+    }
+
+    float damageSampleRadius(const SLiquidConfig& cfg, const SLiquidScales& scales) {
+        const auto& reach = liquidMaterialReach();
+        return liquidSampleRadius(cfg.strength, std::max(cfg.thickness * scales.monitor, reach.thickness * scales.logical),
+                                  std::max(cfg.dispersion * scales.dispersion, reach.dispersion));
+    }
+
+    // One blur per surface: the surface lens, or in shapes mode the largest blur among the shapes
+    // (an inheriting shape counts as the global blur).
+    float surfaceBlurRadius(const SLiquidConfig& cfg, const SLiquidScales& scales, const SBlurContext& context) {
+        const float global = cfg.blur * scales.monitor;
+        if (!context.blurShapes.empty()) {
+            bool  any    = false;
+            float radius = 0.0F;
+            for (const auto& sh : context.blurShapes) {
+                if (sh.material.blur) {
+                    any    = true;
+                    radius = std::max(radius, *sh.material.blur * scales.logical);
+                } else
+                    radius = std::max(radius, global);
+            }
+            return any ? radius : global;
+        }
+        return context.liquidMaterial.blur ? *context.liquidMaterial.blur * scales.logical : global;
     }
 }
 
 int64_t CLiquidBlurMaterial::blurPasses(int64_t /*passes*/) const {
-    return liquidBlurPasses(readLiquidConfig().blur * maxActiveLiquidScales().monitor);
+    return liquidBlurPasses(damageBlurRadius(readLiquidConfig(), maxActiveLiquidScales()));
 }
 
 int64_t CLiquidBlurMaterial::blurPasses(const CRenderContext& ctx, int64_t /*passes*/) const {
-    return liquidBlurPasses(readLiquidConfig().blur * liquidScalesFor(ctx).monitor);
+    return liquidBlurPasses(damageBlurRadius(readLiquidConfig(), liquidScalesFor(ctx)));
+}
+
+int64_t CLiquidBlurMaterial::blurPasses(const CRenderContext& ctx, const SBlurContext& context, int64_t /*passes*/) const {
+    return liquidBlurPasses(surfaceBlurRadius(readLiquidConfig(), liquidScalesFor(ctx), context));
+}
+
+float CLiquidBlurMaterial::blurSize(const CRenderContext& ctx, const SBlurContext& context, int64_t /*size*/, float strength) const {
+    const float radius = surfaceBlurRadius(readLiquidConfig(), liquidScalesFor(ctx), context);
+    return liquidBlurSize(radius, liquidBlurPasses(radius), strength);
 }
 
 float CLiquidBlurMaterial::blurSize(int64_t /*size*/, float strength) const {
@@ -583,23 +630,19 @@ float CLiquidBlurMaterial::blurSize(const CRenderContext& ctx, int64_t /*size*/,
 }
 
 int64_t CLiquidBlurMaterial::blurSizeForDamage(int64_t /*size*/) const {
-    return liquidBlurSizeForDamage(readLiquidConfig().blur * maxActiveLiquidScales().monitor);
+    return liquidBlurSizeForDamage(damageBlurRadius(readLiquidConfig(), maxActiveLiquidScales()));
 }
 
 int64_t CLiquidBlurMaterial::blurSizeForDamage(const CRenderContext& ctx, int64_t /*size*/) const {
-    return liquidBlurSizeForDamage(readLiquidConfig().blur * liquidScalesFor(ctx).monitor);
+    return liquidBlurSizeForDamage(damageBlurRadius(readLiquidConfig(), liquidScalesFor(ctx)));
 }
 
 float CLiquidBlurMaterial::sampleRadius() const {
-    const auto cfg    = readLiquidConfig();
-    const auto scales = maxActiveLiquidScales();
-    return liquidSampleRadius(cfg.strength, cfg.thickness * scales.monitor, cfg.dispersion * scales.dispersion);
+    return damageSampleRadius(readLiquidConfig(), maxActiveLiquidScales());
 }
 
 float CLiquidBlurMaterial::sampleRadius(const CRenderContext& ctx) const {
-    const auto cfg    = readLiquidConfig();
-    const auto scales = liquidScalesFor(ctx);
-    return liquidSampleRadius(cfg.strength, cfg.thickness * scales.monitor, cfg.dispersion * scales.dispersion);
+    return damageSampleRadius(readLiquidConfig(), liquidScalesFor(ctx));
 }
 
 void CLiquidBlurMaterial::prepare(CRenderContext& ctx, const SBlurMaterialContext& context) {
@@ -617,7 +660,8 @@ void CLiquidBlurMaterial::prepare(CRenderContext& ctx, const SBlurMaterialContex
                                                  sc<float>(shapeColor.a)};
     const auto                 scales         = liquidScalesFor(ctx);
     const float                sizeScale      = liquidSizeScale(context.blurContext.liquidBox, scales.pixel);
-    const float                effBezel       = std::max(cfg.bezelWidth * sizeScale * scales.monitor, 1.0F);
+    const auto&                material       = context.blurContext.liquidMaterial;
+    const float effBezel = std::max(material.bezelWidth ? *material.bezelWidth * scales.logical : cfg.bezelWidth * sizeScale * scales.monitor, 1.0F);
     const float                maxDistance    = liquidMaxDistance(effBezel);
 
     buildLiquidSdfMask(m_impl, *context.blurContext.liquidMaskCache, context.blurContext.liquidSurfaceTex, context.blurContext.liquidBox, maxDistance, alphaThreshold,
@@ -629,13 +673,8 @@ void CLiquidBlurMaterial::bindFinish(CRenderContext& ctx, WP<CShader> shader, co
 }
 
 void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context, int sdfTexUnit) const {
-    const auto cfg = applyMaterial(readLiquidConfig(), context.blurContext.liquidMaterial);
-    shader->setUniformFloat(SHADER_LIQUID_TINT, cfg.tint);
-    shader->setUniformFloat3(SHADER_LIQUID_TINT_COLOR, sc<float>(cfg.tintColor.r), sc<float>(cfg.tintColor.g), sc<float>(cfg.tintColor.b));
-    shader->setUniformFloat(SHADER_LIQUID_SATURATION, cfg.saturation);
-    shader->setUniformFloat(SHADER_LIQUID_DARK, cfg.dark);
-
-    const float effStrength = cfg.strength * std::clamp(context.strength, 0.0F, 1.0F);
+    const auto  base        = readLiquidConfig();
+    const float effStrength = base.strength * std::clamp(context.strength, 0.0F, 1.0F);
     const auto& cache       = context.blurContext.liquidMaskCache;
     const auto  sdfTex =
         (context.blurContext.liquid && effStrength > 0.0F && cache && cache->valid && cache->finalFB && cache->finalFB->isAllocated()) ? cache->finalFB->getTexture() : nullptr;
@@ -643,6 +682,16 @@ void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shad
     const bool hasSdf    = sdfTex && sdfTex->ok();
     const bool hasShapes = !hasSdf && !context.blurContext.blurShapes.empty();
     const bool hasShape  = !hasSdf && !hasShapes && effStrength > 0.0F && context.blurContext.shape && context.blurContext.shape->box.width > 0 && context.blurContext.shape->box.height > 0;
+
+    // In shapes mode every shape carries its own material; the surface-level one only covers the whole surface.
+    static const SLiquidMaterial NO_MATERIAL;
+    const auto&                  surfaceMaterial = hasShapes ? NO_MATERIAL : context.blurContext.liquidMaterial;
+    const auto                   cfg             = applyMaterial(base, surfaceMaterial);
+    shader->setUniformFloat(SHADER_LIQUID_TINT, cfg.tint);
+    shader->setUniformFloat3(SHADER_LIQUID_TINT_COLOR, sc<float>(cfg.tintColor.r), sc<float>(cfg.tintColor.g), sc<float>(cfg.tintColor.b));
+    shader->setUniformFloat(SHADER_LIQUID_SATURATION, cfg.saturation);
+    shader->setUniformFloat(SHADER_LIQUID_DARK, cfg.dark);
+    shader->setUniformFloat(SHADER_LIQUID_PROFILE, sc<float>(surfaceMaterial.profile));
 
     if (!hasSdf && !hasShapes && !hasShape) {
         shader->setUniformInt(SHADER_BLUR_SHAPE_COUNT, 0);
@@ -676,7 +725,8 @@ void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shad
         std::vector<float> params(MAX_BLUR_SHAPES * 2, 0.F);
         std::vector<float> tints(MAX_BLUR_SHAPES * 4, -1.F);
         std::vector<float> looks(MAX_BLUR_SHAPES * 4, -1.F);
-        const float        monitorScale = liquidScalesFor(ctx).monitor;
+        std::vector<float> lenses(MAX_BLUR_SHAPES * 4, -1.F);
+        const float        logicalScale = liquidScalesFor(ctx).logical;
         double             minX = shapes[0].box.x;
         double             minY = shapes[0].box.y;
         double             maxX = shapes[0].box.x + shapes[0].box.width;
@@ -689,7 +739,7 @@ void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shad
             extents[i * 4 + 3] = sc<float>(sh.box.height);
             params[i * 2 + 0]  = std::max(sh.radius, 0.F);
             params[i * 2 + 1]  = std::clamp(sh.alpha, 0.F, 1.F);
-            writeShapeMaterial(sh.material, monitorScale, &tints[i * 4], &looks[i * 4]);
+            writeShapeMaterial(sh.material, logicalScale, &tints[i * 4], &looks[i * 4], &lenses[i * 4]);
             minX               = std::min(minX, sh.box.x);
             minY               = std::min(minY, sh.box.y);
             maxX               = std::max(maxX, sh.box.x + sh.box.width);
@@ -700,6 +750,7 @@ void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shad
         shader->setUniform2fv(SHADER_BLUR_SHAPE_PARAMS, sc<GLsizei>(MAX_BLUR_SHAPES), params);
         shader->setUniform4fv(SHADER_LIQUID_SHAPE_TINT, sc<GLsizei>(MAX_BLUR_SHAPES), tints);
         shader->setUniform4fv(SHADER_LIQUID_SHAPE_LOOK, sc<GLsizei>(MAX_BLUR_SHAPES), looks);
+        shader->setUniform4fv(SHADER_LIQUID_SHAPE_LENS, sc<GLsizei>(MAX_BLUR_SHAPES), lenses);
         shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_EXTENT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat(SHADER_LIQUID_SHAPE_RADIUS, 0.0F);
@@ -719,9 +770,11 @@ void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shad
     const auto  scales    = liquidScalesFor(ctx);
     // Multi-shape mode scales bezel/thickness per winning shape in liquidEffect.glsl.
     const float sizeScale = hasShapes ? 1.0F : liquidSizeScale(sizeBox, scales.pixel);
-    shader->setUniformFloat(SHADER_LIQUID_BEZEL, std::max(cfg.bezelWidth * sizeScale * scales.monitor, 1.0F));
-    shader->setUniformFloat(SHADER_LIQUID_THICKNESS, std::max(cfg.thickness * sizeScale * scales.monitor, 0.0F));
-    shader->setUniformFloat(SHADER_LIQUID_DISPERSION, std::clamp(cfg.dispersion * scales.dispersion, 0.0F, 0.5F));
+    // Surface lengths from set_material/set_lens are logical pixels, used as given.
+    const auto& sm = surfaceMaterial;
+    shader->setUniformFloat(SHADER_LIQUID_BEZEL, std::max(sm.bezelWidth ? *sm.bezelWidth * scales.logical : cfg.bezelWidth * sizeScale * scales.monitor, 1.0F));
+    shader->setUniformFloat(SHADER_LIQUID_THICKNESS, std::max(sm.thickness ? *sm.thickness * scales.logical : cfg.thickness * sizeScale * scales.monitor, 0.0F));
+    shader->setUniformFloat(SHADER_LIQUID_DISPERSION, std::clamp(sm.dispersion ? *sm.dispersion : cfg.dispersion * scales.dispersion, 0.0F, 0.5F));
     shader->setUniformFloat(SHADER_LIQUID_PX_SCALE, scales.pixel);
     shader->setUniformFloat(SHADER_LIQUID_RIM, cfg.rim);
     shader->setUniformFloat(SHADER_LIQUID_SPLAY, cfg.splay);

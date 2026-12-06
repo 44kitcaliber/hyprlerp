@@ -49,6 +49,16 @@ Render::SLiquidMaterial decodeMaterial(wl_fixed_t tint, uint32_t tintColor, wl_f
     return m;
 }
 
+bool decodeLens(Render::SLiquidMaterial& m, wl_fixed_t blur, wl_fixed_t thickness, wl_fixed_t dispersion, uint32_t profile) {
+    if (profile > LERP_BLUR_SURFACE_V1_PROFILE_SQUIRCLE)
+        return false;
+    m.blur       = optionalFixed(blur, 256.F);
+    m.thickness  = optionalFixed(thickness, 256.F);
+    m.dispersion = optionalFixed(dispersion, 0.5F);
+    m.profile    = sc<Render::eLiquidProfile>(profile);
+    return true;
+}
+
 static bool decodeMode(lerpBlurSurfaceV1Mode m, Render::eBlurMode& outMode) {
     switch (m) {
         case LERP_BLUR_SURFACE_V1_MODE_NORMAL: outMode = Render::eBlurMode::BLUR_MODE_NORMAL; return true;
@@ -160,8 +170,26 @@ void CLerpBlurSurface::setResource(SP<CLerpBlurSurfaceV1> resource) {
             m_resource->error(LERP_BLUR_SURFACE_V1_ERROR_SURFACE_DESTROYED, "set_material called for destroyed wl_surface");
             return;
         }
-        m_pendingMaterial = decodeMaterial(tint, tintColor, saturation, rim, grain, bezel);
-        m_pendingDirty    = true;
+        const auto M                 = decodeMaterial(tint, tintColor, saturation, rim, grain, bezel);
+        m_pendingMaterial.tint       = M.tint;
+        m_pendingMaterial.tintColor  = M.tintColor;
+        m_pendingMaterial.saturation = M.saturation;
+        m_pendingMaterial.rim        = M.rim;
+        m_pendingMaterial.grain      = M.grain;
+        m_pendingMaterial.bezelWidth = M.bezelWidth;
+        m_pendingDirty               = true;
+    });
+
+    m_resource->setSetLens([this](CLerpBlurSurfaceV1*, wl_fixed_t blur, wl_fixed_t thickness, wl_fixed_t dispersion, uint32_t profile) {
+        if UNLIKELY (!m_surface) {
+            m_resource->error(LERP_BLUR_SURFACE_V1_ERROR_SURFACE_DESTROYED, "set_lens called for destroyed wl_surface");
+            return;
+        }
+        if (!decodeLens(m_pendingMaterial, blur, thickness, dispersion, profile)) {
+            m_resource->error(LERP_BLUR_SURFACE_V1_ERROR_INVALID_PROFILE, "unknown refraction profile");
+            return;
+        }
+        m_pendingDirty = true;
     });
 
     m_listeners.surfaceCommitted = m_surface->m_events.commit.listen([this] { applyCommitted(); });
@@ -211,6 +239,17 @@ void CLerpBlurSurface::applyCommitted() {
     bd.shapes   = std::move(nextShapes);
     bd.commitRev++;
 
+    Render::SLiquidMaterialReach reach;
+    if (!bd.disabled) {
+        liquidAddReach(reach, bd.material);
+        for (const auto& sh : bd.shapes)
+            liquidAddReach(reach, sh.material);
+    }
+    if (reach != m_reach) {
+        m_reach = reach;
+        PROTO::lerpBlur->updateReach();
+    }
+
     if (m_pendingMode == Render::eBlurMode::BLUR_MODE_LIQUID_KEY && !bd.disabled) {
         if (!bd.liquidMaskCache)
             bd.liquidMaskCache = makeShared<Render::SLiquidMaskCache>();
@@ -250,6 +289,10 @@ void CLerpBlurSurface::destroy() {
     m_pendingShapes.clear();
     m_pendingMaterial = {};
     m_pendingDirty    = true;
+    if (m_reach != Render::SLiquidMaterialReach{}) {
+        m_reach = {};
+        PROTO::lerpBlur->updateReach();
+    }
     if (!m_surface)
         PROTO::lerpBlur->destroyBlur(this);
 }
@@ -273,6 +316,17 @@ void CLerpBlurProtocol::destroyManager(CLerpBlurManagerV1* manager) {
 
 void CLerpBlurProtocol::destroyBlur(CLerpBlurSurface* blur) {
     std::erase_if(m_blurs, [&](const auto& entry) { return entry.second.get() == blur; });
+    updateReach();
+}
+
+void CLerpBlurProtocol::updateReach() {
+    Render::SLiquidMaterialReach reach;
+    for (const auto& [surface, blur] : m_blurs) {
+        reach.blur       = std::max(reach.blur, blur->m_reach.blur);
+        reach.thickness  = std::max(reach.thickness, blur->m_reach.thickness);
+        reach.dispersion = std::max(reach.dispersion, blur->m_reach.dispersion);
+    }
+    Render::liquidMaterialReach() = reach;
 }
 
 void CLerpBlurProtocol::getBlur(CLerpBlurManagerV1* manager, uint32_t id, SP<CWLSurfaceResource> surface) {
