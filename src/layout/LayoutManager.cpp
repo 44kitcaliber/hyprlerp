@@ -50,6 +50,8 @@ void CLayoutManager::changeFloatingMode(SP<ITarget> target) {
         .data  = std::format("{:x},{}", rc<uintptr_t>(target->window().get()), sc<int>(target->floating())),
     });
     Event::bus()->m_events.window.floating.emit(target->window());
+    if (const auto WINDOW = target->window())
+        WINDOW->refreshPlacement();
 }
 
 void CLayoutManager::beginDragTarget(SP<ITarget> target, eMouseBindMode mode, std::optional<eRectCorner> forcedEdge, bool exclusiveDeviceGrab) {
@@ -91,6 +93,10 @@ void CLayoutManager::setTargetGeom(const CBox& box, SP<ITarget> target) {
 bool CLayoutManager::setClientGeom(const CBox& box, SP<ITarget> target) {
     if (!target || !target->floating() || !target->space())
         return false;
+
+    // a client-chosen geometry is not a compositor placement
+    if (const auto WINDOW = target->window())
+        WINDOW->setPlacement(Desktop::View::WINDOW_PLACEMENT_NONE);
 
     setTargetGeom(box, target);
     return true;

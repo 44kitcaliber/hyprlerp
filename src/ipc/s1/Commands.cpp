@@ -522,6 +522,7 @@ std::string CCommandFormatter::getWindowData(PHLWINDOW w, eHyprCtlOutputFormat f
     "contentType": "{}",
     "tearingHint": {},
     "appMenu": {},
+    "placement": "{}",
     "stableId": "{:x}"
 }},)#",
             rc<uintptr_t>(w.get()), (w->mapped() ? "true" : "false"), (w->isHidden() ? "true" : "false"), (w->isMinimized() ? "true" : "false"), (VISIBLE ? "true" : "false"),
@@ -552,6 +553,7 @@ std::string CCommandFormatter::getWindowData(PHLWINDOW w, eHyprCtlOutputFormat f
             escapeJSONStrings(METADATA.description.value_or("")),
             escapeJSONStrings(NContentType::toString(w->getContentType())), ((w->m_hints & Desktop::View::WINDOW_HINT_TEAR) ? "true" : "false"),
             getAppMenuData(w, format),
+            Desktop::View::placementName(w->placement()),
             w->metadata().stableID());
     } else {
         return std::format(
@@ -563,7 +565,7 @@ std::string CCommandFormatter::getWindowData(PHLWINDOW w, eHyprCtlOutputFormat f
             "{}\n\tfullscreen: {}\n\tfullscreenClient: {}\n\tfullscreenHandler: {}\n\tallowedOverFullscreen: {}\n\tgrouped: {}\n\ttags: {}\n\tswallowing: {:x}\n\tfocusHistoryID: "
             "{}\n\tinhibitingIdle: "
             "{}\n\txdgTag: "
-            "{}\n\txdgDescription: {}\n\tcontentType: {}\n\ttearingHint: {}\n\tappMenu: {}\n\tstableID: {:x}\n\n",
+            "{}\n\txdgDescription: {}\n\tcontentType: {}\n\ttearingHint: {}\n\tappMenu: {}\n\tplacement: {}\n\tstableID: {:x}\n\n",
             rc<uintptr_t>(w.get()),
             w->metadata().title(),
             sc<int>(w->mapped()),
@@ -602,6 +604,7 @@ std::string CCommandFormatter::getWindowData(PHLWINDOW w, eHyprCtlOutputFormat f
             NContentType::toString(w->getContentType()),
             sc<int>(sc<bool>(w->m_hints & Desktop::View::WINDOW_HINT_TEAR)),
             getAppMenuData(w, format),
+            Desktop::View::placementName(w->placement()),
             w->metadata().stableID());
     }
 }

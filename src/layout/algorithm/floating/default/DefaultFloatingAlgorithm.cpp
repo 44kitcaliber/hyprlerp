@@ -626,7 +626,13 @@ void CDefaultFloatingAlgorithm::removeTarget(SP<ITarget> target) {
         setPreviewGoal(std::nullopt, nullptr);
 }
 
+static void clearPlacement(const SP<ITarget>& target) {
+    if (const auto WINDOW = target ? target->window() : nullptr)
+        WINDOW->setPlacement(Desktop::View::WINDOW_PLACEMENT_NONE);
+}
+
 void CDefaultFloatingAlgorithm::resizeTarget(const Vector2D& Δ, SP<ITarget> target, eRectCorner corner) {
+    clearPlacement(target);
     auto pos = target->position();
     pos.w += Δ.x;
     pos.h += Δ.y;
@@ -640,6 +646,7 @@ void CDefaultFloatingAlgorithm::resizeTarget(const Vector2D& Δ, SP<ITarget> tar
 }
 
 void CDefaultFloatingAlgorithm::moveTarget(const Vector2D& Δ, SP<ITarget> target) {
+    clearPlacement(target);
     auto pos = target->position();
     pos.translate(Δ);
     setPositionGlobal(target, pos);
@@ -651,6 +658,8 @@ void CDefaultFloatingAlgorithm::moveTarget(const Vector2D& Δ, SP<ITarget> targe
 }
 
 void CDefaultFloatingAlgorithm::swapTargets(SP<ITarget> a, SP<ITarget> b) {
+    clearPlacement(a);
+    clearPlacement(b);
     auto posABackup = a->position();
     setPositionGlobal(a, b->position());
     setPositionGlobal(b, posABackup);
@@ -660,6 +669,7 @@ void CDefaultFloatingAlgorithm::swapTargets(SP<ITarget> a, SP<ITarget> b) {
 }
 
 void CDefaultFloatingAlgorithm::moveTargetInDirection(SP<ITarget> t, Math::eDirection dir, bool silent) {
+    clearPlacement(t);
     auto       pos  = t->position();
     auto       work = m_parent->space()->workArea(true);
 
@@ -738,6 +748,7 @@ void CDefaultFloatingAlgorithm::recalculate(eRecalculateReason reason) {
                 continue;
             }
             m_tiledTargets.erase(IT);
+            clearPlacement(TARGET);
         }
 
         const auto DATA = m_datas.find(TARGET);
@@ -928,6 +939,8 @@ void CDefaultFloatingAlgorithm::dragBegan(SP<ITarget> target, const Vector2D& po
     if (!target)
         return;
 
+    clearPlacement(target);
+
     if (const auto IT = m_tiledTargets.find(target); IT != m_tiledTargets.end()) {
         const SEdgeTileData RECORD = IT->second;
         m_tiledTargets.erase(IT);
@@ -976,6 +989,7 @@ void CDefaultFloatingAlgorithm::dragEnded(SP<ITarget> target, const Vector2D& po
     initAreaIfUnset();
     setTargetGeom(*ZONE.box, target);
     target->window()->backend().setTiledEdges(ZONE.tiledEdges);
+    target->window()->setPlacement(Desktop::View::placementFromTiledEdges(ZONE.tiledEdges));
 
     const CBox TILED_BOX = target->position();
     const CBox AREA      = m_parent->space()->workArea(true);

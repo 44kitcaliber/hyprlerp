@@ -1117,7 +1117,50 @@ void CWindow::setSuspended(bool suspend) {
 }
 
 bool CWindow::clampWindowSize(const std::optional<Vector2D> minSize, const std::optional<Vector2D> maxSize) {
-    return m_target->clampWindowSize(minSize, maxSize);
+    const bool CHANGED = m_target->clampWindowSize(minSize, maxSize);
+    // the client's size hints moved the window off its snap box
+    if (CHANGED)
+        setPlacement(WINDOW_PLACEMENT_NONE);
+    return CHANGED;
+}
+
+void CWindow::setPlacement(eWindowPlacement placement) {
+    if (placement == WINDOW_PLACEMENT_TILED || placement == WINDOW_PLACEMENT_MAXIMIZED || placement == WINDOW_PLACEMENT_FULLSCREEN)
+        return; // derived, never stored
+
+    if (m_placement == placement)
+        return;
+
+    m_placement = placement;
+    refreshPlacement();
+}
+
+eWindowPlacement CWindow::placement() const {
+    if (!m_isMapped)
+        return WINDOW_PLACEMENT_NONE;
+
+    if (Fullscreen::controller()) {
+        const auto MODE = Fullscreen::controller()->getFullscreenModes(m_self.lock()).internal;
+        if (MODE == Fullscreen::FSMODE_FULLSCREEN)
+            return WINDOW_PLACEMENT_FULLSCREEN;
+        if (MODE == Fullscreen::FSMODE_MAXIMIZED)
+            return WINDOW_PLACEMENT_MAXIMIZED;
+    }
+
+    if (!isFloating())
+        return WINDOW_PLACEMENT_TILED;
+
+    return m_placement;
+}
+
+void CWindow::refreshPlacement() {
+    const auto CURRENT = placement();
+    if (CURRENT == m_reportedPlacement)
+        return;
+
+    m_reportedPlacement = CURRENT;
+    if (IPC::Socket2::sock())
+        IPC::Socket2::sock()->postEvent({.event = "windowplacement", .data = std::format("{:x},{}", rc<uintptr_t>(this), placementName(CURRENT))});
 }
 
 MONITORID CWindow::monitorID() {
@@ -1952,6 +1995,7 @@ void CWindow::mapWindow() {
     // emit the hook event here after basic stuff has been initialized
     // It must emit before FS operations so that window has decorations data
     Event::bus()->m_events.window.open.emit(m_self.lock());
+    refreshPlacement();
 
     if (Fullscreen::controller()->hasFullscreen(m_workspace) && !requestedInternalFSMode.has_value() && !requestedClientFSMode.has_value() && !m_target->floating()) {
         if (*PNEWTAKESOVERFS == 0)
@@ -2143,7 +2187,9 @@ void CWindow::unmapWindow() {
     g_pHyprRenderer->damageWindow(m_self.lock());
 
     // do this after onWindowRemoved because otherwise it'll think the window is invalid
-    m_isMapped = false;
+    m_isMapped  = false;
+    m_placement = WINDOW_PLACEMENT_NONE;
+    refreshPlacement();
 
     // refocus on a new window if needed
     if (wasLastWindow) {

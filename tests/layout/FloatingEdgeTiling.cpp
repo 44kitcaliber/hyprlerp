@@ -704,6 +704,66 @@ TEST_F(FloatingEdgeTilingUnit, DragLifecycleAndBookkeeping) {
     EXPECT_EQ(T->position(), EXTERNALLY_CHANGED);
 }
 
+TEST_F(FloatingEdgeTilingUnit, PlacementFollowsCompositorActions) {
+    auto       w = makeWindow({300, 200, 500, 400});
+    const auto T = w->layoutTarget();
+    EXPECT_EQ(w->placement(), WINDOW_PLACEMENT_NONE);
+
+    // Snaps report their zone.
+    tileTargetAt(T, {2, 540});
+    EXPECT_EQ(w->placement(), WINDOW_PLACEMENT_LEFT_HALF);
+    tileTargetAt(T, {1918, 1079});
+    EXPECT_EQ(w->placement(), WINDOW_PLACEMENT_BOTTOM_RIGHT_QUARTER);
+    tileTargetAt(T, {2, 0});
+    EXPECT_EQ(w->placement(), WINDOW_PLACEMENT_TOP_LEFT_QUARTER);
+
+    // A drag that ends away from the edges, a keyboard move, a resize or a client geometry request clears it.
+    tileTargetAt(T, {960, 540});
+    EXPECT_EQ(w->placement(), WINDOW_PLACEMENT_NONE);
+    tileTargetAt(T, {2, 540});
+    m_floating->moveTarget({10, 0}, T);
+    EXPECT_EQ(w->placement(), WINDOW_PLACEMENT_NONE);
+    tileTargetAt(T, {2, 540});
+    m_floating->resizeTarget({-20, 0}, T, CORNER_BOTTOMRIGHT);
+    EXPECT_EQ(w->placement(), WINDOW_PLACEMENT_NONE);
+    tileTargetAt(T, {2, 540});
+    m_floating->moveTargetInDirection(T, Math::DIRECTION_RIGHT, false);
+    EXPECT_EQ(w->placement(), WINDOW_PLACEMENT_NONE);
+
+    // Maximize and fullscreen win over the stored snap; leaving them restores it.
+    tileTargetAt(T, {1918, 540});
+    Fullscreen::controller()->setFullscreenMode(w, FSMODE_MAXIMIZED);
+    EXPECT_EQ(w->placement(), WINDOW_PLACEMENT_MAXIMIZED);
+    Fullscreen::controller()->setFullscreenMode(w, FSMODE_FULLSCREEN);
+    EXPECT_EQ(w->placement(), WINDOW_PLACEMENT_FULLSCREEN);
+    Fullscreen::controller()->setFullscreenMode(w, FSMODE_NONE);
+    EXPECT_EQ(w->placement(), WINDOW_PLACEMENT_RIGHT_HALF);
+
+    // Derived kinds cannot be stored.
+    w->setPlacement(WINDOW_PLACEMENT_MAXIMIZED);
+    EXPECT_EQ(w->placement(), WINDOW_PLACEMENT_RIGHT_HALF);
+
+    // Non-floating windows are tiled; unmapped windows have no placement.
+    auto tiled = makeWindow({0, 0, 800, 600}, false);
+    EXPECT_EQ(tiled->placement(), WINDOW_PLACEMENT_TILED);
+    tiled->m_isMapped = false;
+    EXPECT_EQ(tiled->placement(), WINDOW_PLACEMENT_NONE);
+}
+
+TEST(WindowPlacementNames, EdgesAndNames) {
+    EXPECT_EQ(placementFromTiledEdges(TILED_EDGE_LEFT | TILED_EDGE_TOP | TILED_EDGE_BOTTOM), WINDOW_PLACEMENT_LEFT_HALF);
+    EXPECT_EQ(placementFromTiledEdges(TILED_EDGE_RIGHT | TILED_EDGE_TOP | TILED_EDGE_BOTTOM), WINDOW_PLACEMENT_RIGHT_HALF);
+    EXPECT_EQ(placementFromTiledEdges(TILED_EDGE_LEFT | TILED_EDGE_TOP), WINDOW_PLACEMENT_TOP_LEFT_QUARTER);
+    EXPECT_EQ(placementFromTiledEdges(TILED_EDGE_RIGHT | TILED_EDGE_BOTTOM), WINDOW_PLACEMENT_BOTTOM_RIGHT_QUARTER);
+    EXPECT_EQ(placementFromTiledEdges(TILED_EDGE_ALL), WINDOW_PLACEMENT_NONE);
+    EXPECT_EQ(placementFromTiledEdges(TILED_EDGE_NONE), WINDOW_PLACEMENT_NONE);
+    EXPECT_EQ(placementName(WINDOW_PLACEMENT_NONE), "");
+    EXPECT_EQ(placementName(WINDOW_PLACEMENT_LEFT_HALF), "left-half");
+    EXPECT_EQ(placementName(WINDOW_PLACEMENT_BOTTOM_LEFT_QUARTER), "bottom-left-quarter");
+    EXPECT_EQ(placementName(WINDOW_PLACEMENT_TILED), "tiled");
+    EXPECT_EQ(placementName(WINDOW_PLACEMENT_FULLSCREEN), "fullscreen");
+}
+
 TEST_F(FloatingEdgeTilingUnit, RemoveTargetDropsTileRecord) {
     auto       w = makeWindow({400, 300, 500, 400});
     const auto T = w->layoutTarget();
