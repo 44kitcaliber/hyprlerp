@@ -54,6 +54,8 @@ using namespace Hyprutils::String;
 #include "../../helpers/SystemInfo.hpp"
 #include "../../helpers/string/StringUtils.hpp"
 #include "../../desktop/view/LayerSurface.hpp"
+#include "../../desktop/view/WLSurface.hpp"
+#include "../../render/blur/LiquidMaterial.hpp"
 #include "../../desktop/view/Group.hpp"
 #include "../../desktop/rule/Engine.hpp"
 #include "../../desktop/history/WindowHistoryTracker.hpp"
@@ -2122,6 +2124,43 @@ static std::string lerpLiquidStatsRequest(eHyprCtlOutputFormat format, std::stri
     return std::format("mask_builds={}\nkawase_hits={}\nkawase_misses={}\nblur_mask=1\nblur_v1=1\n", builds, kawase.hits, kawase.misses);
 }
 
+// lerp-blur-surfaces: what lerp-blur-v1 clients last committed per layer surface (mode, strength,
+// shapes with their per-shape material and lens). Unset material fields print as "-".
+static std::string lerpBlurSurfacesRequest(eHyprCtlOutputFormat format, std::string args) {
+    const auto opt = [](const std::optional<float>& v) { return v ? std::format("{:.3f}", *v) : std::string("-"); };
+    const auto mat = [&](const Render::SLiquidMaterial& m) {
+        return std::format("tint={} color={} sat={} rim={} grain={} bezel={} blur={} thick={} disp={} profile={}", opt(m.tint),
+                           m.tintColor ? std::format("{:x}", m.tintColor->getAsHex()) : std::string("-"), opt(m.saturation), opt(m.rim), opt(m.grain),
+                           opt(m.bezelWidth), opt(m.blur), opt(m.thickness), opt(m.dispersion), sc<int>(m.profile));
+    };
+    std::string out;
+    for (auto const& mon : State::monitorState()->monitors()) {
+        for (auto const& level : mon->m_layerSurfaceLayers) {
+            for (auto const& layer : level) {
+                if (!layer || !layer->mapped() || !layer->wlSurface() || !layer->wlSurface()->resource())
+                    continue;
+                layer->wlSurface()->resource()->breadthfirst(
+                    [&](SP<CWLSurfaceResource> s, const Vector2D& offset, void*) {
+                        const auto hl = Desktop::View::CWLSurface::fromResource(s);
+                        if (!hl || !hl->m_backdrop.active)
+                            return;
+                        const auto& bd = hl->m_backdrop;
+                        out += std::format("{} {} surface 0x{:x} mode={} disabled={} strength={:.3f} rev={} shapes={}\n  surface: {}\n", mon->m_name,
+                                           layer->m_namespace, rc<uintptr_t>(s.get()), sc<int>(bd.mode), bd.disabled, bd.strength, bd.commitRev,
+                                           bd.shapes.size(), mat(bd.material));
+                        for (const auto& sh : bd.shapes)
+                            out += std::format("  shape {:.1f},{:.1f} {:.1f}x{:.1f} r={:.1f} a={:.3f} {}\n", sh.box.x, sh.box.y, sh.box.width, sh.box.height,
+                                               sh.radius, sh.alpha, mat(sh.material));
+                    },
+                    nullptr);
+            }
+        }
+    }
+    const auto& reach = Render::liquidMaterialReach();
+    out += std::format("reach blur={:.3f} thickness={:.3f} dispersion={:.3f}\n", reach.blur, reach.thickness, reach.dispersion);
+    return out;
+}
+
 template <typename F>
 static SCommand legacyCommand(std::string name, eCommandMatch match, F handler) {
     return SCommand{
@@ -2159,6 +2198,7 @@ void IPC::Socket1::registerBuiltinCommands(CSocket1& socket) {
     socket.registerCommand(legacyCommand("status", COMMAND_MATCH_EXACT, statusRequest));
     socket.registerCommand(legacyCommand("deprecated-config", COMMAND_MATCH_EXACT, deprecatedConfigRequest));
     socket.registerCommand(legacyCommand("lerp-liquid-stats", COMMAND_MATCH_EXACT, lerpLiquidStatsRequest));
+    socket.registerCommand(legacyCommand("lerp-blur-surfaces", COMMAND_MATCH_EXACT, lerpBlurSurfacesRequest));
 
     socket.registerCommand(legacyCommand("reloadshaders", COMMAND_MATCH_PREFIX, reloadShaders));
     socket.registerCommand(legacyCommand("monitors", COMMAND_MATCH_PREFIX, monitorsRequest));
