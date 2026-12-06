@@ -50,6 +50,7 @@
 #include "../state/MonitorState.hpp"
 #include "../state/WorkspaceState.hpp"
 #include "macros.hpp"
+#include "decorations/DecorationPositioner.hpp"
 #include "pass/TexPassElement.hpp"
 #include "pass/ClearPassElement.hpp"
 #include "pass/RectPassElement.hpp"
@@ -896,10 +897,38 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
         const bool  WIN_NO_BLUR    = pWindow->m_ruleApplicator->noBlur().valueOrDefault() || pWindow->m_ruleApplicator->RGBX().valueOrDefault();
         const bool  WIN_CAN_BLUR   = !standalone && !ctx.m_renderingSnapshot && !TRANSFORMEDWINDOW && *PBLUR && !WIN_NO_BLUR;
 
+        CBox windowRoundBox = {renderdata.pos.x - pMonitor->m_position.x, renderdata.pos.y - pMonitor->m_position.y, renderdata.w, renderdata.h};
+        bool hasFrameDeco   = false;
+        if (renderdata.decorate && !renderdata.dontRound && renderdata.rounding > 0) {
+            const CBox mainBox = pWindow->getWindowMainSurfaceBox();
+            double     extL = 0, extT = 0, extR = 0, extB = 0;
+            for (auto const& wd : pWindow->presentation().decorations()) {
+                if (wd->getDecorationType() == DECORATION_BORDER)
+                    continue;
+                if (!(wd->getDecorationFlags() & DECORATION_PART_OF_MAIN_WINDOW))
+                    continue;
+                const auto dbox = g_pDecorationPositioner->getWindowDecorationBox(wd.get());
+                if (dbox.w <= 0 || dbox.h <= 0)
+                    continue;
+                extL = std::max(extL, mainBox.x - dbox.x);
+                extT = std::max(extT, mainBox.y - dbox.y);
+                extR = std::max(extR, (dbox.x + dbox.w) - (mainBox.x + mainBox.w));
+                extB = std::max(extB, (dbox.y + dbox.h) - (mainBox.y + mainBox.h));
+            }
+            if (extL > 0 || extT > 0 || extR > 0 || extB > 0) {
+                windowRoundBox.x -= extL;
+                windowRoundBox.y -= extT;
+                windowRoundBox.w += extL + extR;
+                windowRoundBox.h += extT + extB;
+                hasFrameDeco = true;
+            }
+        }
+        windowRoundBox.scale(pMonitor->m_scale).round();
+
         renderdata.surfaceCounter = 0;
         pWindow->wlSurface()->resource()->breadthfirst(
-            [this, &ctx, &renderdata, &pWindow, &CROP, &GEOM, OFFSET_FALLBACK, WIN_BLUR_VAR, WIN_BLUR_MASK, WIN_CAN_BLUR](SP<CWLSurfaceResource> s, const Vector2D& offset,
-                                                                                                                           void* data) {
+            [this, &ctx, &renderdata, &pWindow, &CROP, &GEOM, OFFSET_FALLBACK, WIN_BLUR_VAR, WIN_BLUR_MASK, WIN_CAN_BLUR, windowRoundBox, hasFrameDeco](
+                SP<CWLSurfaceResource> s, const Vector2D& offset, void* data) {
                 if (!s->m_current.texture)
                     return;
 
@@ -944,11 +973,8 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
                 } else
                     elemData.localPos = offset;
 
-                if (!elemData.mainSurface && !elemData.dontRound && elemData.rounding > 0) {
-                    CBox parentBox = {renderdata.pos.x - elemData.pMonitor->m_position.x, renderdata.pos.y - elemData.pMonitor->m_position.y, renderdata.w, renderdata.h};
-                    parentBox.scale(elemData.pMonitor->m_scale).round();
-                    elemData.roundingBox = parentBox;
-                }
+                if ((hasFrameDeco || !elemData.mainSurface) && !elemData.dontRound && elemData.rounding > 0)
+                    elemData.roundingBox = windowRoundBox;
 
                 addPassElement(ctx, makeUnique<CSurfacePassElement>(elemData));
                 renderdata.surfaceCounter++;
@@ -978,8 +1004,10 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
                 pWindow->effects().amendTransformedRenderData(ctx, transformedBox, &windowMotionBlur, presentation);
             }
 
-            CBox blurBox = {renderdata.pos.x - pMonitor->m_position.x, renderdata.pos.y - pMonitor->m_position.y, renderdata.w, renderdata.h};
-            blurBox.scale(pMonitor->m_scale).round();
+            CBox blurBox = hasFrameDeco ? windowRoundBox :
+                                          CBox{renderdata.pos.x - pMonitor->m_position.x, renderdata.pos.y - pMonitor->m_position.y, renderdata.w, renderdata.h}
+                                              .scale(pMonitor->m_scale)
+                                              .round();
 
             addPassElement(ctx,
                            makeUnique<CTransformedWindowPassElement>(CTransformedWindowPassElement::SData{
