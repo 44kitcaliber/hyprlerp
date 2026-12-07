@@ -20,6 +20,10 @@ namespace Desktop {
         void                          setGroupsLocked(bool locked);
         void                          raise(PHLWINDOW w);
         void                          lower(PHLWINDOW w);
+        // Drop floating windows that were promoted above a true-fullscreen window back below it.
+        // Skips pinned windows, members of the fullscreen window's group and windows owned by it
+        // (transient chain or same client PID). Returns how many windows were demoted.
+        size_t                        reclaimFullscreen(PHLWINDOW fsWindow);
         void                          clear();
 
         static bool                   tiledAboveFloating(const std::vector<PHLWINDOW>& windows, const PHLWORKSPACE& ws);

@@ -167,6 +167,7 @@ void CInputManager::onMouseMoved(IPointer::SMotionEvent e) {
         return;
 
     mouseMoveUnified(e.timeMs, false, e.mouse);
+    m_edgeReveal.onPointerMotion(DELTA);
 
     m_lastCursorMovement.reset();
 
@@ -186,6 +187,7 @@ void CInputManager::onMouseWarp(IPointer::SMotionAbsoluteEvent e) {
     Pointer::mgr()->warpAbsolute(e.absolute, e.device, e.output);
 
     mouseMoveUnified(e.timeMs, false, e.mouse);
+    m_edgeReveal.onPointerMotion({});
 
     m_lastCursorMovement.reset();
 
@@ -851,6 +853,8 @@ void CInputManager::onMouseButton(IPointer::SButtonEvent e, SP<IPointer> mouse) 
         return;
     }
 
+    m_edgeReveal.onButton(e.state == WL_POINTER_BUTTON_STATE_PRESSED);
+
     if (PROTO::inputCapture->isCaptured()) {
         Keybinds::mgr()->onMouseEvent(e, mouse, true);
         if (e.state == WL_POINTER_BUTTON_STATE_RELEASED)
@@ -1060,6 +1064,11 @@ void CInputManager::processMouseDownNormal(const IPointer::SButtonEvent& e, SP<I
                 if (*PSWALLOWFOCUSCLICK && WINDOW_CHANGED && Desktop::focusState()->window() == w)
                     m_swallowedFocusButtons.emplace_back(e.button, mouse);
             }
+
+            // a click on the true-fullscreen window (newly or already focused) takes the top back from floating
+            // windows promoted over it. Pointer refocus goes through rawWindowFocus, which skips the focus-time reclaim.
+            if (w && !m_lastFocusOnLS && Desktop::focusState()->window() == w)
+                Desktop::windowState()->reclaimFullscreen(w);
 
             // if clicked on a window, subsurface or popup make its window top
             if (!g_pSeatManager->m_state.pointerFocus)

@@ -4,6 +4,9 @@
 #include "../../render/Renderer.hpp"
 #include "../view/window/Window.hpp"
 #include "../view/window/WindowFullscreenPolicy.hpp"
+#include "../view/window/WindowGroupMembership.hpp"
+#include "../view/window/WindowBackend.hpp"
+#include "../view/Group.hpp"
 #include "../view/window/WindowPresentation.hpp"
 
 #include <algorithm>
@@ -47,6 +50,56 @@ void CWindowState::raise(PHLWINDOW w) {
 
 void CWindowState::lower(PHLWINDOW w) {
     moveToZ(w, false);
+}
+
+static bool isOwnedByWindow(const PHLWINDOW& w, const PHLWINDOW& owner) {
+    // a dialog, popup window or overlay belonging to the owner: transient chain or the same client process
+    PHLWINDOW parent = w->backend().parent();
+    for (int depth = 0; parent && depth < 16; ++depth, parent = parent->backend().parent()) {
+        if (parent == owner)
+            return true;
+    }
+
+    const auto OWNER_PID = owner->backend().pid();
+    return OWNER_PID > 0 && w->backend().pid() == OWNER_PID;
+}
+
+size_t CWindowState::reclaimFullscreen(PHLWINDOW fsWindow) {
+    if (!View::validMapped(fsWindow) || !fsWindow->m_workspace)
+        return 0;
+
+    const auto WORKSPACE = fsWindow->m_workspace;
+    if (Fullscreen::controller()->getFullscreenWindow(WORKSPACE) != fsWindow || Fullscreen::controller()->layoutManagedFS(fsWindow))
+        return 0;
+
+    // only true fullscreen covers floating windows; maximized keeps them interactive
+    if (Fullscreen::controller()->getFullscreenModes(fsWindow).internal != Fullscreen::FSMODE_FULLSCREEN)
+        return 0;
+
+    const auto FSGROUP = fsWindow->grouping().group();
+    size_t     demoted = 0;
+
+    for (auto const& w : m_windows) {
+        if (!w || w == fsWindow || w->m_workspace != WORKSPACE || !w->mapped() || !w->isFloating())
+            continue;
+
+        if (!w->fullscreenPolicy().allowedOverFullscreen() || (w->m_state & View::WINDOW_STATE_PINNED))
+            continue;
+
+        if ((FSGROUP && FSGROUP->has(w)) || isOwnedByWindow(w, fsWindow))
+            continue;
+
+        w->fullscreenPolicy().setAllowedOverFullscreen(false);
+        w->updateFullscreenInputState();
+        *w->presentation().alpha(View::WINDOW_ALPHA_FULLSCREEN) = w->isBlockedByFullscreen() ? 0.F : 1.F;
+        g_pHyprRenderer->damageWindow(w);
+        ++demoted;
+    }
+
+    if (demoted > 0)
+        LOG(Log::DEBUG, "reclaimFullscreen: demoted {} floating windows below {}", demoted, fsWindow);
+
+    return demoted;
 }
 
 void CWindowState::moveToZ(PHLWINDOW w, bool top) {

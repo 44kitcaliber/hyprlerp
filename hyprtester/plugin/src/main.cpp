@@ -1366,6 +1366,35 @@ static SDispatchResult click(std::string in) {
     return {};
 }
 
+// relative pointer motion through the test mouse, like a real mouse (not a cursor warp)
+static SDispatchResult motion(double dx, double dy) {
+    g_mouse->m_pointerEvents.motion.emit(IPointer::SMotionEvent{
+        .timeMs  = sc<uint32_t>(Time::millis(Time::steadyNow())),
+        .delta   = {dx, dy},
+        .unaccel = {dx, dy},
+        .mouse   = true,
+    });
+
+    return {};
+}
+
+// is the layer with this namespace raised above fullscreen (and fading in) or not?
+static SDispatchResult expectLayerAboveFullscreen(const std::string& ns, bool expected) {
+    for (const auto& ls : Desktop::layerState()->layers()) {
+        if (!ls || ls->m_namespace != ns)
+            continue;
+
+        const bool ABOVE = sc<bool>(ls->m_flags & Desktop::View::LAYER_FLAG_ABOVE_FULLSCREEN);
+        const bool SHOWN = ls->alpha()[Desktop::View::LS_ALPHA_FADE]->goal() > 0.5F;
+        if (ABOVE != expected || SHOWN != expected)
+            return {.success = false, .error = std::format("{}: expected above fullscreen {}, got flag {} fade goal {}", ns, expected, ABOVE,
+                                                           ls->alpha()[Desktop::View::LS_ALPHA_FADE]->goal())};
+        return {};
+    }
+
+    return {.success = false, .error = std::format("No layer with namespace '{}'", ns)};
+}
+
 static SDispatchResult keybind(std::string in) {
     CVarList2 data(std::move(in));
     // 0 = release, 1 = press
@@ -1631,6 +1660,26 @@ static SDispatchResult expectAllowedOverFullscreen(std::string in, bool expected
     return {.success = false, .error = std::format("No window with class '{}'", in)};
 }
 
+// is the window with class `above` stacked over the one with class `below`?
+static SDispatchResult expectStackedAbove(const std::string& above, const std::string& below) {
+    std::optional<size_t> aboveIdx, belowIdx;
+    const auto&           WINDOWS = Desktop::windowState()->windows();
+    for (size_t i = 0; i < WINDOWS.size(); ++i) {
+        if (!WINDOWS[i])
+            continue;
+        if (WINDOWS[i]->metadata().appID() == above)
+            aboveIdx = i;
+        else if (WINDOWS[i]->metadata().appID() == below)
+            belowIdx = i;
+    }
+
+    if (!aboveIdx || !belowIdx)
+        return {.success = false, .error = std::format("No window with class '{}' or '{}'", above, below)};
+    if (*aboveIdx < *belowIdx)
+        return {.success = false, .error = std::format("{} is stacked below {}", above, below)};
+    return {};
+}
+
 static SDispatchResult floatingFocusOnFullscreen(std::string in) {
     const auto PLASTWINDOW = Desktop::focusState()->window();
 
@@ -1852,6 +1901,14 @@ static int luaScroll(lua_State* L) {
     return luaResult(L, ::scroll(std::to_string((double)luaL_checknumber(L, 1))));
 }
 
+static int luaMotion(lua_State* L) {
+    return luaResult(L, ::motion(luaL_checknumber(L, 1), luaL_checknumber(L, 2)));
+}
+
+static int luaExpectLayerAboveFullscreen(lua_State* L) {
+    return luaResult(L, ::expectLayerAboveFullscreen(luaL_checkstring(L, 1), lua_toboolean(L, 2)));
+}
+
 static int luaClick(lua_State* L) {
     const auto button  = (int)luaL_checkinteger(L, 1);
     const auto pressed = (int)luaL_checkinteger(L, 2);
@@ -1975,6 +2032,10 @@ static int luaFloatingFocusOnFullscreen(lua_State* L) {
 
 static int luaExpectAllowedOverFullscreen(lua_State* L) {
     return luaResult(L, ::expectAllowedOverFullscreen(luaL_checkstring(L, 1), lua_toboolean(L, 2)));
+}
+
+static int luaExpectStackedAbove(lua_State* L) {
+    return luaResult(L, ::expectStackedAbove(luaL_checkstring(L, 1), luaL_checkstring(L, 2)));
 }
 
 static int luaExpectWorkspaceLifecycleState(lua_State* L) {
@@ -2144,6 +2205,8 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     addLuaFn("expect_cursor_zoom", ::luaExpectCursorZoom);
     addLuaFn("scroll", ::luaScroll);
     addLuaFn("click", ::luaClick);
+    addLuaFn("motion", ::luaMotion);
+    addLuaFn("expect_layer_above_fullscreen", ::luaExpectLayerAboveFullscreen);
     addLuaFn("keybind", ::luaKeybind);
     addLuaFn("keybind2", ::luaKeybind2);
     addLuaFn("keybind_modmask", ::luaKeybindMask);
@@ -2167,6 +2230,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     addLuaFn("window_soft_focus", ::luaSoftFocusWindowByClass);
     addLuaFn("floating_focus_on_fullscreen", ::luaFloatingFocusOnFullscreen);
     addLuaFn("expect_allowed_over_fullscreen", ::luaExpectAllowedOverFullscreen);
+    addLuaFn("expect_stacked_above", ::luaExpectStackedAbove);
     addLuaFn("expect_workspace_lifecycle_state", ::luaExpectWorkspaceLifecycleState);
     addLuaFn("expect_edge_tile_preview", ::luaExpectEdgeTilePreview);
     addLuaFn("expect_edge_tile_preview_state", ::luaExpectEdgeTilePreviewState);

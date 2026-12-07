@@ -383,6 +383,106 @@ TEST_CASE(maximizedUnderTrueFullscreen) {
     OK(getFromSocket("/eval hl.plugin.test.expect_allowed_over_fullscreen('full', true)"));
 }
 
+// A fullscreen game must get the top back from floating windows promoted over it once the user returns to it,
+// whether through the switcher (focuswindow) or by clicking it, also when it already had focus. Click-to-focus.
+TEST_CASE(fullscreenReclaimsTopFromPromotedFloats) {
+    OK(getFromSocket("/eval hl.config({ input = { follow_mouse = 0 } })"));
+    OK(getFromSocket("/eval hl.config({ misc = { focus_on_activate = false } })"));
+    // the other windows exist before the game goes fullscreen: a tiled newcomer would end its fullscreen
+    // (misc:on_focus_under_fullscreen = 2), Lerp floats every window anyway
+    SPAWN_KITTY("fs_other");
+    OK(getFromSocket("/dispatch hl.dsp.window.float({ action = 'enable', window = 'class:fs_other' })"));
+    OK(getFromSocket("/dispatch hl.dsp.window.resize({ x = 400, y = 300, window = 'class:fs_other' })"));
+    OK(getFromSocket("/dispatch hl.dsp.window.move({ x = 100, y = 100, window = 'class:fs_other' })"));
+
+    SPAWN_KITTY("fs_pinned");
+    OK(getFromSocket("/dispatch hl.dsp.window.float({ action = 'enable', window = 'class:fs_pinned' })"));
+    OK(getFromSocket("/dispatch hl.dsp.window.resize({ x = 300, y = 200, window = 'class:fs_pinned' })"));
+    OK(getFromSocket("/dispatch hl.dsp.window.move({ x = 1400, y = 100, window = 'class:fs_pinned' })"));
+    OK(getFromSocket("r/dispatch hl.dsp.window.pin({ window = 'class:fs_pinned' })"));
+
+    SPAWN_KITTY("fs_game");
+    OK(getFromSocket("/dispatch hl.dsp.window.float({ action = 'enable', window = 'class:fs_game' })"));
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:fs_game' })"));
+    OK(getFromSocket("/dispatch hl.dsp.window.fullscreen({ mode = 'fullscreen', action = 'set', window = 'class:fs_game' })"));
+    EXPECT(isActiveWindow("fs_game", '2'), true);
+    // entering fullscreen puts everything but pinned windows below the game
+    OK(getFromSocket("/eval hl.plugin.test.expect_allowed_over_fullscreen('fs_other', false)"));
+    OK(getFromSocket("/eval hl.plugin.test.expect_allowed_over_fullscreen('fs_pinned', true)"));
+
+    // Alt+Tab to the other app promotes it over the game
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:fs_other' })"));
+    EXPECT(isActiveWindow("fs_other"), true);
+    OK(getFromSocket("/eval hl.plugin.test.expect_allowed_over_fullscreen('fs_other', true)"));
+
+    // 1. switcher back to the game (focuswindow)
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:fs_game' })"));
+    EXPECT(isActiveWindow("fs_game", '2'), true);
+    OK(getFromSocket("/eval hl.plugin.test.expect_allowed_over_fullscreen('fs_other', false)"));
+    OK(getFromSocket("/eval hl.plugin.test.expect_allowed_over_fullscreen('fs_pinned', true)"));
+
+    // 2. click an exposed part of the game while the other app is focused
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:fs_other' })"));
+    OK(getFromSocket("/eval hl.plugin.test.expect_allowed_over_fullscreen('fs_other', true)"));
+    OK(getFromSocket("/dispatch hl.dsp.cursor.move({ x = 960, y = 700 })"));
+    OK(getFromSocket("/eval hl.plugin.test.click(272, 1)"));
+    OK(getFromSocket("/eval hl.plugin.test.click(272, 0)"));
+    EXPECT(isActiveWindow("fs_game", '2'), true);
+    OK(getFromSocket("/eval hl.plugin.test.expect_allowed_over_fullscreen('fs_other', false)"));
+    OK(getFromSocket("/eval hl.plugin.test.expect_allowed_over_fullscreen('fs_pinned', true)"));
+    OK(getFromSocket("/eval hl.plugin.test.check_keyboard_focus_window('fs_game')"));
+
+    // the demoted window no longer takes clicks over the game
+    OK(getFromSocket("/dispatch hl.dsp.cursor.move({ x = 300, y = 250 })"));
+    OK(getFromSocket("/eval hl.plugin.test.click(272, 1)"));
+    OK(getFromSocket("/eval hl.plugin.test.click(272, 0)"));
+    EXPECT(isActiveWindow("fs_game", '2'), true);
+
+    // 3. something got promoted over the game while it kept focus: clicking the game takes the top back
+    OK(getFromSocket("/dispatch hl.dsp.window.alter_zorder({ mode = 'top', window = 'class:fs_other' })"));
+    OK(getFromSocket("/eval hl.plugin.test.expect_allowed_over_fullscreen('fs_other', true)"));
+    EXPECT(isActiveWindow("fs_game", '2'), true);
+    OK(getFromSocket("/dispatch hl.dsp.cursor.move({ x = 960, y = 700 })"));
+    OK(getFromSocket("/eval hl.plugin.test.click(272, 1)"));
+    OK(getFromSocket("/eval hl.plugin.test.click(272, 0)"));
+    OK(getFromSocket("/eval hl.plugin.test.expect_allowed_over_fullscreen('fs_other', false)"));
+    OK(getFromSocket("/eval hl.plugin.test.expect_allowed_over_fullscreen('fs_pinned', true)"));
+
+    // maximized is not true fullscreen: focusing it back leaves floating windows usable
+    OK(getFromSocket("/dispatch hl.dsp.window.fullscreen({ mode = 'maximized', action = 'set', window = 'class:fs_game' })"));
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:fs_other' })"));
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:fs_game' })"));
+    OK(getFromSocket("/eval hl.plugin.test.expect_allowed_over_fullscreen('fs_other', true)"));
+}
+
+// Borderless-windowed games are plain floating windows: clicking the focused one where another floating window does
+// not cover it raises it, even though focus does not change.
+TEST_CASE(clickRaisesFocusedFloatingWindow) {
+    OK(getFromSocket("/eval hl.config({ input = { follow_mouse = 0 } })"));
+
+    SPAWN_KITTY("borderless");
+    OK(getFromSocket("/dispatch hl.dsp.window.float({ action = 'enable', window = 'class:borderless' })"));
+    OK(getFromSocket("/dispatch hl.dsp.window.resize({ x = 1800, y = 1000, window = 'class:borderless' })"));
+    OK(getFromSocket("/dispatch hl.dsp.window.move({ x = 40, y = 40, window = 'class:borderless' })"));
+
+    SPAWN_KITTY("overlapper");
+    OK(getFromSocket("/dispatch hl.dsp.window.float({ action = 'enable', window = 'class:overlapper' })"));
+    OK(getFromSocket("/dispatch hl.dsp.window.resize({ x = 400, y = 300, window = 'class:overlapper' })"));
+    OK(getFromSocket("/dispatch hl.dsp.window.move({ x = 200, y = 200, window = 'class:overlapper' })"));
+
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:borderless' })"));
+    // the other window ends up above the focused one without taking focus (no-initial-focus popups, overlays)
+    OK(getFromSocket("/dispatch hl.dsp.window.alter_zorder({ mode = 'top', window = 'class:overlapper' })"));
+    EXPECT(isActiveWindow("borderless"), true);
+    OK(getFromSocket("/eval hl.plugin.test.expect_stacked_above('overlapper', 'borderless')"));
+
+    OK(getFromSocket("/dispatch hl.dsp.cursor.move({ x = 1200, y = 700 })"));
+    OK(getFromSocket("/eval hl.plugin.test.click(272, 1)"));
+    OK(getFromSocket("/eval hl.plugin.test.click(272, 0)"));
+    EXPECT(isActiveWindow("borderless"), true);
+    OK(getFromSocket("/eval hl.plugin.test.expect_stacked_above('borderless', 'overlapper')"));
+}
+
 TEST_CASE(groupFallbackFocus) {
     SPAWN_KITTY("kitty_A");
 

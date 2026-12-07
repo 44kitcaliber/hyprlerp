@@ -670,3 +670,81 @@ TEST_CASE(windowRefocusRestoresKeyboardFocusAfterSurfaceFocusCleared) {
 
     OK(getFromSocket(std::format("/eval hl.plugin.test.check_keyboard_focus_window('{}')", WINDOW_CLASS)));
 }
+
+// A bottom-edge shell layer (the Dock) hidden by a fullscreen game comes back only after an intentional gesture at the
+// edge, raises over the game for the pointer only (the game keeps the keyboard) and hides again once the pointer leaves.
+TEST_CASE(fullscreenEdgeRevealDwellAndDoubleBump) {
+    static constexpr const char* NS   = "fs-reveal-dock";
+    static constexpr const char* GAME = "fs_reveal_game";
+    const auto EXPECT_REVEALED = [](bool on) { return std::format("/eval hl.plugin.test.expect_layer_above_fullscreen('{}', {})", NS, on); };
+    const auto PAUSE           = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+
+    OK(getFromSocket("/eval hl.config({ input = { follow_mouse = 0 } })"));
+    OK(getFromSocket(std::format(
+        "/eval hl.config({{ layers = {{ fullscreen_edge_reveal_namespaces = '{}', fullscreen_edge_reveal_bottom = 1, fullscreen_edge_reveal_delay = 450 }} }})", NS)));
+
+    ASSERT(spawnLayer(NS, {"--edge=bottom", "--layer=top", "--lines=48px", "--focus-policy=not-allowed"}), true);
+    Tests::waitUntilLayersN(1);
+
+    SPAWN_KITTY(GAME);
+    OK(getFromSocket(std::format("/dispatch hl.dsp.focus({{ window = 'class:{}' }})", GAME)));
+    OK(getFromSocket("/dispatch hl.dsp.window.fullscreen({ mode = 'fullscreen', action = 'set' })"));
+    OK(getFromSocket(EXPECT_REVEALED(false)));
+
+    // dwell: resting at the edge reveals after the delay, not before
+    OK(getFromSocket("/dispatch hl.dsp.cursor.move({ x = 960, y = 540 })"));
+    OK(getFromSocket("/eval hl.plugin.test.motion(0, 2000)"));
+    PAUSE(200);
+    OK(getFromSocket(EXPECT_REVEALED(false)));
+    PAUSE(450);
+    OK(getFromSocket(EXPECT_REVEALED(true)));
+    OK(getFromSocket(std::format("/eval hl.plugin.test.check_pointer_focus_layer('{}')", NS)));
+    OK(getFromSocket(std::format("/eval hl.plugin.test.check_keyboard_focus_window('{}')", GAME)));
+
+    // moving within the layer keeps it; leaving hides it again after a short grace
+    OK(getFromSocket("/eval hl.plugin.test.motion(0, -20)"));
+    PAUSE(400);
+    OK(getFromSocket(EXPECT_REVEALED(true)));
+    OK(getFromSocket("/eval hl.plugin.test.motion(0, -600)"));
+    PAUSE(500);
+    OK(getFromSocket(EXPECT_REVEALED(false)));
+    OK(getFromSocket(std::format("/eval hl.plugin.test.check_keyboard_focus_window('{}')", GAME)));
+
+    // a cursor sweeping over the edge (a game's own UI) never reveals
+    for (int i = 0; i < 6; ++i) {
+        OK(getFromSocket("/eval hl.plugin.test.motion(0, 2000)"));
+        PAUSE(200);
+        OK(getFromSocket("/eval hl.plugin.test.motion(0, -300)"));
+        PAUSE(100);
+    }
+    OK(getFromSocket(EXPECT_REVEALED(false)));
+
+    // dragging or panning against the edge with a button held never reveals
+    OK(getFromSocket("/eval hl.plugin.test.click(272, 1)"));
+    OK(getFromSocket("/eval hl.plugin.test.motion(0, 2000)"));
+    PAUSE(800);
+    OK(getFromSocket(EXPECT_REVEALED(false)));
+    OK(getFromSocket("/eval hl.plugin.test.motion(0, -300)"));
+    OK(getFromSocket("/eval hl.plugin.test.click(272, 0)"));
+
+    // off
+    OK(getFromSocket("/eval hl.config({ layers = { fullscreen_edge_reveal_bottom = 0 } })"));
+    OK(getFromSocket("/eval hl.plugin.test.motion(0, 2000)"));
+    PAUSE(800);
+    OK(getFromSocket(EXPECT_REVEALED(false)));
+
+    // double bump: resting is not enough, pushing into the edge again after a pause is
+    OK(getFromSocket("/eval hl.config({ layers = { fullscreen_edge_reveal_bottom = 2 } })"));
+    OK(getFromSocket("/eval hl.plugin.test.motion(0, -300)"));
+    OK(getFromSocket("/eval hl.plugin.test.motion(0, 2000)"));
+    PAUSE(800);
+    OK(getFromSocket(EXPECT_REVEALED(false)));
+    OK(getFromSocket("/eval hl.plugin.test.motion(0, 5)"));
+    PAUSE(200);
+    OK(getFromSocket("/eval hl.plugin.test.motion(0, 5)"));
+    OK(getFromSocket(EXPECT_REVEALED(true)));
+    OK(getFromSocket(std::format("/eval hl.plugin.test.check_keyboard_focus_window('{}')", GAME)));
+    OK(getFromSocket("/eval hl.plugin.test.motion(0, -600)"));
+    PAUSE(500);
+    OK(getFromSocket(EXPECT_REVEALED(false)));
+}

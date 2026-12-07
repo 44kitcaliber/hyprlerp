@@ -668,6 +668,15 @@ std::vector<SP<IValue>> Values::getConfigValues() {
                  "regardless of this setting",
                  true),
         MS<Bool>("layers:layers_hog_keyboard_focus", "If true, will make keyboard-interactive layers keep their focus on mouse move.", true),
+        MS<Int>("layers:fullscreen_edge_reveal_bottom",
+                "How the pointer reveals a bottom-edge layer named in fullscreen_edge_reveal_namespaces (the Dock) over a fullscreen window: off, dwell (rest at "
+                "the edge for fullscreen_edge_reveal_delay ms with no button held) or double_bump (hit the edge twice). Never while a pointer lock or confinement is active.",
+                1, {.min = 0, .max = 2, .map = OptionMap{{"off", 0}, {"dwell", 1}, {"double_bump", 2}}}),
+        MS<Int>("layers:fullscreen_edge_reveal_top", "Same as fullscreen_edge_reveal_bottom, for a top-edge layer (the Menu Bar).", 1,
+                {.min = 0, .max = 2, .map = OptionMap{{"off", 0}, {"dwell", 1}, {"double_bump", 2}}}),
+        MS<Int>("layers:fullscreen_edge_reveal_delay", "Dwell time in ms for layers:fullscreen_edge_reveal = dwell.", 450, {.min = 100, .max = 3000}),
+        MS<String>("layers:fullscreen_edge_reveal_namespaces", "Comma-separated top-layer namespaces that edge reveal may raise over a fullscreen window.",
+                   "lerp-dock,lerp-bar-strip"),
 
         /*
          * binds:

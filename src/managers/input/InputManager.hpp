@@ -8,6 +8,7 @@
 #include "../../helpers/time/Timer.hpp"
 #include "InputMethodRelay.hpp"
 #include "PointerConstraintController.hpp"
+#include "FullscreenEdgeReveal.hpp"
 #include "../../helpers/signal/Signal.hpp"
 #include "../../desktop/view/WLSurface.hpp"
 #include "../../devices/IPointer.hpp"
@@ -246,6 +247,7 @@ class CInputManager {
 
   private:
     CPointerConstraintController m_pointerConstraints;
+    Input::CFullscreenEdgeReveal m_edgeReveal;
 
     // Listeners
     struct {

@@ -36,8 +36,12 @@ static SFullscreenWorkspaceFocusResult onFullscreenWorkspaceFocusWindow(PHLWINDO
     const auto FSMODE_INTERNAL = Fullscreen::controller()->getFullscreenModes(pWindow->m_workspace).internal;
     const auto LAYOUT_HANDLED  = Fullscreen::controller()->layoutManagedFS(FSWINDOW);
 
-    if (pWindow == FSWINDOW)
-        return {}; // no conflict
+    if (pWindow == FSWINDOW) {
+        // focusing the fullscreen window itself (switcher, focuswindow, dock activate) takes the top back
+        // from floating windows that were promoted over it while something else had focus
+        Desktop::windowState()->reclaimFullscreen(FSWINDOW);
+        return {};
+    }
 
     if (pWindow->isFloating()) {
         // if the window is floating, just bring it to the top
