@@ -13,6 +13,8 @@ hyprland.pc
 _deps
 
 build/
+build-lerp/
+build-lerp-test/
 result*
 /.pre-commit-config.yaml
 /.vscode/
