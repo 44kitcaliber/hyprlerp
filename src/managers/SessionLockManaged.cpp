@@ -210,7 +210,8 @@ bool CSessionLockManager::hasPendingManagedRespawn() const {
 }
 
 bool CSessionLockManager::launchLockscreen() {
-    if (isSessionLocked() || m_managedLockActive) {
+    const bool managedRespawnStuck = m_managedLockActive && !m_pAuthorizedLockClient && !hasPendingManagedRespawn();
+    if ((isSessionLocked() || m_managedLockActive) && !managedRespawnStuck) {
         LOG(Log::DEBUG, "launchLockscreen: already locked or managed lock active, ignoring");
         return true;
     }
@@ -225,6 +226,12 @@ bool CSessionLockManager::launchLockscreen() {
     if (lockCmd.empty()) {
         LOG(Log::ERR, "launchLockscreen: misc:lockscreen_cmd is empty");
         return false;
+    }
+
+    if (managedRespawnStuck) {
+        LOG(Log::WARN, "launchLockscreen: recovering stuck managed lockscreen after exhausted respawn retries");
+        cancelRespawnTimer();
+        terminateManagedLockClient();
     }
 
     m_crashTimestamps.clear();

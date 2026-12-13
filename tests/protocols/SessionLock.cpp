@@ -558,6 +558,47 @@ namespace {
         std::filesystem::remove_all(tmpDir, ec);
     }
 
+    TEST_F(CSessionLockProtocolTest, LaunchLockscreenRecoversAfterExhaustedRespawnRetries) {
+        const auto reply = Config::mgr()->getConfigValue("misc:lockscreen_cmd");
+        ASSERT_NE(reply.dataptr, nullptr);
+        **rc<std::string* const*>(reply.dataptr) = "sleep 30";
+
+        ASSERT_TRUE(g_pSessionLockManager->launchLockscreen());
+        ASSERT_TRUE(g_pSessionLockManager->isSessionLocked());
+        ASSERT_TRUE(g_pSessionLockManager->isManagedLockActive());
+
+        wl_client* const firstClient = CSessionLockManagerTestAccessor::authorizedClient(*g_pSessionLockManager);
+        ASSERT_NE(firstClient, nullptr);
+
+        // Terminate the first locker and exhaust MAX_RESPAWN_RETRIES within 30s.
+        wl_client_destroy(firstClient);
+        dispatch();
+        ASSERT_EQ(CSessionLockManagerTestAccessor::authorizedClient(*g_pSessionLockManager), nullptr);
+        ASSERT_EQ(CSessionLockManagerTestAccessor::crashCount(*g_pSessionLockManager), 1U);
+
+        const auto t0 = Time::steadyNow();
+        for (int i = 1; i <= 4; ++i)
+            ASSERT_TRUE(CSessionLockManagerTestAccessor::scheduleRespawnAt(*g_pSessionLockManager, t0 + std::chrono::seconds(i)));
+
+        ASSERT_FALSE(CSessionLockManagerTestAccessor::scheduleRespawnAt(*g_pSessionLockManager, t0 + std::chrono::seconds(5)));
+        ASSERT_FALSE(g_pSessionLockManager->hasPendingManagedRespawn());
+        ASSERT_EQ(CSessionLockManagerTestAccessor::authorizedClient(*g_pSessionLockManager), nullptr);
+        ASSERT_TRUE(g_pSessionLockManager->isSessionLocked());
+        ASSERT_TRUE(g_pSessionLockManager->isManagedLockActive());
+
+        // Calling launchLockscreen() (e.g. SUPER+L / CLI) while stuck MUST reset retries and respawn.
+        ASSERT_TRUE(g_pSessionLockManager->launchLockscreen());
+        EXPECT_TRUE(g_pSessionLockManager->isSessionLocked());
+        EXPECT_TRUE(g_pSessionLockManager->isManagedLockActive());
+        EXPECT_EQ(CSessionLockManagerTestAccessor::crashCount(*g_pSessionLockManager), 0U);
+        EXPECT_NE(CSessionLockManagerTestAccessor::authorizedClient(*g_pSessionLockManager), nullptr);
+        EXPECT_GT(CSessionLockManagerTestAccessor::managedPid(*g_pSessionLockManager), 0);
+
+        g_pSessionLockManager->forceUnlock();
+        EXPECT_FALSE(g_pSessionLockManager->isSessionLocked());
+        EXPECT_FALSE(g_pSessionLockManager->isManagedLockActive());
+    }
+
     TEST_F(CSessionLockProtocolTest, ForceUnlockTerminatesManagedChildAndClient) {
         const auto reply = Config::mgr()->getConfigValue("misc:lockscreen_cmd");
         ASSERT_NE(reply.dataptr, nullptr);
