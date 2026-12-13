@@ -244,7 +244,8 @@ IHyprRenderer::IHyprRenderer() {
                     continue;
                 }
 
-                if (!w->wlSurface() || !w->wlSurface()->resource() || shouldRenderWindow(w.lock()))
+                // windows can pass shouldRenderWindow and still be skipped at alpha 0 (e.g. inactive group members)
+                if (!w->wlSurface() || !w->wlSurface()->resource() || (shouldRenderWindow(w.lock()) && w->presentation().renderPresentation().alphaVisible))
                     continue;
 
                 w->wlSurface()->resource()->breadthfirst(
@@ -3141,7 +3142,7 @@ static void applyAutoHDR(PHLMONITOR pMonitor, bool wantHDR, bool configuredHDR) 
     if (!*PAUTOHDR || DESC_IS_HDR == wantHDR || (DESC_IS_HDR && configuredHDR))
         return;
 
-    const auto targetCM = wantHDR ? (*PAUTOHDR == 2 ? NCMType::CM_HDR_EDID : NCMType::CM_HDR) : pMonitor->m_cmType;
+    const auto targetCM = wantHDR ? pMonitor->getAutoHDRType() : pMonitor->m_cmType;
     LOG(Log::INFO, "[CM] Auto HDR: changing monitor cm to {}", sc<uint8_t>(targetCM));
     pMonitor->applyCMType(targetCM, pMonitor->m_sdrEotf);
     pMonitor->m_previousFSWindow.reset(); // trigger CTM update
@@ -3303,10 +3304,13 @@ void IHyprRenderer::handleFullscreenSettings(PHLMONITOR pMonitor) {
         pMonitor->m_output->state->setCTM(pMonitor->m_ctm);
     }
 
-    // the fullscreen surface's preferred description depends on the fullscreen window, see getPreferredImageDescription()
-    if (*PAUTOHDR && PROTO::colorManagement && pMonitor->supportsHDR() && FULLSCREEN_WINDOW != pMonitor->m_autoHDRWindow) {
-        pMonitor->m_autoHDRWindow = FULLSCREEN_WINDOW;
-        PROTO::colorManagement->recheckFeedbacks();
+    // the fullscreen surface's preferred description depends on prefersHDRFor(), see getPreferredImageDescription()
+    if (PROTO::colorManagement) {
+        const auto AUTO_HDR_WINDOW = pMonitor->prefersHDRFor(FULLSCREEN_WINDOW) ? FULLSCREEN_WINDOW : nullptr;
+        if (AUTO_HDR_WINDOW != pMonitor->m_autoHDRWindow) {
+            pMonitor->m_autoHDRWindow = AUTO_HDR_WINDOW;
+            PROTO::colorManagement->recheckFeedbacks();
+        }
     }
 
     pMonitor->m_previousFSWindow = FULLSCREEN_WINDOW;
@@ -3711,10 +3715,11 @@ void IHyprRenderer::damageRegion(const CRegion& rg) {
 
 void IHyprRenderer::damageMirrorsWith(PHLMONITOR pMonitor, const CRegion& pRegion) {
     for (auto const& mirror : pMonitor->m_mirrors) {
+        const auto monitor = mirror.lock();
+        if (!monitor)
+            continue;
 
         // transform the damage here, so it won't get clipped by the monitor damage ring
-        auto    monitor = mirror;
-
         CRegion transformed{pRegion};
 
         // we want to transform to the same box as in CHyprOpenGLImpl::renderMirrored
@@ -3726,10 +3731,8 @@ void IHyprRenderer::damageMirrorsWith(PHLMONITOR pMonitor, const CRegion& pRegio
         transformed.scale(scale);
         transformed.translate(Vector2D(monbox.x, monbox.y));
 
-        mirror->addDamage(transformed);
-
-        if (auto m = mirror.lock())
-            m->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_DAMAGE);
+        monitor->addDamage(transformed);
+        monitor->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_DAMAGE);
     }
 }
 

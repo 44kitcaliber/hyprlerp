@@ -1,4 +1,5 @@
 #include "Monitor.hpp"
+#include "MonitorScale.hpp"
 #include "../desktop/view/window/WindowEffectsController.hpp"
 #include "../desktop/view/window/WindowPresentation.hpp"
 #include "../helpers/MiscFunctions.hpp"
@@ -987,23 +988,16 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
 
     m_setScale = m_scale;
 
-    Vector2D logicalSize = m_pixelSize / m_scale;
-    if (!*PDISABLESCALECHECKS && (logicalSize.x != std::round(logicalSize.x) || logicalSize.y != std::round(logicalSize.y))) {
-        // invalid scale, will produce fractional pixels.
-        // find the nearest valid.
-
-        float    searchScale = std::round(m_scale * 120.0);
-        bool     found       = false;
-
-        double   scaleZero = searchScale / 120.0;
-
-        Vector2D logicalZero = m_pixelSize / scaleZero;
-        if (logicalZero == logicalZero.round())
-            m_scale = scaleZero;
+    if (!*PDISABLESCALECHECKS) {
+        if (const auto scale = cleanScale(m_pixelSize, m_scale))
+            m_scale = *scale;
         else {
+            // Invalid scale, find the nearest one that produces integral logical pixels.
+            float searchScale = std::round(m_scale * SCALE_DENOMINATOR);
+            bool  found       = false;
             for (size_t i = 1; i < 90; ++i) {
-                double   scaleUp   = (searchScale + i) / 120.0;
-                double   scaleDown = (searchScale - i) / 120.0;
+                double   scaleUp   = (searchScale + i) / SCALE_DENOMINATOR;
+                double   scaleDown = (searchScale - i) / SCALE_DENOMINATOR;
 
                 Vector2D logicalUp   = m_pixelSize / scaleUp;
                 Vector2D logicalDown = m_pixelSize / scaleDown;
@@ -1022,7 +1016,7 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
 
             if (!found) {
                 if (autoScale)
-                    m_scale = std::round(scaleZero);
+                    m_scale = std::round(searchScale / SCALE_DENOMINATOR);
                 else {
                     LOG(Log::ERR, "Invalid scale passed to monitor, {} failed to find a clean divisor", m_scale);
                     ErrorOverlay::overlay()->queueError(std::format("Invalid scale passed to monitor {}, failed to find a clean divisor", m_name));
@@ -2086,7 +2080,7 @@ bool CMonitor::attemptDirectScanout() {
         PROTO::presentation->tagQueued(m_self.lock(), 0, m_tearingState.activelyTearing, m_vrrActive);
 
         if (m_scanoutNeedsCursorUpdate) {
-            if (!m_state.test()) {
+            if (!m_output->test()) {
                 LOG(Log::TRACE, "attemptDirectScanout: failed basic test on cursor update");
                 return false;
             }
@@ -2145,7 +2139,7 @@ bool CMonitor::attemptDirectScanout() {
     m_output->state->setPresentationMode(m_tearingState.activelyTearing ? Aquamarine::eOutputPresentationMode::AQ_OUTPUT_PRESENTATION_IMMEDIATE :
                                                                           Aquamarine::eOutputPresentationMode::AQ_OUTPUT_PRESENTATION_VSYNC);
 
-    if (NEEDS_TEST && !m_state.test()) {
+    if (NEEDS_TEST && !m_output->test()) {
         LOG(Log::TRACE, "attemptDirectScanout: failed basic test");
         return false;
     }
@@ -2452,16 +2446,28 @@ std::optional<NColorManagement::PImageDescription> CMonitor::getFSImageDescripti
 
 // the HDR description auto HDR would switch to, offered to the fullscreen surface so it can trigger the switch
 std::optional<NColorManagement::PImageDescription> CMonitor::getAutoHDRImageDescription(const SP<CWLSurfaceResource>& surface) {
+    const auto FS_WINDOW = Fullscreen::controller()->getFullscreenWindow(m_self.lock());
+    if (!FS_WINDOW || FS_WINDOW->wlSurface()->resource() != surface || !prefersHDRFor(FS_WINDOW))
+        return {};
+
+    return getHDRImageDescription(getAutoHDRType());
+}
+
+// true when cm_auto_hdr is prefer_hdr or prefer_hdredid and the auto HDR description may be the window's preferred one. window is this monitor's fullscreen window
+bool CMonitor::prefersHDRFor(PHLWINDOW window) {
     static const auto PAUTOHDR = CConfigValue<Config::INTEGER>("render:cm_auto_hdr");
 
-    if (!*PAUTOHDR || !supportsHDR() || !m_activeMonitorRule.m_iccFile.empty() || m_cmType == NCMType::CM_HDR || m_cmType == NCMType::CM_HDR_EDID)
-        return {};
+    if (!window || *PAUTOHDR < 3 || !supportsHDR() || !m_activeMonitorRule.m_iccFile.empty() || m_cmType == NCMType::CM_HDR || m_cmType == NCMType::CM_HDR_EDID)
+        return false;
 
-    const auto FS_WINDOW = Fullscreen::controller()->getFullscreenWindow(m_self.lock());
-    if (!FS_WINDOW || FS_WINDOW->wlSurface()->resource() != surface || FS_WINDOW->m_ruleApplicator->noAutoHDR().valueOrDefault())
-        return {};
+    return !window->m_ruleApplicator->noAutoHDR().valueOrDefault();
+}
 
-    return getHDRImageDescription(*PAUTOHDR == 2 ? NCMType::CM_HDR_EDID : NCMType::CM_HDR);
+// CM type auto HDR switches to, EDID primaries for hdredid and prefer_hdredid
+NCMType::eCMType CMonitor::getAutoHDRType() {
+    static const auto PAUTOHDR = CConfigValue<Config::INTEGER>("render:cm_auto_hdr");
+
+    return *PAUTOHDR == 2 || *PAUTOHDR == 4 ? NCMType::CM_HDR_EDID : NCMType::CM_HDR;
 }
 
 NColorManagement::SPCPRimaries CMonitor::getMasteringPrimaries() {

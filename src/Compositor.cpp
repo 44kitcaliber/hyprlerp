@@ -103,8 +103,13 @@ using namespace Render::GL;
 static int handleCritSignal(int signo, void* data) {
     LOG(Log::DEBUG, "Hyprland received signal {}", signo);
 
-    if (signo == SIGTERM || signo == SIGINT || signo == SIGKILL)
+    if (signo == SIGTERM || signo == SIGINT || signo == SIGKILL) {
+        // run hyprland.shutdown hooks
+        if (!g_pCompositor->m_isShuttingDown)
+            Event::bus()->m_events.exit.emit();
+
         g_pCompositor->stopCompositor();
+    }
 
     return 0;
 }
@@ -570,9 +575,13 @@ void CCompositor::cleanEnvironment() {
 
     if (shouldManageSdEnv()) {
 #ifdef USES_SYSTEMD
-        if (m_sdSessionTarget)
-            // stopping hyprland-session doesn't wait for dependent services; this does
-            Config::Supplementary::executor()->spawn("systemctl --user stop graphical-session.target");
+        if (m_sdSessionTarget) {
+            // stopping hyprland-session doesn't wait for dependent services; this does.
+            // wait for it, so session services can exit before their wayland clients are destroyed,
+            // but don't let a stuck service block our exit
+            if (!Config::Supplementary::executor()->spawnRawSync("systemctl --user stop graphical-session.target", std::chrono::seconds(5)))
+                LOG(Log::WARN, "Timed out waiting for graphical-session.target to stop");
+        }
 #endif
         const auto CMD =
 #ifdef USES_SYSTEMD
@@ -732,10 +741,14 @@ void CCompositor::initManagers(eManagersInitStage stage) {
             // create executor
             Config::Supplementary::executor();
 
+            // focus history has to listen before lua does, so lua handlers see up-to-date history
+            Desktop::History::windowTracker();
+            Desktop::History::workspaceTracker();
+
             Config::mgr()->init();
 
             LOG(Log::DEBUG, "Creating the PointerManager!");
-            Pointer::mgr() = makeUnique<Pointer::CPointerManager>();
+            Pointer::mgr();
 
             LOG(Log::DEBUG, "Creating the AsyncResourceGatherer!");
             g_pAsyncResourceGatherer = makeUnique<Hyprgraphics::CAsyncResourceGatherer>();
@@ -758,10 +771,6 @@ void CCompositor::initManagers(eManagersInitStage stage) {
 
             LOG(Log::DEBUG, "Creating the SessionLockManager!");
             g_pSessionLockManager = makeUnique<CSessionLockManager>();
-
-            // init focus state els
-            Desktop::History::windowTracker();
-            Desktop::History::workspaceTracker();
 
             // init states
             Desktop::windowState();
@@ -799,7 +808,7 @@ void CCompositor::initManagers(eManagersInitStage stage) {
             TitleBarDecor::init();
 
             LOG(Log::DEBUG, "Creating the CursorManager!");
-            Pointer::Cursor::mgr() = makeUnique<Pointer::Cursor::CCursorManager>();
+            Pointer::Cursor::mgr();
 
             LOG(Log::DEBUG, "Creating the VersionKeeper!");
             g_pVersionKeeperMgr = makeUnique<CVersionKeeperManager>();

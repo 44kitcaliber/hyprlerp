@@ -329,7 +329,7 @@ static int hlCurve(lua_State* L) {
 
             curve.stiffness = lua_tonumber(L, -1);
 
-            if (curve.stiffness <= 0.5F)
+            if (curve.stiffness < 0.5F)
                 return Internal::configError(L, std::format("hl.curve(\"{}\"): stiffness expects a number >= 0.5", name));
         }
 
@@ -348,7 +348,7 @@ static int hlCurve(lua_State* L) {
 
             curve.damping = lua_tonumber(L, -1);
 
-            if (curve.damping <= 0.5F)
+            if (curve.damping < 0.5F)
                 return Internal::configError(L, std::format("hl.curve(\"{}\"): damping expects a number >= 0.5", name));
         }
 
@@ -362,7 +362,7 @@ static int hlCurve(lua_State* L) {
 
             curve.mass = lua_tonumber(L, -1);
 
-            if (curve.mass <= 0.5F)
+            if (curve.mass < 0.5F)
                 return Internal::configError(L, std::format("hl.curve(\"{}\"): mass expects a number >= 0.5", name));
         }
 

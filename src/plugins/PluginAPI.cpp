@@ -586,6 +586,8 @@ APICALL bool HyprlandAPI::addEvent(HANDLE handle, SP<Event::CEventBus::CCustomEv
         return false;
     }
 
+    PLUGIN->m_registeredEvents.emplace_back(event->m_name);
+
     return true;
 }
 
@@ -600,6 +602,8 @@ APICALL bool HyprlandAPI::removeEvent(HANDLE handle, const std::string& name) {
         LOG(Log::ERR, ret.error());
         return false;
     }
+
+    std::erase(PLUGIN->m_registeredEvents, name);
 
     return true;
 }
