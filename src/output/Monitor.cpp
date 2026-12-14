@@ -118,7 +118,7 @@ CMonitor::~CMonitor() {
 
 void CMonitor::onConnect(bool noRule) {
     Event::bus()->m_events.monitor.preAdded.emit(m_self.lock());
-    CScopeGuard x = {[]() { State::monitorLayoutController()->arrange(); }};
+    CScopeGuard       x = {[]() { State::monitorLayoutController()->arrange(); }};
 
     static const bool SEAMLESS_HANDOVER = [] {
         const char* v = getenv("GREETD_SEAMLESS_HANDOVER");

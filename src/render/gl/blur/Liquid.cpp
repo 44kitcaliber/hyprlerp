@@ -23,7 +23,7 @@ using namespace Render::GL;
 static constexpr double LIQUID_AMBIENT_LIGHT = -0.70710678;
 static uint64_t         g_liquidMaskBuilds   = 0;
 
-SLiquidSdfGeometry Render::GL::computeLiquidSdfGeometry(const CBox& box, float minStep) {
+SLiquidSdfGeometry      Render::GL::computeLiquidSdfGeometry(const CBox& box, float minStep) {
     const float maxDim   = std::max(sc<float>(box.width), sc<float>(box.height));
     const float rawStep  = std::ceil((maxDim + (2.0F * sc<float>(LIQUID_SDF_PADDING))) / sc<float>(LIQUID_SDF_MAX_TEXELS - (2 * LIQUID_SDF_PADDING)));
     const float areaDim  = std::sqrt(std::max(sc<float>(box.width), 0.0F) * std::max(sc<float>(box.height), 0.0F));
@@ -217,8 +217,7 @@ static bool matches(const SLiquidMaskCache& cache, const CBox& box, const SLiqui
         return false;
     if (cache.finalFB->m_size.x + 0.5 < geom.maskSize.x || cache.finalFB->m_size.y + 0.5 < geom.maskSize.y)
         return false;
-    if (std::abs((cache.sdfRect.x - cache.renderBox.x) - (geom.sdfRect.x - box.x)) >= 0.01 ||
-        std::abs((cache.sdfRect.y - cache.renderBox.y) - (geom.sdfRect.y - box.y)) >= 0.01)
+    if (std::abs((cache.sdfRect.x - cache.renderBox.x) - (geom.sdfRect.x - box.x)) >= 0.01 || std::abs((cache.sdfRect.y - cache.renderBox.y) - (geom.sdfRect.y - box.y)) >= 0.01)
         return false;
     if (matchOrigin && (std::abs(cache.renderBox.x - box.x) >= 0.01 || std::abs(cache.renderBox.y - box.y) >= 0.01))
         return false;
@@ -259,9 +258,9 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
         return false;
     }
 
-    const CBox& texBox    = (surfaceBox.width >= 1.0 && surfaceBox.height >= 1.0) ? surfaceBox : box;
-    const bool  isSubRect = std::abs(texBox.x - box.x) >= 0.01 || std::abs(texBox.y - box.y) >= 0.01 || std::abs(texBox.width - box.width) >= 0.01 ||
-        std::abs(texBox.height - box.height) >= 0.01;
+    const CBox& texBox = (surfaceBox.width >= 1.0 && surfaceBox.height >= 1.0) ? surfaceBox : box;
+    const bool  isSubRect =
+        std::abs(texBox.x - box.x) >= 0.01 || std::abs(texBox.y - box.y) >= 0.01 || std::abs(texBox.width - box.width) >= 0.01 || std::abs(texBox.height - box.height) >= 0.01;
 
     const auto geom  = computeLiquidSdfGeometry(box, minStep);
     const int  maskW = sc<int>(geom.maskSize.x);
@@ -271,9 +270,7 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
         return false;
     }
 
-    const auto scaledSdfRect = [&geom](const Vector2D& fbSize) {
-        return CBox{geom.sdfRect.x, geom.sdfRect.y, fbSize.x * geom.texelPx, fbSize.y * geom.texelPx};
-    };
+    const auto scaledSdfRect = [&geom](const Vector2D& fbSize) { return CBox{geom.sdfRect.x, geom.sdfRect.y, fbSize.x * geom.texelPx, fbSize.y * geom.texelPx}; };
 
     if (matches(cache, box, geom, maxDistance, alphaThreshold, coverageAlpha, commitRev, liquidKey, isSubRect, true)) {
         cache.renderBox = box;
@@ -342,9 +339,9 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
             return false;
         }
     }
-    impl.m_liquidScratchIdleFrames = 0;
-    const auto& seedFBs            = impl.m_liquidScratchFBs;
-    const auto& smoothFB           = impl.m_liquidScratchFBs[2];
+    impl.m_liquidScratchIdleFrames    = 0;
+    const auto&              seedFBs  = impl.m_liquidScratchFBs;
+    const auto&              smoothFB = impl.m_liquidScratchFBs[2];
 
     CFramebufferBindingGuard bindings{g_pHyprOpenGL};
     const bool               blendBefore = impl.blendEnabled();
@@ -490,7 +487,7 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
 namespace {
     std::vector<CLiquidBlurMaterial*> g_liquidMaterials;
 
-    bool boxesMatch(const CBox& a, const CBox& b) {
+    bool                              boxesMatch(const CBox& a, const CBox& b) {
         return std::abs(a.x - b.x) < 0.5 && std::abs(a.y - b.y) < 0.5 && std::abs(a.width - b.width) < 0.5 && std::abs(a.height - b.height) < 0.5;
     }
 }
@@ -603,8 +600,8 @@ namespace {
     };
 
     struct SLiquidConfig {
-        float      blur       = 0.0F;
-        float      tint       = 0.0F;
+        float      blur = 0.0F;
+        float      tint = 0.0F;
         CHyprColor tintColor;
         CHyprColor shapeColor;
         float      saturation = 1.0F;
@@ -761,7 +758,8 @@ void Render::GL::bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP
 
     const bool hasSdf    = sdfTex && sdfTex->ok();
     const bool hasShapes = !hasSdf && !context.blurContext.blurShapes.empty();
-    const bool hasShape  = !hasSdf && !hasShapes && effStrength > 0.0F && context.blurContext.shape && context.blurContext.shape->box.width > 0 && context.blurContext.shape->box.height > 0;
+    const bool hasShape =
+        !hasSdf && !hasShapes && effStrength > 0.0F && context.blurContext.shape && context.blurContext.shape->box.width > 0 && context.blurContext.shape->box.height > 0;
 
     if (!hasSdf && !hasShapes && !hasShape) {
         shader->setUniformInt(SHADER_BLUR_SHAPE_COUNT, 0);
@@ -807,7 +805,7 @@ void Render::GL::bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP
             mat->recordRecentBox(ctx.m_data.pMonitor, shapeRect);
     }
 
-    const auto  scales    = liquidScalesFor(ctx);
+    const auto scales = liquidScalesFor(ctx);
     // Multi-shape mode scales bezel/thickness per winning shape in liquidEffect.glsl.
     const float sizeScale = hasShapes ? 1.0F : liquidSizeScale(shapeRect, scales.pixel);
     shader->setUniformFloat(SHADER_LIQUID_BEZEL, std::max(cfg.bezelWidth * sizeScale * scales.monitor, 1.0F));

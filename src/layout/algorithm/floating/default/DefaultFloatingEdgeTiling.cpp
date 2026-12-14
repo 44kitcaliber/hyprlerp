@@ -27,13 +27,12 @@ namespace {
     }
 
     bool isFullHeightColumn(const CBox& outer, const CBox& area) {
-        return std::abs(outer.y - area.y) <= SPLIT_SEAM_TOLERANCE && std::abs(outer.h - area.h) <= SPLIT_SEAM_TOLERANCE &&
-            outer.w >= SPLIT_MIN_CLIENT_SIZE && outer.w <= area.w - SPLIT_MIN_CLIENT_SIZE;
+        return std::abs(outer.y - area.y) <= SPLIT_SEAM_TOLERANCE && std::abs(outer.h - area.h) <= SPLIT_SEAM_TOLERANCE && outer.w >= SPLIT_MIN_CLIENT_SIZE &&
+            outer.w <= area.w - SPLIT_MIN_CLIENT_SIZE;
     }
 
     bool touchesEdge(const CBox& outer, const CBox& area, bool leftEdge) {
-        return leftEdge ? std::abs(outer.x - area.x) <= SPLIT_SEAM_TOLERANCE
-                        : std::abs((outer.x + outer.w) - (area.x + area.w)) <= SPLIT_SEAM_TOLERANCE;
+        return leftEdge ? std::abs(outer.x - area.x) <= SPLIT_SEAM_TOLERANCE : std::abs((outer.x + outer.w) - (area.x + area.w)) <= SPLIT_SEAM_TOLERANCE;
     }
 
     void raisePair(const PHLWINDOW& partner, const PHLWINDOW& focused) {
@@ -125,8 +124,7 @@ void CDefaultFloatingAlgorithm::setPreviewGoal(const std::optional<CBox>& box, c
     damagePreview();
 }
 
-CDefaultFloatingAlgorithm::SEdgeZoneResult CDefaultFloatingAlgorithm::zoneForSnap(const SP<CSpace>& space, const SP<ITarget>& target, const CBox& area,
-                                                                                  eFloatingSnap snap) const {
+CDefaultFloatingAlgorithm::SEdgeZoneResult CDefaultFloatingAlgorithm::zoneForSnap(const SP<CSpace>& space, const SP<ITarget>& target, const CBox& area, eFloatingSnap snap) const {
     const double HW           = std::round(area.w / 2.0);
     const double HH           = std::round(area.h / 2.0);
     double       leftColW     = HW;
@@ -270,9 +268,9 @@ void CDefaultFloatingAlgorithm::dragBegan(SP<ITarget> target, const Vector2D& po
         const CBox POS      = target->position();
         const auto PRE_SIZE = RECORD.preTileBox.size();
         if (boxMatchesWithin(POS, RECORD.tiledBox, EDGE_TILE_MATCH_TOLERANCE) && PRE_SIZE.x > 0 && PRE_SIZE.y > 0) {
-            const auto     RESERVED      = reservedExtents(target);
+            const auto     RESERVED       = reservedExtents(target);
             const CBox     DEPARTED_OUTER = POS.copy().addExtents(RESERVED);
-            const Vector2D REL           = {
+            const Vector2D REL            = {
                 POS.w > 0 ? std::clamp((pointer.x - POS.x) / POS.w, 0.0, 1.0) : 0.5,
                 POS.h > 0 ? std::clamp((pointer.y - POS.y) / POS.h, 0.0, 1.0) : 0.5,
             };
@@ -363,20 +361,16 @@ void CDefaultFloatingAlgorithm::applyEdgeSnap(const SP<ITarget>& target, const S
         const bool SAME_ROW = std::abs(otherOuter.y - OUTER_BOX.y) <= SPLIT_SEAM_TOLERANCE && std::abs(otherOuter.h - OUTER_BOX.h) <= SPLIT_SEAM_TOLERANCE;
 
         if (SAME_COL && otherOuter.h > OUTER_BOX.h + SPLIT_MIN_CLIENT_SIZE) {
-            if (OUTER_BOX.y > otherOuter.y + SPLIT_MIN_CLIENT_SIZE &&
-                std::abs((OUTER_BOX.y + OUTER_BOX.h) - (otherOuter.y + otherOuter.h)) <= SPLIT_SEAM_TOLERANCE)
+            if (OUTER_BOX.y > otherOuter.y + SPLIT_MIN_CLIENT_SIZE && std::abs((OUTER_BOX.y + OUTER_BOX.h) - (otherOuter.y + otherOuter.h)) <= SPLIT_SEAM_TOLERANCE)
                 return CBox{otherOuter.x, otherOuter.y, otherOuter.w, OUTER_BOX.y - otherOuter.y};
-            if (std::abs(OUTER_BOX.y - otherOuter.y) <= SPLIT_SEAM_TOLERANCE &&
-                OUTER_BOX.y + OUTER_BOX.h < otherOuter.y + otherOuter.h - SPLIT_MIN_CLIENT_SIZE) {
+            if (std::abs(OUTER_BOX.y - otherOuter.y) <= SPLIT_SEAM_TOLERANCE && OUTER_BOX.y + OUTER_BOX.h < otherOuter.y + otherOuter.h - SPLIT_MIN_CLIENT_SIZE) {
                 const double NEW_Y = OUTER_BOX.y + OUTER_BOX.h;
                 return CBox{otherOuter.x, NEW_Y, otherOuter.w, (otherOuter.y + otherOuter.h) - NEW_Y};
             }
         } else if (SAME_ROW && otherOuter.w > OUTER_BOX.w + SPLIT_MIN_CLIENT_SIZE) {
-            if (OUTER_BOX.x > otherOuter.x + SPLIT_MIN_CLIENT_SIZE &&
-                std::abs((OUTER_BOX.x + OUTER_BOX.w) - (otherOuter.x + otherOuter.w)) <= SPLIT_SEAM_TOLERANCE)
+            if (OUTER_BOX.x > otherOuter.x + SPLIT_MIN_CLIENT_SIZE && std::abs((OUTER_BOX.x + OUTER_BOX.w) - (otherOuter.x + otherOuter.w)) <= SPLIT_SEAM_TOLERANCE)
                 return CBox{otherOuter.x, otherOuter.y, OUTER_BOX.x - otherOuter.x, otherOuter.h};
-            if (std::abs(OUTER_BOX.x - otherOuter.x) <= SPLIT_SEAM_TOLERANCE &&
-                OUTER_BOX.x + OUTER_BOX.w < otherOuter.x + otherOuter.w - SPLIT_MIN_CLIENT_SIZE) {
+            if (std::abs(OUTER_BOX.x - otherOuter.x) <= SPLIT_SEAM_TOLERANCE && OUTER_BOX.x + OUTER_BOX.w < otherOuter.x + otherOuter.w - SPLIT_MIN_CLIENT_SIZE) {
                 const double NEW_X = OUTER_BOX.x + OUTER_BOX.w;
                 return CBox{NEW_X, otherOuter.y, (otherOuter.x + otherOuter.w) - NEW_X, otherOuter.h};
             }
@@ -467,8 +461,8 @@ bool CDefaultFloatingAlgorithm::trySwapOppositeHalf(const SP<CSpace>& space, con
     if (SELF_IT == m_tiledTargets.end() || !boxMatchesWithin(target->position(), SELF_IT->second.tiledBox, EDGE_TILE_MATCH_TOLERANCE))
         return false;
 
-    const auto SELF_RES   = reservedExtents(target);
-    const CBox SELF_OUTER = target->position().copy().addExtents(SELF_RES);
+    const auto SELF_RES    = reservedExtents(target);
+    const CBox SELF_OUTER  = target->position().copy().addExtents(SELF_RES);
     const bool GOING_RIGHT = snap == FLOATING_SNAP_RIGHT;
     if (!isFullHeightColumn(SELF_OUTER, area) || !touchesEdge(SELF_OUTER, area, GOING_RIGHT))
         return false;
@@ -496,9 +490,9 @@ bool CDefaultFloatingAlgorithm::trySwapOppositeHalf(const SP<CSpace>& space, con
     const CBox   NEW_SELF    = GOING_RIGHT ? CBox{area.x + PARTNER_W, area.y, SELF_W, area.h} : CBox{area.x, area.y, SELF_W, area.h};
     const CBox   NEW_PARTNER = GOING_RIGHT ? CBox{area.x, area.y, PARTNER_W, area.h} : CBox{area.x + SELF_W, area.y, PARTNER_W, area.h};
 
-    const auto PARTNER_RES    = reservedExtents(partner);
-    const CBox SELF_CLIENT    = insetForReserved(NEW_SELF, SELF_RES);
-    const CBox PARTNER_CLIENT = insetForReserved(NEW_PARTNER, PARTNER_RES);
+    const auto   PARTNER_RES    = reservedExtents(partner);
+    const CBox   SELF_CLIENT    = insetForReserved(NEW_SELF, SELF_RES);
+    const CBox   PARTNER_CLIENT = insetForReserved(NEW_PARTNER, PARTNER_RES);
     if (!fitsSizeHints(target, SELF_CLIENT) || !fitsSizeHints(partner, PARTNER_CLIENT))
         return false;
 
@@ -606,8 +600,8 @@ uint8_t CDefaultFloatingAlgorithm::resizeDragBegan(SP<ITarget> target, eRectCorn
         };
     };
 
-    const auto SELF_MEMBER = makeMember(target);
-    const CBox SELF_OUTER  = SELF_MEMBER.startOuter;
+    const auto                      SELF_MEMBER = makeMember(target);
+    const CBox                      SELF_OUTER  = SELF_MEMBER.startOuter;
 
     std::vector<SSplitResizeMember> candidates;
     for (const auto& weakT : SPACE->targets()) {
@@ -625,17 +619,16 @@ uint8_t CDefaultFloatingAlgorithm::resizeDragBegan(SP<ITarget> target, eRectCorn
 
     // Collect connected tiled siblings on both sides of an interior horizontal or vertical seam.
     const auto collectAxis = [&](bool xAxis, bool highEdge, double& outSeam, std::vector<SSplitResizeMember>& outBefore, std::vector<SSplitResizeMember>& outAfter) -> bool {
-        const auto posA  = [&](const CBox& b) { return xAxis ? b.x : b.y; };
-        const auto lenA  = [&](const CBox& b) { return xAxis ? b.w : b.h; };
-        const auto posB  = [&](const CBox& b) { return xAxis ? b.y : b.x; };
-        const auto lenB  = [&](const CBox& b) { return xAxis ? b.h : b.w; };
-        const auto ptrA  = xAxis ? pointer.x : pointer.y;
-        const auto ptrB  = xAxis ? pointer.y : pointer.x;
+        const auto   posA = [&](const CBox& b) { return xAxis ? b.x : b.y; };
+        const auto   lenA = [&](const CBox& b) { return xAxis ? b.w : b.h; };
+        const auto   posB = [&](const CBox& b) { return xAxis ? b.y : b.x; };
+        const auto   lenB = [&](const CBox& b) { return xAxis ? b.h : b.w; };
+        const auto   ptrA = xAxis ? pointer.x : pointer.y;
+        const auto   ptrB = xAxis ? pointer.y : pointer.x;
 
-        const double SEAM          = highEdge ? (posA(SELF_OUTER) + lenA(SELF_OUTER)) : posA(SELF_OUTER);
-        const bool   INTERIOR      = SEAM > posA(AREA) + SPLIT_SEAM_TOLERANCE && SEAM < posA(AREA) + lenA(AREA) - SPLIT_SEAM_TOLERANCE;
-        const bool   ON_CROSS_EDGE = std::abs(ptrB - posB(SELF_OUTER)) <= SPLIT_BORDER_EDGE_SLOP ||
-            std::abs(ptrB - (posB(SELF_OUTER) + lenB(SELF_OUTER))) <= SPLIT_BORDER_EDGE_SLOP;
+        const double SEAM        = highEdge ? (posA(SELF_OUTER) + lenA(SELF_OUTER)) : posA(SELF_OUTER);
+        const bool   INTERIOR    = SEAM > posA(AREA) + SPLIT_SEAM_TOLERANCE && SEAM < posA(AREA) + lenA(AREA) - SPLIT_SEAM_TOLERANCE;
+        const bool ON_CROSS_EDGE = std::abs(ptrB - posB(SELF_OUTER)) <= SPLIT_BORDER_EDGE_SLOP || std::abs(ptrB - (posB(SELF_OUTER) + lenB(SELF_OUTER))) <= SPLIT_BORDER_EDGE_SLOP;
         if (!INTERIOR || (!forcedEdge && ON_CROSS_EDGE && std::abs(ptrA - SEAM) > SPLIT_SEAM_GRAB_SLOP))
             return false;
 
@@ -710,8 +703,8 @@ bool CDefaultFloatingAlgorithm::resizeDragMoved(SP<ITarget> target, const Vector
 
     const auto clampSeam = [](bool xAxis, double startSeam, double deltaAxis, const std::vector<SSplitResizeMember>& beforeSide,
                               const std::vector<SSplitResizeMember>& afterSide) -> double {
-        double lo = -1e9;
-        double hi = 1e9;
+        double lo     = -1e9;
+        double hi     = 1e9;
         auto   bounds = [&](const SSplitResizeMember& m, double& outMinLen, double& outMaxLen) {
             const double PAD   = xAxis ? (m.reserved.topLeft.x + m.reserved.bottomRight.x) : (m.reserved.topLeft.y + m.reserved.bottomRight.y);
             const double MIN_C = xAxis ? m.minClientSize.x : m.minClientSize.y;
@@ -904,4 +897,3 @@ void CDefaultFloatingAlgorithm::reclaimSubdividedColumn(const SP<ITarget>& depar
     partner->damageEntire();
     syncTiledRecord(partner, partnerRes, AREA);
 }
-

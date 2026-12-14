@@ -121,39 +121,39 @@ namespace Desktop::View {
         virtual PHLWINDOW              parent() const   = 0;
         virtual SBackendClientID       clientID() const = 0;
 
-        virtual bool                   initialCommit() const                    = 0;
+        virtual bool                   initialCommit() const = 0;
         virtual bool                   clientDecorated() const {
             return traits().csd;
         }
-        virtual bool                   hasPendingResize() const                 = 0;
-        virtual SClientGeometry        geometry() const                         = 0;
-        virtual SGeometryHints         geometryHints(eBackendState state) const = 0;
-        virtual SBackendMetadata       metadata() const                         = 0;
-        virtual SBackendTraits         traits() const                           = 0;
-        virtual double                 surfaceScale() const                     = 0;
-        virtual Vector2D               reportedSize() const                     = 0;
+        virtual bool             hasPendingResize() const                 = 0;
+        virtual SClientGeometry  geometry() const                         = 0;
+        virtual SGeometryHints   geometryHints(eBackendState state) const = 0;
+        virtual SBackendMetadata metadata() const                         = 0;
+        virtual SBackendTraits   traits() const                           = 0;
+        virtual double           surfaceScale() const                     = 0;
+        virtual Vector2D         reportedSize() const                     = 0;
 
-        virtual CBox                   clientToLogical(const CBox& box, PHLMONITOR preferredMonitor) const = 0;
-        virtual CBox                   logicalToClient(const CBox& box, PHLMONITOR preferredMonitor) const = 0;
-        virtual Vector2D               surfaceLocalToBuffer(const Vector2D& local) const                   = 0;
-        virtual Vector2D               bufferToSurfaceLocal(const Vector2D& buffer) const                  = 0;
-        virtual Vector2D               globalToBuffer(const Vector2D& pos, const Vector2D& origin) const   = 0;
+        virtual CBox             clientToLogical(const CBox& box, PHLMONITOR preferredMonitor) const = 0;
+        virtual CBox             logicalToClient(const CBox& box, PHLMONITOR preferredMonitor) const = 0;
+        virtual Vector2D         surfaceLocalToBuffer(const Vector2D& local) const                   = 0;
+        virtual Vector2D         bufferToSurfaceLocal(const Vector2D& buffer) const                  = 0;
+        virtual Vector2D         globalToBuffer(const Vector2D& pos, const Vector2D& origin) const   = 0;
 
-        virtual void                   configure(const CBox& logicalBox, PHLMONITOR preferredMonitor, bool force = false) = 0;
-        virtual void                   acknowledgeConfigure(const CBox& clientBox)                                        = 0;
-        virtual void                   setActive(bool active)                                                             = 0;
-        virtual void                   setFullscreen(bool fullscreen)                                                     = 0;
-        virtual void                   setMaximized(bool maximized)                                                       = 0;
-        virtual void                   setTiled(bool tiled)                                                               = 0;
-        virtual void                   setTiledEdges(uint8_t edges) {
+        virtual void             configure(const CBox& logicalBox, PHLMONITOR preferredMonitor, bool force = false) = 0;
+        virtual void             acknowledgeConfigure(const CBox& clientBox)                                        = 0;
+        virtual void             setActive(bool active)                                                             = 0;
+        virtual void             setFullscreen(bool fullscreen)                                                     = 0;
+        virtual void             setMaximized(bool maximized)                                                       = 0;
+        virtual void             setTiled(bool tiled)                                                               = 0;
+        virtual void             setTiledEdges(uint8_t edges) {
             setTiled(edges != TILED_EDGE_NONE);
         }
-        virtual void                   setResizing(bool resizing)                                                         = 0;
-        virtual bool                   setSuspended(bool suspended)                                                       = 0;
-        virtual void                   setMinimized(bool minimized)                                                       = 0;
-        virtual void                   restackToTop()                                                                     = 0;
-        virtual void                   close()                                                                            = 0;
-        virtual void                   ping()                                                                             = 0;
+        virtual void setResizing(bool resizing)   = 0;
+        virtual bool setSuspended(bool suspended) = 0;
+        virtual void setMinimized(bool minimized) = 0;
+        virtual void restackToTop()               = 0;
+        virtual void close()                      = 0;
+        virtual void ping()                       = 0;
 
         struct {
             CSignalT<>                       map;

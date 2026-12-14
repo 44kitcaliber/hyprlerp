@@ -22,7 +22,7 @@ namespace {
     constexpr size_t MAX_TOPLEVELS_SESSION   = CSessionStore::MAX_TOPLEVELS_PER_SESSION;
     constexpr int    FLUSH_DEBOUNCE_MS       = 1000;
 
-    bool isValidUtf8(std::string_view s) {
+    bool             isValidUtf8(std::string_view s) {
         size_t i = 0;
         while (i < s.size()) {
             const unsigned char c = sc<unsigned char>(s[i]);
@@ -77,8 +77,7 @@ namespace {
     }
 
     bool isValidReason(xdgSessionManagerV1Reason reason) {
-        return reason == XDG_SESSION_MANAGER_V1_REASON_LAUNCH || reason == XDG_SESSION_MANAGER_V1_REASON_RECOVER ||
-            reason == XDG_SESSION_MANAGER_V1_REASON_SESSION_RESTORE;
+        return reason == XDG_SESSION_MANAGER_V1_REASON_LAUNCH || reason == XDG_SESSION_MANAGER_V1_REASON_RECOVER || reason == XDG_SESSION_MANAGER_V1_REASON_SESSION_RESTORE;
     }
 
     SSessionToplevelState snapshotFromWindow(PHLWINDOW window) {

@@ -38,7 +38,7 @@ namespace {
     constexpr uint8_t NULL_STREAK         = 10;
     constexpr size_t  MAX_TRACKED_COMMITS = 64;
 
-    bool sameColor(const CHyprColor& a, const CHyprColor& b) {
+    bool              sameColor(const CHyprColor& a, const CHyprColor& b) {
         constexpr float EPS = 0.004F;
         return std::abs(a.r - b.r) <= EPS && std::abs(a.g - b.g) <= EPS && std::abs(a.b - b.b) <= EPS;
     }
@@ -109,7 +109,7 @@ namespace {
             const double center  = dim / 2.0;
             const double radius  = std::max(1.0, size / 2.0 - 0.65 * scale);
 
-            auto* shadow = cairo_pattern_create_radial(center, center + shadowY, radius * 0.65, center, center + shadowY, radius + pad);
+            auto*        shadow = cairo_pattern_create_radial(center, center + shadowY, radius * 0.65, center, center + shadowY, radius + pad);
             cairo_pattern_add_color_stop_rgba(shadow, 0, 0, 0, 0, active ? 0.23 : 0.13);
             cairo_pattern_add_color_stop_rgba(shadow, 1, 0, 0, 0, 0);
             cairo_set_source(cr, shadow);
@@ -156,7 +156,7 @@ namespace {
     }
 
     void flatButton(Render::CRenderContext& ctx, const CBox& box, const CBox& clip, const CHyprColor& ink, const CHyprColor& button, float scale, float alpha, float lit) {
-        const int size = std::max(1, sc<int>(std::round(Style::button() * scale)));
+        const int                   size = std::max(1, sc<int>(std::round(Style::button() * scale)));
         CRectPassElement::SRectData data;
         data.box     = centeredSquare(box, size);
         data.clipBox = clip;
@@ -370,8 +370,8 @@ void CTitleBar::paint(Render::CRenderContext& ctx, PHLMONITOR monitor, float a, 
     const int room = sc<int>(std::floor((bar.w - 2 * (Style::inset() + Style::BUTTONS * (Style::button() + Style::gap()))) * scale));
     if (w->metadata().title().empty() || room <= 0)
         return;
-    const auto font = Style::font();
-    const auto k    = std::format("{}\n{}\n{}\n{}\n{}\n{}\n{}", w->metadata().title(), scale, room, colorKey(ink.text), font.family, font.points, font.weight);
+    const auto           font = Style::font();
+    const auto           k    = std::format("{}\n{}\n{}\n{}\n{}\n{}\n{}", w->metadata().title(), scale, room, colorKey(ink.text), font.family, font.points, font.weight);
     SP<Render::ITexture> titleTex;
     for (const auto& entry : m_titleCache) {
         if (entry.tex && entry.key == k) {
@@ -388,7 +388,7 @@ void CTitleBar::paint(Render::CRenderContext& ctx, PHLMONITOR monitor, float a, 
     }
     if (!titleTex)
         return;
-    const auto                           local = toLocal({bar.x, bar.y, bar.w, Style::height()});
+    const auto                   local = toLocal({bar.x, bar.y, bar.w, Style::height()});
     CTexPassElement::SRenderData title;
     title.tex     = titleTex;
     title.box     = CBox{local.middle() - titleTex->m_size / 2, titleTex->m_size}.round();
@@ -405,15 +405,15 @@ void CTitleBar::drawGlyph(Render::CRenderContext& ctx, int button, const CBox& b
     bool      inserted = false;
     auto&     tex      = state().cacheSlot(std::format("{}:{}:{}:{}", button, size, glyph, colorKey(color)), inserted);
     if (inserted) {
-        const auto          svg = Hugeicons::windowGlyphs[button];
+        const auto           svg = Hugeicons::windowGlyphs[button];
         Hyprgraphics::CImage image(std::span<const uint8_t>{reinterpret_cast<const uint8_t*>(svg.data()), svg.size()}, Hyprgraphics::IMAGE_FORMAT_SVG, {glyph, glyph});
-        const auto          mask = image.cairoSurface();
+        const auto           mask = image.cairoSurface();
         if (!image.success() || !mask || mask->status() != CAIRO_STATUS_SUCCESS) {
             LOG(Log::ERR, "[titlebar] Could not draw Hugeicons glyph {}: {}", button, image.getError());
             return;
         }
-        const auto   surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size);
-        const auto   cr      = cairo_create(surface);
+        const auto surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size);
+        const auto cr      = cairo_create(surface);
         cairo_set_source_rgba(cr, color.r, color.g, color.b, color.a);
         const double inset = (size - glyph) / 2.0;
         cairo_mask_surface(cr, mask->cairo(), inset, inset);

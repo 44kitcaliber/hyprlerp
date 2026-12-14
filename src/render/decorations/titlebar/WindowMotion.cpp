@@ -19,9 +19,9 @@
 using namespace TitleBarDecor;
 
 namespace {
-    std::vector<CHyprSignalListener>              g_listeners;
-    std::unordered_map<PHLWINDOWREF, UP<CGenie>>  g_effects;
-    std::vector<UP<CGenie>>                       g_closing;
+    std::vector<CHyprSignalListener>             g_listeners;
+    std::unordered_map<PHLWINDOWREF, UP<CGenie>> g_effects;
+    std::vector<UP<CGenie>>                      g_closing;
 
     struct SOpening {
         PHLWINDOWREF    window;
@@ -32,7 +32,7 @@ namespace {
 
     std::unordered_map<PHLWINDOWREF, SOpening> g_opening;
 
-    void resetWorkspaceFade(PHLWINDOW window) {
+    void                                       resetWorkspaceFade(PHLWINDOW window) {
         window->presentation().alpha(Desktop::View::WINDOW_ALPHA_MOVE_TO_WORKSPACE)->setValueAndWarp(1.F);
         window->presentation().alpha(Desktop::View::WINDOW_ALPHA_MOVE_FROM_WORKSPACE)->setValueAndWarp(1.F);
         window->presentation().resetMonitorMovedFrom();

@@ -95,22 +95,22 @@ class CSessionLockManager {
         CSessionLockManager* parent = nullptr;
     };
 
-    static constexpr size_t             MAX_RESPAWN_RETRIES = 5;
-    static constexpr auto               RESPAWN_WINDOW      = std::chrono::seconds(30);
+    static constexpr size_t         MAX_RESPAWN_RETRIES = 5;
+    static constexpr auto           RESPAWN_WINDOW      = std::chrono::seconds(30);
 
-    UP<SSessionLock>                    m_sessionLock;
-    wl_client*                          m_pAuthorizedLockClient = nullptr;
-    SAuthorizedClientDestroyWrapper     m_authorizedClientDestroyListener;
-    bool                                m_authorizedClientListenerAttached = false;
-    bool                                m_managedLockActive                = false;
-    bool                                m_suppressAuthorizedDisconnect     = false;
-    pid_t                               m_managedLockPid                   = -1;
-    int                                 m_managedLockPidFd                 = -1;
-    wl_event_source*                    m_managedLockPidSource             = nullptr;
-    SP<CEventLoopTimer>                 m_respawnTimer;
-    std::vector<Time::steady_tp>        m_crashTimestamps;
-    CTimer                              m_forceLockTimer;
-    std::unordered_set<uint64_t>        m_shieldRenderedMonitors;
+    UP<SSessionLock>                m_sessionLock;
+    wl_client*                      m_pAuthorizedLockClient = nullptr;
+    SAuthorizedClientDestroyWrapper m_authorizedClientDestroyListener;
+    bool                            m_authorizedClientListenerAttached = false;
+    bool                            m_managedLockActive                = false;
+    bool                            m_suppressAuthorizedDisconnect     = false;
+    pid_t                           m_managedLockPid                   = -1;
+    int                             m_managedLockPidFd                 = -1;
+    wl_event_source*                m_managedLockPidSource             = nullptr;
+    SP<CEventLoopTimer>             m_respawnTimer;
+    std::vector<Time::steady_tp>    m_crashTimestamps;
+    CTimer                          m_forceLockTimer;
+    std::unordered_set<uint64_t>    m_shieldRenderedMonitors;
 
     struct {
         CHyprSignalListener newLock;
@@ -144,6 +144,6 @@ class CSessionLockManager {
 
 inline UP<CSessionLockManager> g_pSessionLockManager;
 
-inline bool CSessionLockManager::locked() {
+inline bool                    CSessionLockManager::locked() {
     return g_pSessionLockManager && g_pSessionLockManager->isSessionLocked();
 }

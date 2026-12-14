@@ -474,7 +474,5 @@ bool truthy(const std::string& str) {
     for (unsigned char ch : str)
         lower.push_back(sc<char>(std::tolower(ch)));
 
-    return [&](auto&&... prefixes) -> bool {
-        return (... || lower.starts_with(prefixes));
-    }("true"sv, "yes"sv, "on"sv);
+    return [&](auto&&... prefixes) -> bool { return (... || lower.starts_with(prefixes)); }("true"sv, "yes"sv, "on"sv);
 }

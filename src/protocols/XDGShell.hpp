@@ -281,8 +281,8 @@ class CXDGWMBase {
 
   private:
     SP<CXdgWmBase>          m_resource;
-    wl_client*              m_client            = nullptr;
-    uint32_t                m_lastPingSerial    = 0;
+    wl_client*              m_client         = nullptr;
+    uint32_t                m_lastPingSerial = 0;
     std::optional<uint32_t> m_pendingPingSerial;
 };
 

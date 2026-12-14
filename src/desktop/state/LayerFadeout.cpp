@@ -79,7 +79,7 @@ SP<CLayerFadeout> CLayerFadeout::create(PHLLS layer, SP<Render::IFramebuffer> sn
         }
     }
     fadeout->m_zIndex = layerZIndex(layer);
-    fadeout->m_source      = {
+    fadeout->m_source = {
         .type          = eFadeoutSource::LAYER,
         .noScreenShare = layer->m_ruleApplicator->noScreenShare().valueOrDefault(),
     };

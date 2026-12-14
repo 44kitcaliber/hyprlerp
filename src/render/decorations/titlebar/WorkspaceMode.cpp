@@ -26,7 +26,7 @@ namespace {
     std::vector<std::pair<PHLWINDOWREF, PHLWORKSPACEREF>> g_pendingMoves;
     SP<CEventLoopTimer>                                   g_moveTimer;
 
-    bool normalWorkspace(PHLWORKSPACE workspace) {
+    bool                                                  normalWorkspace(PHLWORKSPACE workspace) {
         return workspace && workspace->type() == Workspace::eWorkspaceType::NORMAL;
     }
 

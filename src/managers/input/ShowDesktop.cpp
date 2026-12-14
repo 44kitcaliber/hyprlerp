@@ -15,7 +15,7 @@
 #include <cmath>
 
 namespace {
-    constexpr double EDGE_PEEK = 28.0;
+    constexpr double          EDGE_PEEK = 28.0;
 
     Hyprutils::Math::Vector2D computeEdgeTarget(const Hyprutils::Math::Vector2D& pos, const Hyprutils::Math::Vector2D& size, const PHLMONITOR& mon, size_t index) {
         const double monLeft   = mon->m_position.x;

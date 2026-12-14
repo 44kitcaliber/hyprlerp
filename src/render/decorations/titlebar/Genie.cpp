@@ -28,7 +28,7 @@ namespace {
     };
     std::unordered_map<PHLMONITORREF, SGenieBlurPoolEntry> g_blurFBs;
 
-    double smoothstep(double from, double to, double value) {
+    double                                                 smoothstep(double from, double to, double value) {
         const double t = std::clamp((value - from) / (to - from), 0.0, 1.0);
         return t * t * (3 - 2 * t);
     }
@@ -39,11 +39,11 @@ namespace {
         const double END    = target.y + target.h / 2;
         const double TOP    = std::lerp(frame.y, END, FALL);
         const double BOTTOM = std::lerp(frame.y + frame.h, END, NECK);
-        const double X      = source.x + source.w * u, Y = source.y + source.h * v;
-        const double V      = (Y - frame.y) / frame.h;
-        const double PULL   = FALL + (1 - FALL) * NECK * smoothstep(0, 1, V);
-        const double LEFT   = std::lerp(frame.x, target.x, PULL);
-        const double RIGHT  = std::lerp(frame.x + frame.w, target.x + target.w, PULL);
+        const double X = source.x + source.w * u, Y = source.y + source.h * v;
+        const double V     = (Y - frame.y) / frame.h;
+        const double PULL  = FALL + (1 - FALL) * NECK * smoothstep(0, 1, V);
+        const double LEFT  = std::lerp(frame.x, target.x, PULL);
+        const double RIGHT = std::lerp(frame.x + frame.w, target.x + target.w, PULL);
         // Deform relative to the window frame so shadow padding does not delay the neck.
         return {std::lerp(LEFT, RIGHT, (X - frame.x) / frame.w), std::lerp(TOP, BOTTOM, V)};
     }
@@ -110,7 +110,7 @@ namespace {
         const double  TOP    = std::lerp(frame.y, END, FALL);
         const double  BOTTOM = std::lerp(frame.y + frame.h, END, NECK);
         const auto    VERTEX = [&](double u, double v) -> SMeshRenderVertex {
-            const double X     = source.x + source.w * u, Y = source.y + source.h * v;
+            const double X = source.x + source.w * u, Y = source.y + source.h * v;
             const double V     = (Y - frame.y) / frame.h;
             const double PULL  = FALL + (1 - FALL) * NECK * smoothstep(0, 1, V);
             const double LEFT  = std::lerp(frame.x, target.x, PULL);
@@ -128,8 +128,7 @@ namespace {
     class CGeniePass : public IPassElement {
       public:
         CGeniePass(SP<Render::IFramebuffer> snapshot, SP<Render::IFramebuffer> blur, const CBox& source, const CBox& frame, const CBox& target, const Vector2D& output,
-                   const std::vector<float>& poses, bool privateContent) :
-            m_snapshot(snapshot), m_blur(blur), m_poseCount(poses.size()), m_private(privateContent) {
+                   const std::vector<float>& poses, bool privateContent) : m_snapshot(snapshot), m_blur(blur), m_poseCount(poses.size()), m_private(privateContent) {
             constexpr size_t VERTS_PER_POSE = 32 * 6;
             m_vertices.reserve(poses.size() * VERTS_PER_POSE);
             for (float pose : poses) {
@@ -164,14 +163,14 @@ namespace {
                     return {};
                 CRegion blurDamage{blurBox};
                 {
-                    auto state       = ctx.saveDrawState();
-                    auto framebuffer = g_pHyprRenderer->bindTempFB(ctx, m_blur);
+                    auto state                 = ctx.saveDrawState();
+                    auto framebuffer           = g_pHyprRenderer->bindTempFB(ctx, m_blur);
                     ctx.m_data.renderModif     = {};
                     ctx.m_data.clipBox         = {};
                     ctx.m_data.transformDamage = false;
                     ctx.m_data.damage          = blurDamage;
                     g_pHyprRenderer->draw(ctx, CClearPassElement::SClearData{CHyprColor{0, 0, 0, 0}}, blurDamage);
-                    const bool BLEND = GL->blendEnabled();
+                    const bool                BLEND = GL->blendEnabled();
                     const Render::CScopeGuard restoreBlend([GL, BLEND] {
                         GL->blendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
                         GL->blend(BLEND);
@@ -187,11 +186,21 @@ namespace {
             return {};
         }
 
-        bool                needsLiveBlur(Render::CRenderContext&) override { return false; }
-        bool                needsPrecomputeBlur(Render::CRenderContext&) override { return false; }
-        const char*         passName() override { return "CGeniePass"; }
-        ePassElementType    type() override { return EK_CUSTOM; }
-        std::optional<CBox> boundingBox(Render::CRenderContext&) override { return m_bounds; }
+        bool needsLiveBlur(Render::CRenderContext&) override {
+            return false;
+        }
+        bool needsPrecomputeBlur(Render::CRenderContext&) override {
+            return false;
+        }
+        const char* passName() override {
+            return "CGeniePass";
+        }
+        ePassElementType type() override {
+            return EK_CUSTOM;
+        }
+        std::optional<CBox> boundingBox(Render::CRenderContext&) override {
+            return m_bounds;
+        }
 
       private:
         SP<Render::IFramebuffer>       m_snapshot, m_blur;
@@ -204,9 +213,9 @@ namespace {
 
 UP<CGenie> CGenie::capture(PHLWINDOW window, const CBox& target, float from, SP<Render::IFramebuffer> provided) {
     const auto  MONITOR = window ? window->m_monitor.lock() : nullptr;
-    const char* WHY     = !MONITOR ? "window has no monitor" :
-        !Style::motionEnabled()    ? "window motion is off" :
-        !g_pHyprRenderer->glBackend() ? "no GL backend" :
+    const char* WHY     = !MONITOR                          ? "window has no monitor" :
+        !Style::motionEnabled()                             ? "window motion is off" :
+        !g_pHyprRenderer->glBackend()                       ? "no GL backend" :
         window->m_ruleApplicator->noAnim().valueOrDefault() ? "noanim rule" :
                                                               nullptr;
     if (WHY) {
@@ -235,8 +244,7 @@ UP<CGenie> CGenie::capture(PHLWINDOW window, const CBox& target, float from, SP<
 
 CGenie::CGenie(PHLWINDOW window, const CBox& target, SP<Render::IFramebuffer> snapshot, float from) :
     m_window(window), m_monitor(window->m_monitor), m_workspace(window->m_workspace), m_target(target),
-    m_windowBox(window->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT)), m_snapshot(snapshot),
-    m_private(window->m_ruleApplicator->noScreenShare().valueOrDefault()) {
+    m_windowBox(window->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT)), m_snapshot(snapshot), m_private(window->m_ruleApplicator->noScreenShare().valueOrDefault()) {
     const auto MONITOR = monitor();
     m_source           = window->getFullWindowBoundingBox().translate(-MONITOR->m_position).intersection({0, 0, MONITOR->m_size.x, MONITOR->m_size.y});
     m_frame            = window->getWindowBoxUnified(Desktop::View::RESERVED_EXTENTS).translate(-MONITOR->m_position);
@@ -275,10 +283,10 @@ void CGenie::paint(Render::CRenderContext& ctx) const {
     const float        CURRENT = m_progress->value();
     std::vector<float> poses{CURRENT};
     if (m_blur && m_config && Style::minimizeExposure() > 0) {
-        const auto  CURVE    = Animation::mgr()->getBezier(m_progress->getBezierName());
-        const float PHASE    = m_progress->getPercent();
-        const float SHUTTER  = sc<float>(Style::minimizeExposure()) / (m_config->internalSpeed * 100.F);
-        const float LO       = std::min(m_from, CURRENT), HI = std::max(m_from, CURRENT);
+        const auto  CURVE   = Animation::mgr()->getBezier(m_progress->getBezierName());
+        const float PHASE   = m_progress->getPercent();
+        const float SHUTTER = sc<float>(Style::minimizeExposure()) / (m_config->internalSpeed * 100.F);
+        const float LO = std::min(m_from, CURRENT), HI = std::max(m_from, CURRENT);
         const auto  sampleAt = [&](float t) {
             const float CLAMPED = std::clamp(t, 0.F, 1.F);
             const float VALUE   = std::lerp(m_from, m_progress->goal(), CURVE ? CURVE->getYForPoint(CLAMPED) : CLAMPED);
@@ -301,8 +309,9 @@ void CGenie::paint(Render::CRenderContext& ctx) const {
             }
         }
     }
-    Render::IHyprRenderer::addPassElement(ctx, makeUnique<CGeniePass>(m_snapshot, m_blur, m_source, m_frame, m_target, MONITOR->m_size, poses,
-                                                                      m_private || (W && W->m_ruleApplicator->noScreenShare().valueOrDefault())));
+    Render::IHyprRenderer::addPassElement(
+        ctx,
+        makeUnique<CGeniePass>(m_snapshot, m_blur, m_source, m_frame, m_target, MONITOR->m_size, poses, m_private || (W && W->m_ruleApplicator->noScreenShare().valueOrDefault())));
 }
 
 CBox CGenie::currentBounds() const {

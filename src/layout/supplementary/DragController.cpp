@@ -240,10 +240,10 @@ bool CDragStateController::updateDragWindow() {
 void CDragStateController::dragBegin(SP<ITarget> target, eMouseBindMode mode, std::optional<eRectCorner> forcedEdge, bool exclusiveDeviceGrab) {
     clearResizeGate();
 
-    m_target              = target;
-    m_dragMode            = mode;
-    m_draggingTiled       = false;
-    m_splitResizeActive   = false;
+    m_target            = target;
+    m_dragMode          = mode;
+    m_draggingTiled     = false;
+    m_splitResizeActive = false;
     m_lastGeomEvent.reset();
     m_forcedGrabbedCorner = forcedEdge;
     m_exclusiveDeviceGrab = exclusiveDeviceGrab;
@@ -335,7 +335,7 @@ void CDragStateController::dragBegin(SP<ITarget> target, eMouseBindMode mode, st
         setClientResizingState(DRAGGINGTARGET, true);
         if (DRAGGINGTARGET->floating()) {
             if (const auto ALGO = floatingAlgoOf(DRAGGINGTARGET)) {
-                const uint8_t AXES = ALGO->resizeDragBegan(DRAGGINGTARGET, m_grabbedCorner, m_beginDragXY, m_forcedGrabbedCorner.has_value());
+                const uint8_t AXES  = ALGO->resizeDragBegan(DRAGGINGTARGET, m_grabbedCorner, m_beginDragXY, m_forcedGrabbedCorner.has_value());
                 m_splitResizeActive = AXES != 0;
                 if (AXES == 1)
                     Pointer::Cursor::overrideController->setOverride("ew-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);

@@ -398,7 +398,7 @@ uint32_t CXDGToplevelResource::setTiledEdges(uint8_t edges) {
         {Desktop::View::TILED_EDGE_BOTTOM, XDG_TOPLEVEL_STATE_TILED_BOTTOM},
     }};
 
-    bool changed = false;
+    bool                                                                 changed = false;
     for (const auto& [BIT, STATE] : TILED_STATES) {
         const bool WANT      = (edges & BIT) != 0;
         const bool HAS_STATE = std::ranges::find(m_pendingApply.states, STATE) != m_pendingApply.states.end();

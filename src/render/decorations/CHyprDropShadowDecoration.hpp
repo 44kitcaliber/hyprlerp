@@ -41,10 +41,9 @@ class CHyprDropShadowDecoration : public IHyprWindowDecoration {
     virtual void                       onWindowFocus() override;
 
     bool                               canRender(PHLMONITOR);
-    bool                               peekBackdropFingerprint(PHLMONITOR pMonitor, float a, const Render::SWindowRenderPresentation& presentation, CBox& outPhysBox,
-                                                               uint64_t& outHash) const;
-    SShadowRenderData                  getRenderData(Render::CRenderContext& ctx, PHLMONITOR, float const& a, const Render::SWindowRenderPresentation& presentation);
-    void                               reposition(Render::CRenderContext& ctx);
+    bool              peekBackdropFingerprint(PHLMONITOR pMonitor, float a, const Render::SWindowRenderPresentation& presentation, CBox& outPhysBox, uint64_t& outHash) const;
+    SShadowRenderData getRenderData(Render::CRenderContext& ctx, PHLMONITOR, float const& a, const Render::SWindowRenderPresentation& presentation);
+    void              reposition(Render::CRenderContext& ctx);
 
     // TODO remove
     void render(Render::CRenderContext& ctx, PHLMONITOR, float const& a, const Render::SWindowRenderPresentation& presentation);

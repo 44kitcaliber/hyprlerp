@@ -281,17 +281,17 @@ namespace Desktop::View {
         std::unordered_map<std::string, std::string> getEnv();
 
         // hyprlerp
-        Vector2D                           surfaceOrigin(eGeometricValueType type = GEOMETRIC_CURRENT) const;
-        std::optional<CBox>                clientGeometryCrop() const;
-        void                               setMinimized(bool minimized);
-        bool                               isMinimized() const;
-        std::vector<PHLWINDOW>             attachedModalChildren() const;
-        PHLWINDOW                          activeModalChild() const;
-        void                               setMinimizeRectangle(SP<CWLSurfaceResource> surface, const CBox& localBox);
-        CBox                               minimizeTargetBox() const;
-        SP<Render::IFramebuffer>           minimizeSnapshot() const;
-        void                               takeOverMinimizeVisual();
-        SP<Desktop::CWindowFadeout>        minimizeGhost() const;
+        Vector2D                    surfaceOrigin(eGeometricValueType type = GEOMETRIC_CURRENT) const;
+        std::optional<CBox>         clientGeometryCrop() const;
+        void                        setMinimized(bool minimized);
+        bool                        isMinimized() const;
+        std::vector<PHLWINDOW>      attachedModalChildren() const;
+        PHLWINDOW                   activeModalChild() const;
+        void                        setMinimizeRectangle(SP<CWLSurfaceResource> surface, const CBox& localBox);
+        CBox                        minimizeTargetBox() const;
+        SP<Render::IFramebuffer>    minimizeSnapshot() const;
+        void                        takeOverMinimizeVisual();
+        SP<Desktop::CWindowFadeout> minimizeGhost() const;
         struct SSizeChangeSnapshot {
             CBox                     oldBox;
             SP<Render::IFramebuffer> snapshot;

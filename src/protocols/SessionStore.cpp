@@ -244,9 +244,8 @@ void CSessionStore::save(std::string_view sessionId, const SPersistedSession& se
         if (!st.populated)
             continue;
         payload += std::format("t {} {} {} {} {} {} {} {} {} {} {} {} {}\n", encodeField(name), encodeField(st.monitorName), encodeField(st.workspaceName),
-                               st.hasFloatingBox ? 1 : 0, std::round(st.floatingBox.x), std::round(st.floatingBox.y), std::round(st.floatingBox.w),
-                               std::round(st.floatingBox.h), st.hasFloating ? 1 : 0, st.floating ? 1 : 0, st.maximized ? 1 : 0, st.fullscreen ? 1 : 0,
-                               st.pinned ? 1 : 0);
+                               st.hasFloatingBox ? 1 : 0, std::round(st.floatingBox.x), std::round(st.floatingBox.y), std::round(st.floatingBox.w), std::round(st.floatingBox.h),
+                               st.hasFloating ? 1 : 0, st.floating ? 1 : 0, st.maximized ? 1 : 0, st.fullscreen ? 1 : 0, st.pinned ? 1 : 0);
     }
 
     fs::path temp;

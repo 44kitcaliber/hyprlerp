@@ -32,16 +32,16 @@ class CTrackpadGestures {
         return m_activeGesture != nullptr;
     }
 
-    bool                             isPending() const {
+    bool isPending() const {
         return m_pendingCandidate;
     }
 
-    bool                             isHoldActive() const {
+    bool isHoldActive() const {
         return m_activeHold != nullptr;
     }
 
-    eTrackpadGestureDirection        dirForString(const std::string_view& s);
-    const char*                      stringForDir(eTrackpadGestureDirection dir);
+    eTrackpadGestureDirection dirForString(const std::string_view& s);
+    const char*               stringForDir(eTrackpadGestureDirection dir);
 
   private:
     struct SGestureData {
@@ -64,8 +64,8 @@ class CTrackpadGestures {
     bool                          hasCandidate(size_t fingers, bool pinch) const;
     bool                          cancelIfLocked();
 
-    SP<SGestureData>              m_activeHold        = nullptr;
-    uint32_t                      m_holdStartTimeMs   = 0;
+    SP<SGestureData>              m_activeHold      = nullptr;
+    uint32_t                      m_holdStartTimeMs = 0;
 };
 
 inline UP<CTrackpadGestures> g_pTrackpadGestures = makeUnique<CTrackpadGestures>();

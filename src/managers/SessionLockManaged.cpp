@@ -27,7 +27,7 @@
 
 extern char** environ;
 
-void CSessionLockManager::onAuthorizedLockClientDestroy(wl_listener* listener, void*) {
+void          CSessionLockManager::onAuthorizedLockClientDestroy(wl_listener* listener, void*) {
     SAuthorizedClientDestroyWrapper* wrap = wl_container_of(listener, wrap, listener);
     if (wrap && wrap->parent)
         wrap->parent->onAuthorizedClientDestroy();
@@ -123,7 +123,7 @@ void CSessionLockManager::destroyAuthorizedLockClient() {
     const bool prevSuppress        = m_suppressAuthorizedDisconnect;
     m_suppressAuthorizedDisconnect = true;
     detachAuthorizedClientListener();
-    wl_client* client       = std::exchange(m_pAuthorizedLockClient, nullptr);
+    wl_client* client = std::exchange(m_pAuthorizedLockClient, nullptr);
     wl_client_destroy(client);
     m_suppressAuthorizedDisconnect = prevSuppress;
 }
@@ -417,4 +417,3 @@ void CSessionLockManager::onAuthorizedClientDestroy() {
 
     scheduleManagedRespawn(Time::steadyNow());
 }
-

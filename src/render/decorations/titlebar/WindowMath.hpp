@@ -64,7 +64,7 @@ namespace TitleBarDecor::WindowMath {
 
     inline constexpr int BUTTONS = 3;
 
-    inline double buttonRowWidth(const BarMetrics& metrics) {
+    inline double        buttonRowWidth(const BarMetrics& metrics) {
         return BUTTONS * metrics.button + (BUTTONS - 1) * metrics.gap;
     }
 

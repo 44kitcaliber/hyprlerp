@@ -489,9 +489,9 @@ TEST_F(FloatingMaximizePolicyUnit, ExitingFullscreenToFloatingMaximizedRestoresT
 }
 
 TEST_F(FloatingMaximizePolicyUnit, MissionControlCardPaintOrderMatchesCompositorStacking) {
-    auto wTiled     = makeWindow(false);
-    auto wFloatLow  = makeWindow(true);
-    auto wFloatHigh = makeWindow(true);
+    auto            wTiled     = makeWindow(false);
+    auto            wFloatLow  = makeWindow(true);
+    auto            wFloatHigh = makeWindow(true);
 
     CMissionControl mc;
     mc.m_workspace = m_workspace;

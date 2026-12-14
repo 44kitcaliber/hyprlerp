@@ -12,9 +12,9 @@ namespace {
     using namespace TitleBarDecor;
 
     struct SCurve {
-        const char*                   name;
-        CConfigValue<Config::STRING>  value;
-        std::string                   added;
+        const char*                  name;
+        CConfigValue<Config::STRING> value;
+        std::string                  added;
     };
 
     struct SStyleValues {
@@ -63,7 +63,7 @@ namespace {
 
     UP<SStyleValues> g_values;
 
-    SStyleValues& vals() {
+    SStyleValues&    vals() {
         if (!g_values)
             g_values = makeUnique<SStyleValues>();
         return *g_values;

@@ -70,10 +70,10 @@ namespace Render::GL {
         SP<ITexture>         getBlurTexture(PHLMONITORREF pMonitor) override;
         IGLBlurProvider*     getVariantProvider(Render::eBlurType type);
 
-        UP<IElementRenderer>                                                          m_elementRenderer;
-        UP<IGLBlurProvider>                                                           m_blur;
+        UP<IElementRenderer> m_elementRenderer;
+        UP<IGLBlurProvider>  m_blur;
         std::array<UP<IGLBlurProvider>, sc<size_t>(Render::eBlurType::BLUR_TYPE_COUNT)> m_variantProviders;
-        CHyprSignalListener                                                           m_preRenderListener;
+        CHyprSignalListener                                                             m_preRenderListener;
 
         // FULL_FAKE and aborted draws share this backend's EGL command stream.
         std::vector<SSurfaceBufferUse> m_pendingBufferUses;

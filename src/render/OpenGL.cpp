@@ -1139,7 +1139,7 @@ void CHyprOpenGLImpl::disableScissor() {
 
 static CBox s_lastScissorBox = {};
 
-void CHyprOpenGLImpl::setRawScissor(int x, int y, int w, int h) {
+void        CHyprOpenGLImpl::setRawScissor(int x, int y, int w, int h) {
     const CBox box = {sc<double>(x), sc<double>(y), sc<double>(w), sc<double>(h)};
     if (box != s_lastScissorBox) {
         GLCALL(glScissor(x, y, w, h));
@@ -1977,9 +1977,9 @@ void CHyprOpenGLImpl::renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITex
     const bool  HAS_PROTO_BLUR_REG = PSURFACE && PSURFACE->m_hasBackgroundEffect && !PSURFACE->m_blurRegion.empty();
     const auto  NEEDS_STENCIL      = data.discardMode != 0 && (!data.blockBlurOptimization || (data.discardMode & DISCARD_ALPHA));
     // Use single-pass shader blur blending unless ext-background-effect-v1 clips blur separately.
-    const bool  SHADERBLEND        = !HAS_PROTO_BLUR_REG && (*PBLEND || data.forceBlurBlend || !data.blockBlurOptimization);
-    const float EFF_BLUR_ALPHA     = (*PBLURIGNOREOPACITY ? data.blurA : data.a * data.blurA) * data.overallA;
-    bool        wroteStencil       = false;
+    const bool  SHADERBLEND    = !HAS_PROTO_BLUR_REG && (*PBLEND || data.forceBlurBlend || !data.blockBlurOptimization);
+    const float EFF_BLUR_ALPHA = (*PBLURIGNOREOPACITY ? data.blurA : data.a * data.blurA) * data.overallA;
+    bool        wroteStencil   = false;
     if (!SHADERBLEND && data.blurredBG) {
 
         if (NEEDS_STENCIL) {
@@ -2340,7 +2340,7 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
     CBox newBox = box;
     ctx.m_data.renderModif.applyToBox(newBox);
 
-    CRegion drawRegion = clippedDamage(ctx, newBox);
+    CRegion            drawRegion = clippedDamage(ctx, newBox);
 
     bool               hasCutout = false;
     Vector2D           cutoutTopLeft, cutoutBottomRight;

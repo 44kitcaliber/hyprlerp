@@ -24,12 +24,24 @@ namespace TitleBarDecor {
             return {};
         }
 
-        bool                needsLiveBlur(Render::CRenderContext&) override { return false; }
-        bool                needsPrecomputeBlur(Render::CRenderContext&) override { return false; }
-        bool                disableSimplification(Render::CRenderContext&) override { return true; }
-        std::optional<CBox> boundingBox(Render::CRenderContext& ctx) override { return m_data.box.copy().scale(1 / ctx.m_data.pMonitor->m_scale); }
-        ePassElementType    type() override { return EK_CUSTOM; }
-        const char*         passName() override { return "CClippedTitleBarPass"; }
+        bool needsLiveBlur(Render::CRenderContext&) override {
+            return false;
+        }
+        bool needsPrecomputeBlur(Render::CRenderContext&) override {
+            return false;
+        }
+        bool disableSimplification(Render::CRenderContext&) override {
+            return true;
+        }
+        std::optional<CBox> boundingBox(Render::CRenderContext& ctx) override {
+            return m_data.box.copy().scale(1 / ctx.m_data.pMonitor->m_scale);
+        }
+        ePassElementType type() override {
+            return EK_CUSTOM;
+        }
+        const char* passName() override {
+            return "CClippedTitleBarPass";
+        }
 
       private:
         Data m_data;

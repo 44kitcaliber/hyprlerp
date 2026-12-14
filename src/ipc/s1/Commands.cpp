@@ -911,7 +911,7 @@ static std::string configErrorsRequest(eHyprCtlOutputFormat format, std::string 
 static std::string devicesRequest(eHyprCtlOutputFormat format, std::string request) {
     std::string result = "";
 
-    auto getModState = [](const SP<IKeyboard>& keyboard, const char* xkbModName) -> bool { return keyboard && keyboard->isModLocked(xkbModName); };
+    auto        getModState = [](const SP<IKeyboard>& keyboard, const char* xkbModName) -> bool { return keyboard && keyboard->isModLocked(xkbModName); };
 
     if (format == eHyprCtlOutputFormat::FORMAT_JSON) {
         result += "{\n";

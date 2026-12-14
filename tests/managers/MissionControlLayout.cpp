@@ -47,13 +47,7 @@ TEST(MissionControlLayout, SingleWindowPreservesAspectAndCenters) {
 TEST(MissionControlLayout, MixedAspectWindowsPackCleanlyWithoutOverlap) {
     const CBox                area{48, 162, 1824, 814};
     std::vector<SExposeInput> items = {
-        {1920, 1080},
-        {600, 900},
-        {1200, 800},
-        {1400, 400},
-        {900, 700},
-        {800, 800},
-        {1100, 650},
+        {1920, 1080}, {600, 900}, {1200, 800}, {1400, 400}, {900, 700}, {800, 800}, {1100, 650},
     };
 
     const auto rects = computeExposeLayout(items, area, 24.0, 0.90);

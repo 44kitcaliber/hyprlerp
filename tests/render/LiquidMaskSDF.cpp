@@ -164,8 +164,8 @@ void main() {
         Render::CShaderLoader loader(Render::SHADER_INCLUDES, Render::FRAG_SHADERS);
         const auto            frags = std::array{Render::SH_FRAG_LIQUIDMASK, Render::SH_FRAG_LIQUIDJFA, Render::SH_FRAG_LIQUIDSDF, Render::SH_FRAG_LIQUIDSMOOTH};
         for (size_t i = 0; i < frags.size(); ++i) {
-            const auto   name    = std::string{Render::FRAG_SHADERS[frags[i]]};
-            const auto   fs      = compile(GL_FRAGMENT_SHADER, loader.process(name, {}));
+            const auto name = std::string{Render::FRAG_SHADERS[frags[i]]};
+            const auto fs   = compile(GL_FRAGMENT_SHADER, loader.process(name, {}));
             EXPECT_NE(fs, 0u) << name;
             const GLuint program = glCreateProgram();
             glAttachShader(program, vs);

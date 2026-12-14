@@ -12,7 +12,7 @@
 namespace Render::BackdropHash {
     inline constexpr uint64_t SEED = 1469598103934665603ULL;
 
-    inline void mix(uint64_t& h, uint64_t v) {
+    inline void               mix(uint64_t& h, uint64_t v) {
         h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
     }
 

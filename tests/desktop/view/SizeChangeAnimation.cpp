@@ -168,7 +168,7 @@ namespace {
 
     class CSizeChangeTestRenderer : public TestMocks::CNullRenderer {
       public:
-        bool m_allowSnapshot = true;
+        bool          m_allowSnapshot = true;
 
         SRenderResult endRender(const std::function<void()>&) override {
             finishRender();

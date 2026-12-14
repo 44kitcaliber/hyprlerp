@@ -152,44 +152,44 @@ namespace Render::GL {
         };
 
         struct STextureRenderData {
-            bool                   blur           = false;
-            bool                   forceBlurBlend = false;
-            float                  blurA = 1.F, overallA = 1.F;
-            bool                   blockBlurOptimization = false;
-            SP<ITexture>           blurredBG;
-            SP<ITexture>           blurAlphaMatte;
-            const CRegion*         damage  = nullptr;
-            SP<CWLSurfaceResource> surface = nullptr;
-            float                  a       = 1.F;
-            Math::SCornerRadii     round;
-            float                  roundingPower    = 2.F;
-            std::optional<CBox>    roundingBox;
-            bool                   blurProportional = false;
-            bool                   liquidUnblend    = false;
-            bool                   blurMask         = false;
-            bool                   discardActive    = false;
-            bool                   allowCustomUV    = false;
-            bool                   allowDim         = true;
-            bool                   noAA             = false; // unused
-            uint8_t                wrapX = WRAP_CLAMP_TO_EDGE, wrapY = WRAP_CLAMP_TO_EDGE;
-            bool                   cmBackToSRGB   = false;
-            bool                   finalMonitorCM = false;
+            bool                        blur           = false;
+            bool                        forceBlurBlend = false;
+            float                       blurA = 1.F, overallA = 1.F;
+            bool                        blockBlurOptimization = false;
+            SP<ITexture>                blurredBG;
+            SP<ITexture>                blurAlphaMatte;
+            const CRegion*              damage  = nullptr;
+            SP<CWLSurfaceResource>      surface = nullptr;
+            float                       a       = 1.F;
+            Math::SCornerRadii          round;
+            float                       roundingPower = 2.F;
+            std::optional<CBox>         roundingBox;
+            bool                        blurProportional = false;
+            bool                        liquidUnblend    = false;
+            bool                        blurMask         = false;
+            bool                        discardActive    = false;
+            bool                        allowCustomUV    = false;
+            bool                        allowDim         = true;
+            bool                        noAA             = false; // unused
+            uint8_t                     wrapX = WRAP_CLAMP_TO_EDGE, wrapY = WRAP_CLAMP_TO_EDGE;
+            bool                        cmBackToSRGB   = false;
+            bool                        finalMonitorCM = false;
 
-            uint8_t                discardMode    = DISCARD_OPAQUE;
-            float                  discardOpacity = 0.f;
+            uint8_t                     discardMode    = DISCARD_OPAQUE;
+            float                       discardOpacity = 0.f;
 
-            CRegion                clipRegion;
-            PHLLSREF               currentLS;
+            CRegion                     clipRegion;
+            PHLLSREF                    currentLS;
 
-            Vector2D               primarySurfaceUVTopLeft     = Vector2D(-1, -1);
-            Vector2D               primarySurfaceUVBottomRight = Vector2D(-1, -1);
+            Vector2D                    primarySurfaceUVTopLeft     = Vector2D(-1, -1);
+            Vector2D                    primarySurfaceUVBottomRight = Vector2D(-1, -1);
 
-            SMotionBlurData           motionBlur;
+            SMotionBlurData             motionBlur;
 
-            bool                      liquidDirect         = false;
-            float                     liquidDirectStrength = 1.F;
-            SP<SLiquidMaskCache>      liquidMaskCache;
-            std::optional<SBlurShape> liquidDirectShape;
+            bool                        liquidDirect         = false;
+            float                       liquidDirectStrength = 1.F;
+            SP<SLiquidMaskCache>        liquidMaskCache;
+            std::optional<SBlurShape>   liquidDirectShape;
             std::span<const SBlurShape> blurShapes;
         };
 
@@ -275,7 +275,7 @@ namespace Render::GL {
         std::map<PHLMONITORREF, SP<IFramebuffer>> m_monitorBGFBs;
         std::array<SP<GL::CGLFramebuffer>, 3>     m_liquidScratchFBs;
         uint32_t                                  m_liquidScratchIdleFrames = 0;
-        GLuint                                    m_liquidLinearSampler = 0;
+        GLuint                                    m_liquidLinearSampler     = 0;
 
         struct {
             PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC glEGLImageTargetRenderbufferStorageOES = nullptr;

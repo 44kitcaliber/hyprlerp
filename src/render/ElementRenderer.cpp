@@ -481,8 +481,8 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
 };
 
 void IElementRenderer::preDrawSurface(CRenderContext& ctx, WP<CSurfacePassElement> element, const CRegion& damage) {
-    auto& m_renderData   = ctx.m_data;
-    m_renderData.clipBox = m_renderData.renderingTransformedSource ? CBox{} : transformClipBox(m_renderData, element->m_data.clipBox);
+    auto& m_renderData              = ctx.m_data;
+    m_renderData.clipBox            = m_renderData.renderingTransformedSource ? CBox{} : transformClipBox(m_renderData, element->m_data.clipBox);
     m_renderData.useNearestNeighbor = element->m_data.useNearestNeighbor;
     m_renderData.currentWindow      = element->m_data.pWindow;
 
@@ -691,28 +691,28 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
                 draw(ctx, element, damage);
                 return;
             }
-            const float BLUR_SCALE      = (!element->m_data.liquid && element->m_data.blurMask > 0.F) ? element->m_data.blurMask : element->m_data.blurStrength;
-            const float BLUR_STRENGTH   = element->m_data.a * std::clamp(BLUR_SCALE, 0.F, 1.F);
-            const bool  WANT_DIRECT_LIQ = element->m_data.liquid && !element->m_data.blurAlphaMatte && !element->m_data.motionBlur.enabled;
-            bool        skippedFinish   = false;
-            blurredFB                   = g_pHyprRenderer->blurMainFramebuffer(ctx, BLUR_STRENGTH, inverseOpaque,
-                                                                               {
-                                                                                   .patternBox            = patternBox,
-                                                                                   .owner                 = element->m_data.blurOwner,
-                                                                                   .shape                 = shape,
-                                                                                   .blurShapes            = transformedShapes,
-                                                                                   .workspacePresentation = element->m_data.workspacePresentation,
-                                                                                   .blurVariant           = element->m_data.blurVariant,
-                                                                                   .liquid                = element->m_data.liquid,
-                                                                                   .liquidMaskCache       = element->m_data.liquidMaskCache,
-                                                                                   .liquidSurfaceTex      = element->m_data.tex,
-                                                                                   .liquidBox             = liquidBox,
-                                                                                   .liquidSurfaceBox      = liquidSurfaceBox,
-                                                                                   .liquidIgnoreAlpha     = element->m_data.liquidIgnoreAlpha,
-                                                                                   .liquidCommitRev       = element->m_data.liquidCommitRev,
-                                                                                   .skipFinish            = WANT_DIRECT_LIQ,
-                                                                                   .skippedFinishOut      = &skippedFinish,
-                                                                               });
+            const float BLUR_SCALE               = (!element->m_data.liquid && element->m_data.blurMask > 0.F) ? element->m_data.blurMask : element->m_data.blurStrength;
+            const float BLUR_STRENGTH            = element->m_data.a * std::clamp(BLUR_SCALE, 0.F, 1.F);
+            const bool  WANT_DIRECT_LIQ          = element->m_data.liquid && !element->m_data.blurAlphaMatte && !element->m_data.motionBlur.enabled;
+            bool        skippedFinish            = false;
+            blurredFB                            = g_pHyprRenderer->blurMainFramebuffer(ctx, BLUR_STRENGTH, inverseOpaque,
+                                                                                        {
+                                                                                            .patternBox            = patternBox,
+                                                                                            .owner                 = element->m_data.blurOwner,
+                                                                                            .shape                 = shape,
+                                                                                            .blurShapes            = transformedShapes,
+                                                                                            .workspacePresentation = element->m_data.workspacePresentation,
+                                                                                            .blurVariant           = element->m_data.blurVariant,
+                                                                                            .liquid                = element->m_data.liquid,
+                                                                                            .liquidMaskCache       = element->m_data.liquidMaskCache,
+                                                                                            .liquidSurfaceTex      = element->m_data.tex,
+                                                                                            .liquidBox             = liquidBox,
+                                                                                            .liquidSurfaceBox      = liquidSurfaceBox,
+                                                                                            .liquidIgnoreAlpha     = element->m_data.liquidIgnoreAlpha,
+                                                                                            .liquidCommitRev       = element->m_data.liquidCommitRev,
+                                                                                            .skipFinish            = WANT_DIRECT_LIQ,
+                                                                                            .skippedFinishOut      = &skippedFinish,
+                                                                                        });
             element->m_data.blurredBG            = blurredFB ? blurredFB->getTexture() : nullptr;
             element->m_data.liquidDirect         = skippedFinish && element->m_data.blurredBG;
             element->m_data.liquidDirectStrength = BLUR_STRENGTH;

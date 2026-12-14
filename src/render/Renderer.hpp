@@ -242,21 +242,21 @@ namespace Render {
         virtual void             expandBlurDamage(const CRenderContext& ctx, CRegion& damage, float multiplier = 1.F) const {
             expandBlurDamage(damage, multiplier);
         }
-        virtual bool             blurProviderIsAnimated(CRenderContext& ctx) const               = 0;
-        virtual bool             blurProviderRequiresLiveBlur() const                            = 0;
-        void                     scheduleFrameForAnimatedBlur(CRenderContext& ctx, const CRegion& damage, bool usesPrecomputedBlur);
-        void                     preBlurForCurrentMonitor(CRenderContext& ctx, const CRegion& fakeDamage);
+        virtual bool blurProviderIsAnimated(CRenderContext& ctx) const = 0;
+        virtual bool blurProviderRequiresLiveBlur() const              = 0;
+        void         scheduleFrameForAnimatedBlur(CRenderContext& ctx, const CRegion& damage, bool usesPrecomputedBlur);
+        void         preBlurForCurrentMonitor(CRenderContext& ctx, const CRegion& fakeDamage);
 
         SCMSettings getCMSettings(CRenderContext& ctx, const NColorManagement::PImageDescription imageDescription, const NColorManagement::PImageDescription targetImageDescription,
                                   SP<CWLSurfaceResource> surface = nullptr, bool modifySDR = false, float sdrMinLuminance = -1.0f, int sdrMaxLuminance = -1,
                                   bool shouldUseSurface = false);
         void        clearCMSettingsCache(CRenderContext& ctx);
         virtual bool reloadShaders(const std::string& path = "") = 0;
-        bool        hasSeamlessWallpaper() const {
+        bool         hasSeamlessWallpaper() const {
             return m_seamlessWallpaper && !m_backgroundResourceFailed;
         }
-        void        notifySeamlessReady(std::optional<MONITORID> monitorId = std::nullopt);
-        void        scheduleSeamlessReadyFallback();
+        void notifySeamlessReady(std::optional<MONITORID> monitorId = std::nullopt);
+        void scheduleSeamlessReadyFallback();
 
       protected:
         CRenderContext            m_context;
@@ -316,9 +316,9 @@ namespace Render {
         void renderSessionLockMissing(CRenderContext& ctx, PHLMONITOR pMonitor);
         void renderBackground(CRenderContext& ctx, PHLMONITOR pMonitor);
         void requestBackgroundResource();
-        std::string                       resolveAssetPath(const std::string& file);
-        void                              initMissingAssetTexture();
-        void                              initAssets();
+        std::string resolveAssetPath(const std::string& file);
+        void        initMissingAssetTexture();
+        void        initAssets();
         struct SBackgroundWaitState {
             std::mutex              mutex;
             std::condition_variable cv;
@@ -333,7 +333,7 @@ namespace Render {
         bool                              m_seamlessBgTimedOut       = false;
         bool                              m_seamlessBgReleased       = false;
         std::string                       m_seamlessWallpaperPath;
-        int                               m_seamlessReadyFD          = -1;
+        int                               m_seamlessReadyFD = -1;
         std::vector<MONITORID>            m_seamlessReadyMonitors;
         SP<CEventLoopTimer>               m_seamlessReadyFallbackTimer;
         SP<CEventLoopTimer>               m_seamlessBgReleaseTimer;

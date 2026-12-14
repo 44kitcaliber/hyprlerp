@@ -98,85 +98,85 @@ class CMissionControl {
     };
 
     // Session & layout helpers
-    void                  ensureProgressVar();
-    bool                  prepareSession(eMode mode, bool preservePrevFocus);
-    void                  rebuildScene(const PHLMONITOR& monitor, eMode mode);
-    void                  rebuildSpaces(const PHLMONITOR& monitor);
-    void                  recomputeWindowTargets(const PHLMONITOR& monitor);
-    PHLWORKSPACE          createNextWorkspace(const PHLMONITOR& monitor) const;
+    void         ensureProgressVar();
+    bool         prepareSession(eMode mode, bool preservePrevFocus);
+    void         rebuildScene(const PHLMONITOR& monitor, eMode mode);
+    void         rebuildSpaces(const PHLMONITOR& monitor);
+    void         recomputeWindowTargets(const PHLMONITOR& monitor);
+    PHLWORKSPACE createNextWorkspace(const PHLMONITOR& monitor) const;
 
     // Geometry & hit-testing helpers
     static Hyprutils::Math::CBox windowVisualBoxLocal(const PHLWINDOW& w, const PHLMONITOR& monitor);
     static bool                  isDockNamespace(const std::string& ns);
     double                       shelfHeightLogical(eMode mode) const;
-    double                shelfOffsetLogical(double progress) const;
-    double                dockReserveLogical(const PHLMONITOR& monitor) const;
-    bool                  isCardHighlighted(size_t idx) const;
-    std::vector<size_t>   cardPaintOrder() const;
-    Hyprutils::Math::CBox cardCurrentBox(size_t idx, double progress) const;
-    Hyprutils::Math::CBox addSpaceBox(const PHLMONITOR& monitor, double shelfOffsetY) const;
-    int                   hitTestCard(const Hyprutils::Math::Vector2D& localPos, double progress) const;
-    int                   hitTestSpace(const Hyprutils::Math::Vector2D& localPos, double shelfOffsetY) const;
-    bool                  hitTestAddSpace(const Hyprutils::Math::Vector2D& localPos, double shelfOffsetY) const;
-    void                  refreshHoverAtCursor(double progress, double shelfOffsetY);
+    double                       shelfOffsetLogical(double progress) const;
+    double                       dockReserveLogical(const PHLMONITOR& monitor) const;
+    bool                         isCardHighlighted(size_t idx) const;
+    std::vector<size_t>          cardPaintOrder() const;
+    Hyprutils::Math::CBox        cardCurrentBox(size_t idx, double progress) const;
+    Hyprutils::Math::CBox        addSpaceBox(const PHLMONITOR& monitor, double shelfOffsetY) const;
+    int                          hitTestCard(const Hyprutils::Math::Vector2D& localPos, double progress) const;
+    int                          hitTestSpace(const Hyprutils::Math::Vector2D& localPos, double shelfOffsetY) const;
+    bool                         hitTestAddSpace(const Hyprutils::Math::Vector2D& localPos, double shelfOffsetY) const;
+    void                         refreshHoverAtCursor(double progress, double shelfOffsetY);
 
     // Actions
-    void                  activateCard(size_t idx);
-    void                  switchToSpace(size_t spaceIdx, bool closeAfter);
-    void                  addNewSpace();
-    void                  moveCardToSpace(size_t cardIdx, const PHLWORKSPACE& ws);
-    void                  stepSelection(int delta);
-    void                  updateCursorShape();
-    void                  damageActiveMonitor() const;
-    void                  installListeners();
-    void                  clearListeners();
-    void                  cleanupAfterClose();
-    void                  postState(bool active, eMode mode);
+    void activateCard(size_t idx);
+    void switchToSpace(size_t spaceIdx, bool closeAfter);
+    void addNewSpace();
+    void moveCardToSpace(size_t cardIdx, const PHLWORKSPACE& ws);
+    void stepSelection(int delta);
+    void updateCursorShape();
+    void damageActiveMonitor() const;
+    void installListeners();
+    void clearListeners();
+    void cleanupAfterClose();
+    void postState(bool active, eMode mode);
 
     // Render helpers
-    SP<Render::ITexture>  getCachedText(const std::string& text, int fontPx, const CHyprColor& color, int maxWidthPx = 0);
-    SP<Render::ITexture>  findWallpaperTexture(const PHLMONITOR& monitor) const;
-    void                  renderWindowCard(Render::CRenderContext& ctx, const PHLMONITOR& monitor, const Time::steady_tp& now, size_t idx, double rawP, double p);
-    void                  renderCardHighlight(Render::CRenderContext& ctx, const PHLWINDOW& w, const SWindowCard& card, const Hyprutils::Math::CBox& borderPx, float cardScale,
-                                              float monScale, double p);
-    void                  renderTopShelf(Render::CRenderContext& ctx, const PHLMONITOR& monitor, double p, double shelfOffsetY);
-    void                  renderSpaceThumb(Render::CRenderContext& ctx, const PHLMONITOR& monitor, size_t idx, const SP<Render::ITexture>& wallTex, double p, double shelfOffsetY);
-    void                  renderAddSpaceCard(Render::CRenderContext& ctx, const PHLMONITOR& monitor, const SP<Render::ITexture>& wallTex, double p, double shelfOffsetY);
-    void                  renderTopLayers(Render::CRenderContext& ctx, const PHLMONITOR& monitor, const Time::steady_tp& now);
+    SP<Render::ITexture> getCachedText(const std::string& text, int fontPx, const CHyprColor& color, int maxWidthPx = 0);
+    SP<Render::ITexture> findWallpaperTexture(const PHLMONITOR& monitor) const;
+    void                 renderWindowCard(Render::CRenderContext& ctx, const PHLMONITOR& monitor, const Time::steady_tp& now, size_t idx, double rawP, double p);
+    void  renderCardHighlight(Render::CRenderContext& ctx, const PHLWINDOW& w, const SWindowCard& card, const Hyprutils::Math::CBox& borderPx, float cardScale, float monScale,
+                              double p);
+    void  renderTopShelf(Render::CRenderContext& ctx, const PHLMONITOR& monitor, double p, double shelfOffsetY);
+    void  renderSpaceThumb(Render::CRenderContext& ctx, const PHLMONITOR& monitor, size_t idx, const SP<Render::ITexture>& wallTex, double p, double shelfOffsetY);
+    void  renderAddSpaceCard(Render::CRenderContext& ctx, const PHLMONITOR& monitor, const SP<Render::ITexture>& wallTex, double p, double shelfOffsetY);
+    void  renderTopLayers(Render::CRenderContext& ctx, const PHLMONITOR& monitor, const Time::steady_tp& now);
 
-    bool                  m_active       = false;
-    bool                  m_scrubbing    = false;
-    bool                  m_postedActive = false;
-    eMode                 m_mode      = eMode::NONE;
-    std::string           m_exposeAppId;
-    std::string           m_exposeAppLabel;
+    bool  m_active       = false;
+    bool  m_scrubbing    = false;
+    bool  m_postedActive = false;
+    eMode m_mode         = eMode::NONE;
+    std::string              m_exposeAppId;
+    std::string              m_exposeAppLabel;
 
-    PHLMONITORREF         m_monitor;
-    PHLWORKSPACEREF       m_workspace;
-    PHLWINDOWREF          m_prevFocus;
-    PHLANIMVAR<float>     m_progress;
+    PHLMONITORREF            m_monitor;
+    PHLWORKSPACEREF          m_workspace;
+    PHLWINDOWREF             m_prevFocus;
+    PHLANIMVAR<float>        m_progress;
 
     std::vector<SWindowCard> m_cards;
     std::vector<SSpaceThumb> m_spaces;
 
-    int                   m_hoveredCard  = -1;
-    int                   m_selectedCard = -1;
-    bool                  m_keyboardNav  = false;
-    int                   m_hoveredSpace = -1;
-    bool                  m_hoveredAdd   = false;
+    int                      m_hoveredCard  = -1;
+    int                      m_selectedCard = -1;
+    bool                     m_keyboardNav  = false;
+    int                      m_hoveredSpace = -1;
+    bool                     m_hoveredAdd   = false;
 
     // Drag-window-to-Space state
-    bool                  m_pointerDown  = false;
-    bool                  m_dragging     = false;
-    int                   m_dragCard     = -1;
-    Hyprutils::Math::Vector2D m_dragStartPos;
-    Hyprutils::Math::Vector2D m_cursorLocal;
-    std::string           m_lastCursorShape;
+    bool                                                             m_pointerDown = false;
+    bool                                                             m_dragging    = false;
+    int                                                              m_dragCard    = -1;
+    Hyprutils::Math::Vector2D                                        m_dragStartPos;
+    Hyprutils::Math::Vector2D                                        m_cursorLocal;
+    std::string                                                      m_lastCursorShape;
 
     std::unordered_map<STextKey, SP<Render::ITexture>, STextKeyHash> m_textCache;
 
-    PHLMONITORREF                m_renderedMonitor;
-    std::vector<SRedactionRect>  m_renderedRedactions;
+    PHLMONITORREF                                                    m_renderedMonitor;
+    std::vector<SRedactionRect>                                      m_renderedRedactions;
 
     struct {
         CHyprSignalListener closeWindow;

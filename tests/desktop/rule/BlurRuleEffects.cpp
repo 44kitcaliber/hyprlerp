@@ -20,8 +20,8 @@
 using namespace Desktop::Rule;
 
 TEST(BlurRuleEffects, RegistersWindowAndLayerEffectsDynamically) {
-    auto winEffects = windowEffects();
-    auto layerFx    = layerEffects();
+    auto       winEffects = windowEffects();
+    auto       layerFx    = layerEffects();
 
     const auto winVar  = winEffects->get("blur_variant");
     const auto winMask = winEffects->get("blur_mask");
@@ -65,17 +65,19 @@ TEST(BlurRuleEffects, ReadsTypedValuesFromApplicators) {
         EXPECT_FLOAT_EQ(BlurEffects::windowBlurMask(&winApp), 0.F);
 
         auto winRule = makeShared<CWindowRule>("lerp-win");
-        ASSERT_TRUE(winRule->addEffect(*windowEffects()->get("blur_variant"),
-                                       STypedRuleValue{
-                                           .type   = windowEffects()->getLuaValue(*windowEffects()->get("blur_variant")),
-                                           .parsed = makeShared<Config::Lua::CLuaConfigString>("liquid"),
-                                       })
+        ASSERT_TRUE(winRule
+                        ->addEffect(*windowEffects()->get("blur_variant"),
+                                    STypedRuleValue{
+                                        .type   = windowEffects()->getLuaValue(*windowEffects()->get("blur_variant")),
+                                        .parsed = makeShared<Config::Lua::CLuaConfigString>("liquid"),
+                                    })
                         .has_value());
-        ASSERT_TRUE(winRule->addEffect(*windowEffects()->get("blur_mask"),
-                                       STypedRuleValue{
-                                           .type   = windowEffects()->getLuaValue(*windowEffects()->get("blur_mask")),
-                                           .parsed = makeShared<Config::Lua::CLuaConfigFloat>(0.75F, 0.F, 1.F),
-                                       })
+        ASSERT_TRUE(winRule
+                        ->addEffect(*windowEffects()->get("blur_mask"),
+                                    STypedRuleValue{
+                                        .type   = windowEffects()->getLuaValue(*windowEffects()->get("blur_mask")),
+                                        .parsed = makeShared<Config::Lua::CLuaConfigFloat>(0.75F, 0.F, 1.F),
+                                    })
                         .has_value());
         winApp.applyDynamicRule(winRule);
         EXPECT_EQ(BlurEffects::windowBlurVariant(&winApp), "liquid");
@@ -88,29 +90,33 @@ TEST(BlurRuleEffects, ReadsTypedValuesFromApplicators) {
         EXPECT_FALSE(BlurEffects::layerBlurInputRegion(&layApp));
 
         auto layRule = makeShared<CLayerRule>("lerp-layer");
-        ASSERT_TRUE(layRule->addEffect(*layerEffects()->get("liquid"),
-                                       STypedRuleValue{
-                                           .type   = layerEffects()->getLuaValue(*layerEffects()->get("liquid")),
-                                           .parsed = makeShared<Config::Lua::CLuaConfigBool>(true),
-                                       })
+        ASSERT_TRUE(layRule
+                        ->addEffect(*layerEffects()->get("liquid"),
+                                    STypedRuleValue{
+                                        .type   = layerEffects()->getLuaValue(*layerEffects()->get("liquid")),
+                                        .parsed = makeShared<Config::Lua::CLuaConfigBool>(true),
+                                    })
                         .has_value());
-        ASSERT_TRUE(layRule->addEffect(*layerEffects()->get("blur_mask"),
-                                       STypedRuleValue{
-                                           .type   = layerEffects()->getLuaValue(*layerEffects()->get("blur_mask")),
-                                           .parsed = makeShared<Config::Lua::CLuaConfigFloat>(0.4F, 0.F, 1.F),
-                                       })
+        ASSERT_TRUE(layRule
+                        ->addEffect(*layerEffects()->get("blur_mask"),
+                                    STypedRuleValue{
+                                        .type   = layerEffects()->getLuaValue(*layerEffects()->get("blur_mask")),
+                                        .parsed = makeShared<Config::Lua::CLuaConfigFloat>(0.4F, 0.F, 1.F),
+                                    })
                         .has_value());
-        ASSERT_TRUE(layRule->addEffect(*layerEffects()->get("blur_variant"),
-                                       STypedRuleValue{
-                                           .type   = layerEffects()->getLuaValue(*layerEffects()->get("blur_variant")),
-                                           .parsed = makeShared<Config::Lua::CLuaConfigString>("acrylic"),
-                                       })
+        ASSERT_TRUE(layRule
+                        ->addEffect(*layerEffects()->get("blur_variant"),
+                                    STypedRuleValue{
+                                        .type   = layerEffects()->getLuaValue(*layerEffects()->get("blur_variant")),
+                                        .parsed = makeShared<Config::Lua::CLuaConfigString>("acrylic"),
+                                    })
                         .has_value());
-        ASSERT_TRUE(layRule->addEffect(*layerEffects()->get("blur_input_region"),
-                                       STypedRuleValue{
-                                           .type   = layerEffects()->getLuaValue(*layerEffects()->get("blur_input_region")),
-                                           .parsed = makeShared<Config::Lua::CLuaConfigBool>(true),
-                                       })
+        ASSERT_TRUE(layRule
+                        ->addEffect(*layerEffects()->get("blur_input_region"),
+                                    STypedRuleValue{
+                                        .type   = layerEffects()->getLuaValue(*layerEffects()->get("blur_input_region")),
+                                        .parsed = makeShared<Config::Lua::CLuaConfigBool>(true),
+                                    })
                         .has_value());
         layApp.applyDynamicRule(layRule);
         EXPECT_TRUE(BlurEffects::layerLiquid(&layApp));

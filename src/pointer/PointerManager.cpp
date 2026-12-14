@@ -300,8 +300,8 @@ void CPointerManager::setCursorSurface(SP<Desktop::View::CWLSurface> surf, const
         m_currentCursorImage.destroySurface = surf->m_events.destroy.listen([this] { resetCursorImage(); });
         m_currentCursorImage.commitSurface  = surf->resource()->m_events.commit.listen([this] {
             damageIfSoftware();
-            const auto locked = m_currentCursorImage.surface.lock();
-            const auto res    = locked ? locked->resource() : nullptr;
+            const auto locked          = m_currentCursorImage.surface.lock();
+            const auto res             = locked ? locked->resource() : nullptr;
             m_currentCursorImage.size  = res && res->m_current.texture ? res->m_current.bufferSize : Vector2D{};
             m_currentCursorImage.scale = res ? res->m_current.scale * xwaylandScaleFor(locked) : 1.F;
             recheckEnteredOutputs();
@@ -420,8 +420,7 @@ void CPointerManager::updateCursorBackend() {
     };
 
     const auto clearHWCursorPlane = [this](const SP<SMonitorPointerState>& state, const PHLMONITOR& m) {
-        const bool hasPointerCap =
-            m->m_output->getBackend()->capabilities() & Aquamarine::IBackendImplementation::eBackendCapabilities::AQ_BACKEND_CAPABILITY_POINTER;
+        const bool hasPointerCap = m->m_output->getBackend()->capabilities() & Aquamarine::IBackendImplementation::eBackendCapabilities::AQ_BACKEND_CAPABILITY_POINTER;
         if (!hasPointerCap || setHWCursorBuffer(state, nullptr))
             state->initialPlaneCleared = true;
     };

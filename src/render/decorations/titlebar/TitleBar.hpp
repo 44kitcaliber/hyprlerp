@@ -23,7 +23,7 @@ namespace TitleBarDecor {
         static bool                wanted(PHLWINDOW window);
         static bool                hiddenFor(PHLWINDOW window);
         static bool                forcedFor(PHLWINDOW window);
-        static CTitleBar*      of(PHLWINDOW window);
+        static CTitleBar*          of(PHLWINDOW window);
 
         SDecorationPositioningInfo getPositioningInfo() override;
         void                       onPositioningReply(const SDecorationPositioningReply& reply) override;
@@ -70,36 +70,36 @@ namespace TitleBarDecor {
             SP<Render::ITexture> tex;
             std::string          key;
         };
-        std::array<STitleCacheEntry, 2>       m_titleCache;
-        size_t                                m_titleCacheNext = 0;
+        std::array<STitleCacheEntry, 2> m_titleCache;
+        size_t                          m_titleCacheNext = 0;
 
-        bool                                  decorated() const;
-        bool                                  goesAbove() const;
-        bool                                  shown() const;
-        CBox                                  windowBox() const;
-        CBox                                  barBox() const;
-        CBox                                  edgeBox() const;
-        CBox                                  buttonBox(int button) const;
-        void                                  act(int button);
-        std::chrono::milliseconds             remainingCooldown(std::chrono::steady_clock::time_point now) const;
-        void                                  sample(bool opening);
-        void                                  listen();
-        void                                  drawGlyph(Render::CRenderContext& ctx, int button, const CBox& box, const CBox& clip, const CHyprColor& color, float scale, float alpha);
+        bool                            decorated() const;
+        bool                            goesAbove() const;
+        bool                            shown() const;
+        CBox                            windowBox() const;
+        CBox                            barBox() const;
+        CBox                            edgeBox() const;
+        CBox                            buttonBox(int button) const;
+        void                            act(int button);
+        std::chrono::milliseconds       remainingCooldown(std::chrono::steady_clock::time_point now) const;
+        void                            sample(bool opening);
+        void                            listen();
+        void                            drawGlyph(Render::CRenderContext& ctx, int button, const CBox& box, const CBox& clip, const CHyprColor& color, float scale, float alpha);
     };
 
     struct SState {
-        static constexpr size_t MAX_GLYPH_CACHE_ENTRIES = 128;
+        static constexpr size_t                              MAX_GLYPH_CACHE_ENTRIES = 128;
 
-        PHLWINDOWREF            hovered;
-        bool                    overButtons = false;
-        PHLWINDOWREF            revealed, waiting;
-        Vector2D                pointer;
-        int                     armed = -1;
-        PHLWINDOWREF            dragging;
-        Vector2D                grab;
-        Vector2D                dragStart;
-        PHLWINDOWREF            active;
-        std::vector<uint32_t>   held;
+        PHLWINDOWREF                                         hovered;
+        bool                                                 overButtons = false;
+        PHLWINDOWREF                                         revealed, waiting;
+        Vector2D                                             pointer;
+        int                                                  armed = -1;
+        PHLWINDOWREF                                         dragging;
+        Vector2D                                             grab;
+        Vector2D                                             dragStart;
+        PHLWINDOWREF                                         active;
+        std::vector<uint32_t>                                held;
 
         SP<CEventLoopTimer>                                  dwell, linger, resample;
         std::optional<std::chrono::steady_clock::time_point> resampleDeadline;
@@ -113,12 +113,12 @@ namespace TitleBarDecor {
         std::vector<CHyprSignalListener>                      listeners;
 
         // Per-frame AppColor glReadPixels budget (max 1 window sampled per frame).
-        bool sampledThisFrame = false;
+        bool                  sampledThisFrame = false;
 
-        void hover(PHLWINDOW window, bool overButtons);
-        void reveal(PHLWINDOW window);
-        void scheduleResample(std::chrono::steady_clock::time_point now, std::chrono::milliseconds delay);
-        void clearGlyphCache();
+        void                  hover(PHLWINDOW window, bool overButtons);
+        void                  reveal(PHLWINDOW window);
+        void                  scheduleResample(std::chrono::steady_clock::time_point now, std::chrono::milliseconds delay);
+        void                  clearGlyphCache();
         SP<Render::ITexture>& cacheSlot(const std::string& key, bool& inserted);
     };
 

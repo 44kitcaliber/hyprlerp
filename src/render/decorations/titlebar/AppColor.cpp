@@ -46,7 +46,7 @@ namespace {
     GLuint g_scratchTex = 0;
     int    g_scratchW   = 0;
 
-    bool isWideFormat(uint32_t fmt) {
+    bool   isWideFormat(uint32_t fmt) {
         switch (fmt) {
             case DRM_FORMAT_XRGB2101010:
             case DRM_FORMAT_XBGR2101010:
@@ -174,9 +174,9 @@ namespace {
         const auto& state = surface->m_current;
         const auto  tex   = state.texture;
         // External (YUV) textures cannot attach to an FBO; rotated buffers are skipped.
-        if (!surface->m_mapped || !tex || !tex->ok() || tex->m_texID == 0 || tex->m_type == Render::TEXTURE_EXTERNAL ||
-            state.transform != WL_OUTPUT_TRANSFORM_NORMAL || !std::isfinite(offset.x) || !std::isfinite(offset.y) || !std::isfinite(state.size.x) || !std::isfinite(state.size.y) ||
-            state.size.x <= 0 || state.size.y <= 0 || tex->m_size.x <= 0 || tex->m_size.y <= 0 || step <= 0.0 || shown.empty())
+        if (!surface->m_mapped || !tex || !tex->ok() || tex->m_texID == 0 || tex->m_type == Render::TEXTURE_EXTERNAL || state.transform != WL_OUTPUT_TRANSFORM_NORMAL ||
+            !std::isfinite(offset.x) || !std::isfinite(offset.y) || !std::isfinite(state.size.x) || !std::isfinite(state.size.y) || state.size.x <= 0 || state.size.y <= 0 ||
+            tex->m_size.x <= 0 || tex->m_size.y <= 0 || step <= 0.0 || shown.empty())
             return;
         const double ly = y - offset.y;
         if (ly < 0 || ly >= state.size.y)
@@ -195,13 +195,13 @@ namespace {
         const CBox   source = state.viewport.hasSource ? state.viewport.source : CBox{{}, state.bufferSize / scale};
         if (!std::isfinite(source.x) || !std::isfinite(source.y) || !std::isfinite(source.w) || !std::isfinite(source.h) || source.w <= 0 || source.h <= 0)
             return;
-        const auto localX = [&](int i) { return x0 + (sc<double>(i) + 0.5) * step - offset.x; };
-        const auto pixel  = [&](double lx) { return (source.pos() + Vector2D{lx, ly} * (source.size() / state.size)) * scale; };
+        const auto   localX = [&](int i) { return x0 + (sc<double>(i) + 0.5) * step - offset.x; };
+        const auto   pixel  = [&](double lx) { return (source.pos() + Vector2D{lx, ly} * (source.size() / state.size)) * scale; };
 
         const double byD = std::floor(pixel(0.0).y);
         if (!std::isfinite(byD) || byD < 0.0 || byD >= tex->m_size.y)
             return;
-        const int by = sc<int>(byD);
+        const int    by = sc<int>(byD);
 
         const double pFirstX = pixel(localX(first)).x;
         const double pLastX  = pixel(localX(last - 1)).x;
@@ -335,7 +335,7 @@ std::optional<CHyprColor> TitleBarDecor::AppColor::top(PHLWINDOW window) {
     for (const auto& c : shown) {
         if (!c)
             continue;
-        const auto key = (sc<uint32_t>((*c)[0] * 255) >> 3) << 10 | (sc<uint32_t>((*c)[1] * 255) >> 3) << 5 | (sc<uint32_t>((*c)[2] * 255) >> 3);
+        const auto key     = (sc<uint32_t>((*c)[0] * 255) >> 3) << 10 | (sc<uint32_t>((*c)[1] * 255) >> 3) << 5 | (sc<uint32_t>((*c)[2] * 255) >> 3);
         auto& [count, sum] = groups[key];
         ++count;
         for (int ch = 0; ch < 3; ++ch)

@@ -25,10 +25,10 @@ class CShowDesktopController {
         Hyprutils::Math::Vector2D edgePos;
     };
 
-    void installListeners();
-    void clearListeners();
-    void applyPositions(bool toEdge, bool warp, float t = 1.F);
-    void postState(bool active);
+    void                installListeners();
+    void                clearListeners();
+    void                applyPositions(bool toEdge, bool warp, float t = 1.F);
+    void                postState(bool active);
 
     bool                m_active    = false;
     bool                m_scrubbing = false;

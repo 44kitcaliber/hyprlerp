@@ -35,7 +35,7 @@ namespace TitleBarDecor {
         std::vector<std::string> g_earlyHiddenFor;
         std::vector<std::string> g_earlyForcedFor;
 
-        void forEachBar(const std::function<void(CTitleBar*)>& fn) {
+        void                     forEachBar(const std::function<void(CTitleBar*)>& fn) {
             if (!g_state)
                 return;
             for (const auto& ref : g_state->decorated)

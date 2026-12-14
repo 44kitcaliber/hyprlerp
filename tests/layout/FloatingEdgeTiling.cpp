@@ -691,9 +691,11 @@ namespace {
         }
         void            onPositioningReply(const SDecorationPositioningReply&) override {}
         void            draw(Render::CRenderContext&, PHLMONITOR, float const&, const Render::SWindowRenderPresentation&) override {}
-        eDecorationType getDecorationType() override { return DECORATION_CUSTOM; }
-        void            updateWindow(PHLWINDOW) override {}
-        void            damageEntire() override {}
+        eDecorationType getDecorationType() override {
+            return DECORATION_CUSTOM;
+        }
+        void updateWindow(PHLWINDOW) override {}
+        void damageEntire() override {}
 
       private:
         double m_topH = 0.0;
@@ -717,8 +719,8 @@ TEST_F(FloatingEdgeTilingUnit, ReservedDecorationExtentsAvoidWorkAreaOverlap) {
 
     const auto RESERVED = w->getFullWindowReservedArea();
     ASSERT_GE(RESERVED.topLeft.y, BAR_H);
-    const double L = RESERVED.topLeft.x;
-    const double R = RESERVED.bottomRight.x;
+    const double L   = RESERVED.topLeft.x;
+    const double R   = RESERVED.bottomRight.x;
     const double TOP = RESERVED.topLeft.y;
     const double BOT = RESERVED.bottomRight.y;
 
@@ -925,8 +927,8 @@ TEST_F(FloatingEdgeTilingUnit, ThirdWindowSnapSubdividesExistingHalf) {
 TEST_F(FloatingEdgeTilingUnit, ManualDropClampsTitlebarBelowTopBar) {
     m_space->m_floatingWorkArea = {0, 36, 1920, 1044};
 
-    auto       w = makeWindow({300, 200, 500, 400});
-    const auto T = w->layoutTarget();
+    auto             w = makeWindow({300, 200, 500, 400});
+    const auto       T = w->layoutTarget();
 
     constexpr double BAR_H = 32.0;
     auto             deco  = makeShared<CReservedTopDecoStub>(w, BAR_H);
@@ -970,7 +972,7 @@ TEST_F(FloatingEdgeTilingUnit, SnapOverMaximizedSplitsAvailableSpace) {
     m_floating->resizeDragEnded(TOTHER);
 
     // True fullscreen (FSMODE_FULLSCREEN) must not be disturbed when another window snaps.
-    auto       wFull = makeWindow({100, 100, 400, 300});
+    auto wFull = makeWindow({100, 100, 400, 300});
     Fullscreen::controller()->setFullscreenMode(wFull, FSMODE_FULLSCREEN);
     EXPECT_TRUE(m_floating->snapTarget(TOTHER, FLOATING_SNAP_RIGHT));
     EXPECT_TRUE(Fullscreen::controller()->isFullscreen(wFull, FSMODE_FULLSCREEN));
@@ -1128,8 +1130,8 @@ TEST_F(FloatingEdgeTilingUnit, SnapDownRestoresResizedTiledWindowWithoutMinimizi
 TEST_F(FloatingEdgeTilingUnit, StaggeredMultiMonitorAllowsSnapOnExposedSegmentOnly) {
     m_monitor->m_size      = {1920, 1440};
     m_monitor->m_pixelSize = m_monitor->m_transformedSize = {1920, 1440};
-    m_space->m_workArea         = {0, 0, 1920, 1440};
-    m_space->m_floatingWorkArea = {0, 0, 1920, 1440};
+    m_space->m_workArea                                   = {0, 0, 1920, 1440};
+    m_space->m_floatingWorkArea                           = {0, 0, 1920, 1440};
 
     // Shorter monitor adjacent on the right covering y in [0, 1080).
     auto rightMon = makeMonitor("edge-mon-2", {1920, 0}, {1920, 1080});

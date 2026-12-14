@@ -27,7 +27,7 @@ class CLerpBlurSurface {
     Render::eBlurMode                m_pendingMode     = Render::eBlurMode::BLUR_MODE_NORMAL;
     float                            m_pendingStrength = 1.F;
     std::vector<Render::SBlurShape>  m_pendingShapes;
-    bool                             m_pendingDirty    = true;
+    bool                             m_pendingDirty = true;
 
     void                             destroy();
     void                             applyCommitted();

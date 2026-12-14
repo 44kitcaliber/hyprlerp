@@ -128,8 +128,8 @@ bool CFullscreenController::isAllowedOverFullscreen(const PHLWINDOW window) {
     if (!window || !window->m_workspace)
         return false;
 
-    return allowedOverFullscreen(window, getFullscreenWindow(window->m_workspace), getFullscreenWindow(window->m_workspace, true),
-                                 getFullscreenModes(window->m_workspace).internal, isFullscreen(window, FSMODE_MAXIMIZED));
+    return allowedOverFullscreen(window, getFullscreenWindow(window->m_workspace), getFullscreenWindow(window->m_workspace, true), getFullscreenModes(window->m_workspace).internal,
+                                 isFullscreen(window, FSMODE_MAXIMIZED));
 }
 
 bool CFullscreenController::isAllowedOverPresentedFullscreen(const PHLWINDOW window) {

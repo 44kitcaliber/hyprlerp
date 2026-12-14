@@ -33,13 +33,13 @@ class CXDGToplevelSessionV1Resource {
                                   std::optional<SSessionToplevelState> pendingRestore);
     ~CXDGToplevelSessionV1Resource();
 
-    bool                              good() const;
-    bool                              inert() const;
-    void                              makeInert();
-    const std::string&                name() const;
-    WP<CXDGToplevelResource>          toplevel() const;
-    WP<CXDGSessionV1Resource>         session() const;
-    PHLWINDOW                         window() const;
+    bool                               good() const;
+    bool                               inert() const;
+    void                               makeInert();
+    const std::string&                 name() const;
+    WP<CXDGToplevelResource>           toplevel() const;
+    WP<CXDGSessionV1Resource>          session() const;
+    PHLWINDOW                          window() const;
 
     std::optional<SSessionRestoreData> consumeInitialRestore();
     std::optional<SSessionRestoreData> takeMapRestore();
@@ -81,16 +81,16 @@ class CXDGSessionV1Resource {
     xdgSessionManagerV1Reason reason() const;
 
   private:
-    UP<CXdgSessionV1>                           m_resource;
-    std::string                                 m_sessionId;
-    xdgSessionManagerV1Reason                   m_reason = XDG_SESSION_MANAGER_V1_REASON_LAUNCH;
-    bool                                        m_inert  = false;
-    WP<CXDGSessionV1Resource>                   m_self;
+    UP<CXdgSessionV1>                              m_resource;
+    std::string                                    m_sessionId;
+    xdgSessionManagerV1Reason                      m_reason = XDG_SESSION_MANAGER_V1_REASON_LAUNCH;
+    bool                                           m_inert  = false;
+    WP<CXDGSessionV1Resource>                      m_self;
     std::vector<SP<CXDGToplevelSessionV1Resource>> m_toplevels;
 
-    bool                                        hasActiveName(const std::string& name) const;
-    bool                                        hasActiveToplevel(const SP<CXDGToplevelResource>& toplevel) const;
-    void                                        removeHandle(CXDGToplevelSessionV1Resource* handle);
+    bool                                           hasActiveName(const std::string& name) const;
+    bool                                           hasActiveToplevel(const SP<CXDGToplevelResource>& toplevel) const;
+    void                                           removeHandle(CXDGToplevelSessionV1Resource* handle);
 
     friend class CXDGToplevelSessionV1Resource;
     friend class CXDGSessionManagementProtocol;
@@ -122,29 +122,29 @@ class CXDGSessionManagementProtocol : public IWaylandProtocol {
     void                               setStorageDirForTesting(std::optional<std::filesystem::path> dir);
 
   private:
-    void                                            destroyManager(CXDGSessionManagerV1Resource* manager);
-    void                                            destroySession(CXDGSessionV1Resource* session, bool removeFromStore);
-    void                                            handleGetSession(CXdgSessionManagerV1* manager, uint32_t id, xdgSessionManagerV1Reason reason, const char* requestedId);
-    void                                            handleAddOrRestoreToplevel(CXDGSessionV1Resource* session, uint32_t id, wl_resource* toplevelRes, const char* name, bool restore);
-    void                                            handleRemoveToplevel(CXDGSessionV1Resource* session, const char* name);
-    void                                            handleRenameToplevel(CXDGToplevelSessionV1Resource* handle, const char* newName);
+    void                                          destroyManager(CXDGSessionManagerV1Resource* manager);
+    void                                          destroySession(CXDGSessionV1Resource* session, bool removeFromStore);
+    void                                          handleGetSession(CXdgSessionManagerV1* manager, uint32_t id, xdgSessionManagerV1Reason reason, const char* requestedId);
+    void                                          handleAddOrRestoreToplevel(CXDGSessionV1Resource* session, uint32_t id, wl_resource* toplevelRes, const char* name, bool restore);
+    void                                          handleRemoveToplevel(CXDGSessionV1Resource* session, const char* name);
+    void                                          handleRenameToplevel(CXDGToplevelSessionV1Resource* handle, const char* newName);
 
-    bool                                            isToplevelAddedByClient(wl_client* client, const SP<CXDGToplevelResource>& toplevel) const;
-    SP<CXDGToplevelSessionV1Resource>               findHandleForWindow(PHLWINDOW window) const;
-    void                                            captureSessionWindows(CXDGSessionV1Resource* session);
-    void                                            captureAllActiveWindows();
+    bool                                          isToplevelAddedByClient(wl_client* client, const SP<CXDGToplevelResource>& toplevel) const;
+    SP<CXDGToplevelSessionV1Resource>             findHandleForWindow(PHLWINDOW window) const;
+    void                                          captureSessionWindows(CXDGSessionV1Resource* session);
+    void                                          captureAllActiveWindows();
 
-    bool                                            loadSessionFromDisk(const std::string& sessionId);
-    void                                            scheduleFlush(const std::string& sessionId);
+    bool                                          loadSessionFromDisk(const std::string& sessionId);
+    void                                          scheduleFlush(const std::string& sessionId);
 
-    std::vector<UP<CXDGSessionManagerV1Resource>>   m_managers;
-    std::vector<SP<CXDGSessionV1Resource>>          m_sessions;
+    std::vector<UP<CXDGSessionManagerV1Resource>> m_managers;
+    std::vector<SP<CXDGSessionV1Resource>>        m_sessions;
     std::unordered_map<std::string, WP<CXDGSessionV1Resource>> m_activeById;
     std::unordered_map<std::string, SPersistedSession>         m_store;
 
-    CSessionStore                                   m_diskStore;
-    SP<CEventLoopTimer>                             m_flushTimer;
-    CEventLoopManager*                              m_timerManager = nullptr;
+    CSessionStore                                              m_diskStore;
+    SP<CEventLoopTimer>                                        m_flushTimer;
+    CEventLoopManager*                                         m_timerManager = nullptr;
 
     struct {
         CHyprSignalListener windowClose;

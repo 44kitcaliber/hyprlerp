@@ -208,9 +208,9 @@ void CLuaFunctionGesture::cancel() {
     if (!MGR || !m_luaEndFn.state())
         return;
 
-    IPointer::SSwipeEndEvent swipeEnd{.timeMs = 0, .cancelled = true};
-    IPointer::SPinchEndEvent pinchEnd{.timeMs = 0, .cancelled = true};
-    IPointer::SHoldEndEvent  holdEnd{.timeMs = 0, .cancelled = true};
+    IPointer::SSwipeEndEvent              swipeEnd{.timeMs = 0, .cancelled = true};
+    IPointer::SPinchEndEvent              pinchEnd{.timeMs = 0, .cancelled = true};
+    IPointer::SHoldEndEvent               holdEnd{.timeMs = 0, .cancelled = true};
 
     ITrackpadGesture::STrackpadGestureEnd e{.direction = dir};
     switch (kind) {

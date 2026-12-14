@@ -146,8 +146,9 @@ bool CSurfacePassElement::needsLiveBlur(Render::CRenderContext& ctx) {
     if (m_data.useBlurShapes && m_data.blurShapes.empty())
         return false;
 
-    const bool NEWOPTIM   = g_pHyprRenderer->shouldUseNewBlurOptimizations(ctx, m_data.pLS, m_data.pWindow);
-    const bool FORCE_LIVE = m_data.blockBlurOptimization || m_data.liquid || m_data.useBlurShapes || m_data.blurMask > 0.F || m_data.blurVariant.has_value() || m_data.blurStrength < 0.999F;
+    const bool NEWOPTIM = g_pHyprRenderer->shouldUseNewBlurOptimizations(ctx, m_data.pLS, m_data.pWindow);
+    const bool FORCE_LIVE =
+        m_data.blockBlurOptimization || m_data.liquid || m_data.useBlurShapes || m_data.blurMask > 0.F || m_data.blurVariant.has_value() || m_data.blurStrength < 0.999F;
 
     return BLUR && (FORCE_LIVE || !NEWOPTIM);
 }
@@ -170,8 +171,9 @@ bool CSurfacePassElement::needsPrecomputeBlur(Render::CRenderContext& ctx) {
     if (m_data.popup)
         return false;
 
-    const bool NEWOPTIM   = g_pHyprRenderer->shouldUseNewBlurOptimizations(ctx, m_data.pLS, m_data.pWindow);
-    const bool FORCE_LIVE = m_data.blockBlurOptimization || m_data.liquid || m_data.useBlurShapes || m_data.blurMask > 0.F || m_data.blurVariant.has_value() || m_data.blurStrength < 0.999F;
+    const bool NEWOPTIM = g_pHyprRenderer->shouldUseNewBlurOptimizations(ctx, m_data.pLS, m_data.pWindow);
+    const bool FORCE_LIVE =
+        m_data.blockBlurOptimization || m_data.liquid || m_data.useBlurShapes || m_data.blurMask > 0.F || m_data.blurVariant.has_value() || m_data.blurStrength < 0.999F;
 
     return BLUR && NEWOPTIM && !FORCE_LIVE;
 }

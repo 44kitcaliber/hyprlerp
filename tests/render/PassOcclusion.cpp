@@ -156,7 +156,7 @@ namespace {
             if (!m_installedGlobals)
                 return;
 
-            g_pHyprRenderer = std::move(m_previousRenderer);
+            g_pHyprRenderer   = std::move(m_previousRenderer);
             Config::mgr()     = std::move(m_previousConfig);
             Config::watcher() = std::move(m_previousWatcher);
             if (Config::mgr())

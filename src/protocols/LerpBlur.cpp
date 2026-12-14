@@ -128,8 +128,8 @@ void CLerpBlurSurface::setResource(SP<CLerpBlurSurfaceV1> resource) {
         const double     fw              = wl_fixed_to_double(w);
         const double     fh              = wl_fixed_to_double(h);
         const float      fa              = std::clamp(sc<float>(wl_fixed_to_double(a)), 0.F, 1.F);
-        if (fw <= 0.0 || fh <= 0.0 || fa <= 1e-4F || fx < -MAX_SHAPE_COORD || fx > MAX_SHAPE_COORD || fy < -MAX_SHAPE_COORD || fy > MAX_SHAPE_COORD ||
-            fw > MAX_SHAPE_COORD || fh > MAX_SHAPE_COORD)
+        if (fw <= 0.0 || fh <= 0.0 || fa <= 1e-4F || fx < -MAX_SHAPE_COORD || fx > MAX_SHAPE_COORD || fy < -MAX_SHAPE_COORD || fy > MAX_SHAPE_COORD || fw > MAX_SHAPE_COORD ||
+            fh > MAX_SHAPE_COORD)
             return;
 
         const float maxRadius = sc<float>(0.5 * std::min(fw, fh));
@@ -172,8 +172,8 @@ void CLerpBlurSurface::applyCommitted() {
     for (const auto& sh : m_pendingShapes)
         nextShapes.push_back({.box = sh.box, .radius = sh.radius, .alpha = sh.alpha});
 
-    const bool propsChanged  = !bd.active || bd.disabled != m_pendingDisabled || bd.variant != m_pendingVariant || bd.mode != m_pendingMode ||
-        std::abs(bd.strength - m_pendingStrength) > 1e-4F;
+    const bool propsChanged =
+        !bd.active || bd.disabled != m_pendingDisabled || bd.variant != m_pendingVariant || bd.mode != m_pendingMode || std::abs(bd.strength - m_pendingStrength) > 1e-4F;
     const bool shapesChanged = bd.shapes != nextShapes;
 
     if (!propsChanged && !shapesChanged)
@@ -226,7 +226,7 @@ void CLerpBlurSurface::destroy() {
     m_pendingMode     = Render::eBlurMode::BLUR_MODE_NORMAL;
     m_pendingStrength = 1.F;
     m_pendingShapes.clear();
-    m_pendingDirty    = true;
+    m_pendingDirty = true;
     if (!m_surface)
         PROTO::lerpBlur->destroyBlur(this);
 }
@@ -240,8 +240,7 @@ void CLerpBlurProtocol::bindManager(wl_client* client, void* data, uint32_t ver,
     manager->setOnDestroy([this](CLerpBlurManagerV1* m) { destroyManager(m); });
     manager->setDestroy([this](CLerpBlurManagerV1* m) { destroyManager(m); });
 
-    manager->setGetBlur(
-        [this](CLerpBlurManagerV1* m, uint32_t id, wl_resource* surface) { getBlur(m, id, CWLSurfaceResource::fromResource(surface)); });
+    manager->setGetBlur([this](CLerpBlurManagerV1* m, uint32_t id, wl_resource* surface) { getBlur(m, id, CWLSurfaceResource::fromResource(surface)); });
 }
 
 void CLerpBlurProtocol::destroyManager(CLerpBlurManagerV1* manager) {
@@ -273,8 +272,7 @@ void CLerpBlurProtocol::getBlur(CLerpBlurManagerV1* manager, uint32_t id, SP<CWL
         iter->second->setResource(makeShared<CLerpBlurSurfaceV1>(manager->client(), manager->version(), id));
         blur = iter->second.get();
     } else {
-        blur = m_blurs.emplace(surface, makeUnique<CLerpBlurSurface>(makeShared<CLerpBlurSurfaceV1>(manager->client(), manager->version(), id), surface))
-                   .first->second.get();
+        blur = m_blurs.emplace(surface, makeUnique<CLerpBlurSurface>(makeShared<CLerpBlurSurfaceV1>(manager->client(), manager->version(), id), surface)).first->second.get();
     }
 
     if UNLIKELY (!blur->good()) {

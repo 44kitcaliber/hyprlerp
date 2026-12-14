@@ -1027,15 +1027,24 @@ static int hlWindowSnap(lua_State* L) {
     }
 
     static constexpr std::pair<std::string_view, Layout::eFloatingSnap> EDGES[] = {
-        {"left", Layout::FLOATING_SNAP_LEFT},          {"l", Layout::FLOATING_SNAP_LEFT},
-        {"right", Layout::FLOATING_SNAP_RIGHT},        {"r", Layout::FLOATING_SNAP_RIGHT},
-        {"up", Layout::FLOATING_SNAP_UP},              {"u", Layout::FLOATING_SNAP_UP},
-        {"maximize", Layout::FLOATING_SNAP_UP},        {"down", Layout::FLOATING_SNAP_DOWN},
-        {"d", Layout::FLOATING_SNAP_DOWN},             {"restore", Layout::FLOATING_SNAP_DOWN},
-        {"top_left", Layout::FLOATING_SNAP_TOP_LEFT},  {"tl", Layout::FLOATING_SNAP_TOP_LEFT},
-        {"top_right", Layout::FLOATING_SNAP_TOP_RIGHT},{"tr", Layout::FLOATING_SNAP_TOP_RIGHT},
-        {"bottom_left", Layout::FLOATING_SNAP_BOTTOM_LEFT},   {"bl", Layout::FLOATING_SNAP_BOTTOM_LEFT},
-        {"bottom_right", Layout::FLOATING_SNAP_BOTTOM_RIGHT}, {"br", Layout::FLOATING_SNAP_BOTTOM_RIGHT},
+        {"left", Layout::FLOATING_SNAP_LEFT},
+        {"l", Layout::FLOATING_SNAP_LEFT},
+        {"right", Layout::FLOATING_SNAP_RIGHT},
+        {"r", Layout::FLOATING_SNAP_RIGHT},
+        {"up", Layout::FLOATING_SNAP_UP},
+        {"u", Layout::FLOATING_SNAP_UP},
+        {"maximize", Layout::FLOATING_SNAP_UP},
+        {"down", Layout::FLOATING_SNAP_DOWN},
+        {"d", Layout::FLOATING_SNAP_DOWN},
+        {"restore", Layout::FLOATING_SNAP_DOWN},
+        {"top_left", Layout::FLOATING_SNAP_TOP_LEFT},
+        {"tl", Layout::FLOATING_SNAP_TOP_LEFT},
+        {"top_right", Layout::FLOATING_SNAP_TOP_RIGHT},
+        {"tr", Layout::FLOATING_SNAP_TOP_RIGHT},
+        {"bottom_left", Layout::FLOATING_SNAP_BOTTOM_LEFT},
+        {"bl", Layout::FLOATING_SNAP_BOTTOM_LEFT},
+        {"bottom_right", Layout::FLOATING_SNAP_BOTTOM_RIGHT},
+        {"br", Layout::FLOATING_SNAP_BOTTOM_RIGHT},
     };
     const auto IT = std::ranges::find(EDGES, edge, &std::pair<std::string_view, Layout::eFloatingSnap>::first);
     if (IT == std::end(EDGES))

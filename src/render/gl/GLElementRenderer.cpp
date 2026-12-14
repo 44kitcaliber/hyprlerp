@@ -91,47 +91,48 @@ void CGLElementRenderer::draw(CRenderContext& ctx, WP<CTexPassElement> element, 
     const bool  FORCE_BLUR_BLEND      = m_data.forceBlurBlend || LIQUID_ACTIVE || BLUR_MASK_ACTIVE || BLUR_SHAPES_ACTIVE;
     const bool  BYPASSES_BLUR_WRAPPER = m_data.blur && FORCE_BLUR_BLEND;
 
-    g_pHyprOpenGL->renderTexture(ctx, //
-                                 m_data.tex, m_data.box,
-                                 {
-                                     // blur settings for m_data.blur == true
-                                     .blur                  = m_data.blur,
-                                     .forceBlurBlend        = FORCE_BLUR_BLEND,
-                                     .blurA                 = m_data.blurA,
-                                     .overallA              = m_data.overallA,
-                                     .blockBlurOptimization = m_data.blockBlurOptimization.value_or(false),
-                                     .blurredBG             = m_data.blurredBG,
-                                     .blurAlphaMatte        = m_data.blurAlphaMatte,
+    g_pHyprOpenGL->renderTexture(
+        ctx, //
+        m_data.tex, m_data.box,
+        {
+            // blur settings for m_data.blur == true
+            .blur                  = m_data.blur,
+            .forceBlurBlend        = FORCE_BLUR_BLEND,
+            .blurA                 = m_data.blurA,
+            .overallA              = m_data.overallA,
+            .blockBlurOptimization = m_data.blockBlurOptimization.value_or(false),
+            .blurredBG             = m_data.blurredBG,
+            .blurAlphaMatte        = m_data.blurAlphaMatte,
 
-                                     // common settings
-                                     .damage           = m_data.damage.empty() ? &damage : &m_data.damage,
-                                     .surface          = m_data.surface,
-                                     .a                = BYPASSES_BLUR_WRAPPER ? (m_data.a * m_data.overallA) : m_data.a,
-                                     .round            = m_data.round,
-                                     .roundingPower    = m_data.roundingPower,
-                                     .roundingBox      = m_data.roundingBox,
-                                     .blurProportional = BYPASSES_BLUR_WRAPPER && !BLUR_SHAPES_ACTIVE && (*PPROPORTIONAL != 0),
-                                     .liquidUnblend    = LIQUID_ACTIVE && !BLUR_SHAPES_ACTIVE,
-                                     .blurMask         = BLUR_MASK_ACTIVE,
-                                     .discardActive    = BLUR_SHAPES_ACTIVE ? false : (m_data.discardActive || (LIQUID_ACTIVE && ((m_data.discardMode & DISCARD_ALPHA) || m_data.ignoreAlpha.has_value()))),
-                                     .allowCustomUV    = m_data.allowCustomUV,
-                                     .wrapX            = m_data.wrapX,
-                                     .wrapY            = m_data.wrapY,
-                                     .cmBackToSRGB     = m_data.cmBackToSRGB,
-                                     .discardMode      = m_data.ignoreAlpha.has_value() ? sc<uint32_t>(DISCARD_ALPHA) : m_data.discardMode,
-                                     .discardOpacity   = m_data.ignoreAlpha.has_value() ? *m_data.ignoreAlpha : m_data.discardOpacity,
-                                     .clipRegion       = m_data.clipRegion,
-                                     .currentLS        = m_data.currentLS,
+            // common settings
+            .damage           = m_data.damage.empty() ? &damage : &m_data.damage,
+            .surface          = m_data.surface,
+            .a                = BYPASSES_BLUR_WRAPPER ? (m_data.a * m_data.overallA) : m_data.a,
+            .round            = m_data.round,
+            .roundingPower    = m_data.roundingPower,
+            .roundingBox      = m_data.roundingBox,
+            .blurProportional = BYPASSES_BLUR_WRAPPER && !BLUR_SHAPES_ACTIVE && (*PPROPORTIONAL != 0),
+            .liquidUnblend    = LIQUID_ACTIVE && !BLUR_SHAPES_ACTIVE,
+            .blurMask         = BLUR_MASK_ACTIVE,
+            .discardActive    = BLUR_SHAPES_ACTIVE ? false : (m_data.discardActive || (LIQUID_ACTIVE && ((m_data.discardMode & DISCARD_ALPHA) || m_data.ignoreAlpha.has_value()))),
+            .allowCustomUV    = m_data.allowCustomUV,
+            .wrapX            = m_data.wrapX,
+            .wrapY            = m_data.wrapY,
+            .cmBackToSRGB     = m_data.cmBackToSRGB,
+            .discardMode      = m_data.ignoreAlpha.has_value() ? sc<uint32_t>(DISCARD_ALPHA) : m_data.discardMode,
+            .discardOpacity   = m_data.ignoreAlpha.has_value() ? *m_data.ignoreAlpha : m_data.discardOpacity,
+            .clipRegion       = m_data.clipRegion,
+            .currentLS        = m_data.currentLS,
 
-                                     .primarySurfaceUVTopLeft     = ctx.m_data.primarySurfaceUVTopLeft,
-                                     .primarySurfaceUVBottomRight = ctx.m_data.primarySurfaceUVBottomRight,
-                                     .motionBlur                  = m_data.motionBlur,
-                                     .liquidDirect                = m_data.liquidDirect,
-                                     .liquidDirectStrength        = m_data.liquidDirectStrength,
-                                     .liquidMaskCache             = m_data.liquidMaskCache,
-                                     .liquidDirectShape           = m_data.liquidDirectShape,
-                                     .blurShapes                  = BLUR_SHAPES_ACTIVE ? std::span<const SBlurShape>{m_data.blurShapesRender} : std::span<const SBlurShape>{},
-                                 });
+            .primarySurfaceUVTopLeft     = ctx.m_data.primarySurfaceUVTopLeft,
+            .primarySurfaceUVBottomRight = ctx.m_data.primarySurfaceUVBottomRight,
+            .motionBlur                  = m_data.motionBlur,
+            .liquidDirect                = m_data.liquidDirect,
+            .liquidDirectStrength        = m_data.liquidDirectStrength,
+            .liquidMaskCache             = m_data.liquidMaskCache,
+            .liquidDirectShape           = m_data.liquidDirectShape,
+            .blurShapes                  = BLUR_SHAPES_ACTIVE ? std::span<const SBlurShape>{m_data.blurShapesRender} : std::span<const SBlurShape>{},
+        });
 };
 
 void CGLElementRenderer::draw(CRenderContext& ctx, WP<CTextureMatteElement> element, const CRegion& damage) {

@@ -64,8 +64,7 @@ namespace {
             return eStackBucket::PINNED;
 
         if (hasFs) {
-            const bool isWsFs = Fullscreen::controller()->isFullscreen(w) &&
-                !(w->isFloating() && Fullscreen::controller()->isFullscreen(w, Fullscreen::FSMODE_MAXIMIZED));
+            const bool isWsFs = Fullscreen::controller()->isFullscreen(w) && !(w->isFloating() && Fullscreen::controller()->isFullscreen(w, Fullscreen::FSMODE_MAXIMIZED));
             if (isWsFs)
                 return eStackBucket::FULLSCREEN;
             if (w->isFloating() && w->shouldRenderOverFullscreen())
@@ -86,7 +85,7 @@ namespace {
     const CHyprColor ACCENT_HOVER{0.18, 0.56, 1.0, 1.0};
     const CHyprColor ACCENT_DROP{0.24, 0.66, 1.0, 1.0};
 
-    bool isShellBarNamespace(const std::string& ns) {
+    bool             isShellBarNamespace(const std::string& ns) {
         return ns == "lerp-bar" || ns == "lerp-bar-bg" || ns == "lerp-bar-strip" || ns == "lerp-overview";
     }
 
@@ -365,11 +364,11 @@ SP<Render::ITexture> CMissionControl::findWallpaperTexture(const PHLMONITOR& mon
 
 void CMissionControl::renderCardHighlight(Render::CRenderContext& ctx, const PHLWINDOW& w, const SWindowCard& card, const CBox& borderPx, float cardScale, float monScale,
                                           double p) {
-    const int   borderSize       = 2;
-    const auto  roundingBase     = w->presentation().rounding() * cardScale;
-    const float roundingPower    = w->presentation().roundingPower();
-    const float correctionOffset = static_cast<float>(borderSize * (M_SQRT2 - 1.0) * std::max(2.0 - static_cast<double>(roundingPower), 0.0));
-    const auto  outerRound       = roundingBase.expanded(borderSize - correctionOffset) * monScale;
+    const int                       borderSize       = 2;
+    const auto                      roundingBase     = w->presentation().rounding() * cardScale;
+    const float                     roundingPower    = w->presentation().roundingPower();
+    const float                     correctionOffset = static_cast<float>(borderSize * (M_SQRT2 - 1.0) * std::max(2.0 - static_cast<double>(roundingPower), 0.0));
+    const auto                      outerRound       = roundingBase.expanded(borderSize - correctionOffset) * monScale;
 
     CBorderPassElement::SBorderData border;
     border.box           = borderPx;
@@ -397,7 +396,7 @@ void CMissionControl::renderCardHighlight(Render::CRenderContext& ctx, const PHL
         std::round(pillW),
         std::round(pillH),
     };
-    const int pillRound = static_cast<int>(std::lround(14.0 * monScale));
+    const int                   pillRound = static_cast<int>(std::lround(14.0 * monScale));
 
     CRectPassElement::SRectData pillBg;
     pillBg.box   = pillBox;
@@ -438,9 +437,9 @@ void CMissionControl::renderWindowCard(Render::CRenderContext& ctx, const PHLMON
         drawnH,
     };
 
-    const CBox     fullPx    = fullBox.copy().scale(monScale).round();
-    const Vector2D dstPos    = (drawnBox.pos() * monScale).round();
-    const Vector2D translate = dstPos - (fullPx.pos() * s);
+    const CBox               fullPx    = fullBox.copy().scale(monScale).round();
+    const Vector2D           dstPos    = (drawnBox.pos() * monScale).round();
+    const Vector2D           translate = dstPos - (fullPx.pos() * s);
 
     Render::SRenderModifData modif;
     modif.modifs.emplace_back(Render::SRenderModifData::RMOD_TYPE_SCALE, s);
@@ -551,9 +550,9 @@ void CMissionControl::renderSpaceThumb(Render::CRenderContext& ctx, const PHLMON
                     if (s->m_current.size.x < 1 || s->m_current.size.y < 1)
                         return;
 
-                    const bool     isMain = (s == mainRes);
-                    const Vector2D sPos   = isMain ? wPos : (wPos + offset - geom.pos());
-                    const Vector2D sSize  = isMain ? wSize : s->m_current.size;
+                    const bool                   isMain = (s == mainRes);
+                    const Vector2D               sPos   = isMain ? wPos : (wPos + offset - geom.pos());
+                    const Vector2D               sSize  = isMain ? wSize : s->m_current.size;
 
                     CTexPassElement::SRenderData mtd;
                     mtd.tex     = s->m_current.texture;
@@ -629,9 +628,9 @@ void CMissionControl::renderTopShelf(Render::CRenderContext& ctx, const PHLMONIT
     if (p <= 0.005)
         return;
 
-    const float  scale   = monitor->m_scale;
-    const double shelfH  = shelfHeightLogical(m_mode);
-    const CBox   shelfPx = {0.0, std::round(shelfOffsetY * scale), monitor->m_transformedSize.x, std::round(shelfH * scale)};
+    const float                 scale   = monitor->m_scale;
+    const double                shelfH  = shelfHeightLogical(m_mode);
+    const CBox                  shelfPx = {0.0, std::round(shelfOffsetY * scale), monitor->m_transformedSize.x, std::round(shelfH * scale)};
 
     CRectPassElement::SRectData shelfBg;
     shelfBg.box   = shelfPx;

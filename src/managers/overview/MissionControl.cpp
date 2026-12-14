@@ -28,7 +28,7 @@ namespace {
     constexpr double SHELF_HEIGHT_EXPOSE  = 64.0;
     constexpr float  VISIBLE_EPS          = 0.002F;
 
-    std::string toLowerAscii(std::string_view s) {
+    std::string      toLowerAscii(std::string_view s) {
         std::string out;
         out.reserve(s.size());
         for (unsigned char c : s)

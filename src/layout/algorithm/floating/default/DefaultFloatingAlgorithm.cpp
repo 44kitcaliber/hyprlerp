@@ -102,7 +102,6 @@ void CDefaultFloatingAlgorithm::recordTargetSize(const PHLWINDOW& window) {
         PROTO::sessionManagement->recordWindowState(window);
 }
 
-
 void CDefaultFloatingAlgorithm::newTarget(SP<ITarget> target) {
     initAreaIfUnset();
 
@@ -289,7 +288,6 @@ void CDefaultFloatingAlgorithm::movedTarget(SP<ITarget> target, std::optional<Ve
     updateTarget(target);
 }
 
-
 void CDefaultFloatingAlgorithm::removeTarget(SP<ITarget> target) {
     const CBox POS = target->position();
     target->rememberFloatingSize(POS.size());
@@ -321,9 +319,7 @@ void CDefaultFloatingAlgorithm::removeTarget(SP<ITarget> target) {
         setPreviewGoal(std::nullopt, nullptr);
 
     if (m_splitResize.active) {
-        const auto matches = [&](const auto& vec) {
-            return std::ranges::any_of(vec, [&](const SSplitResizeMember& m) { return m.target.lock() == target; });
-        };
+        const auto matches = [&](const auto& vec) { return std::ranges::any_of(vec, [&](const SSplitResizeMember& m) { return m.target.lock() == target; }); };
         if (m_splitResize.target.lock() == target || matches(m_splitResize.leftSide) || matches(m_splitResize.rightSide) || matches(m_splitResize.topSide) ||
             matches(m_splitResize.bottomSide))
             resizeDragEnded(m_splitResize.target.lock());
@@ -450,7 +446,7 @@ void CDefaultFloatingAlgorithm::recalculate(eRecalculateReason reason) {
             m_tiledTargets.erase(IT);
         }
 
-        const auto DATA = m_datas.find(TARGET);
+        const auto DATA    = m_datas.find(TARGET);
         const CBox DESIRED = (DATA != m_datas.end() && DATA->second.savedLocalBox) ?
             CBox{MON_ORIGIN + DATA->second.savedLocalBox->pos(), DATA->second.savedLocalBox->size()} :
             CBox{POS.pos(), DATA != m_datas.end() ? DATA->second.fullSize.value_or(POS.size()) : POS.size()};
@@ -479,7 +475,6 @@ void CDefaultFloatingAlgorithm::pruneExpiredTargets() {
     pruneSavedFloatingBoxes();
 }
 
-
 void CDefaultFloatingAlgorithm::setTargetGeom(const CBox& geom, SP<ITarget> target) {
     const CBox PREV = target ? target->position() : CBox{};
     if (const auto IT = m_datas.find(target); IT != m_datas.end()) {
@@ -497,7 +492,7 @@ void CDefaultFloatingAlgorithm::updateTarget(SP<ITarget> t) {
 }
 
 CBox CDefaultFloatingAlgorithm::setPositionGlobal(SP<ITarget> t, const CBox& box, uint8_t flags) {
-    CBox b = box.copy();
+    CBox       b = box.copy();
 
     const auto MIN_HINT = t->minSize();
     const auto MAX_HINT = t->maxSize();
@@ -532,8 +527,8 @@ CBox CDefaultFloatingAlgorithm::setPositionGlobal(SP<ITarget> t, const CBox& box
 
     CBox       adjustedBox;
 
-    const bool DRAGGING       = g_layoutManager && g_layoutManager->dragController() && g_layoutManager->dragController()->target() == t;
-    int        forceOnScreen  = 0;
+    const bool DRAGGING      = g_layoutManager && g_layoutManager->dragController() && g_layoutManager->dragController()->target() == t;
+    int        forceOnScreen = 0;
     if (!DRAGGING && Config::mgr()) {
         static auto PFORCEONSCREEN = CConfigValue<Config::INTEGER>("misc:float_force_onscreen");
         forceOnScreen              = *PFORCEONSCREEN;

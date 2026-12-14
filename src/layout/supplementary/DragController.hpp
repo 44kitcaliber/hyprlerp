@@ -51,10 +51,10 @@ namespace Layout::Supplementary {
         } m_events;
 
       private:
-        void                               mouseMoveInternal(const Vector2D& mousePos, bool bypassThrottle, bool bypassGate, bool armTimeout = true);
-        void                               armResizeTimeout();
-        void                               onResizeTimeout();
-        void                               clearResizeGate();
+        void mouseMoveInternal(const Vector2D& mousePos, bool bypassThrottle, bool bypassGate, bool armTimeout = true);
+        void armResizeTimeout();
+        void onResizeTimeout();
+        void clearResizeGate();
         friend class ::CMonitorWindowTransactionTest;
 
         WP<ITarget>                        m_target;

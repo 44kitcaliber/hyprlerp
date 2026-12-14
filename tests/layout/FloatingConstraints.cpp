@@ -1,7 +1,7 @@
 #include <includes.hpp>
 #include <gtest/gtest.h>
 
-#define private public
+#define private   public
 #define protected public
 #include <desktop/view/window/Window.hpp>
 #include <layout/algorithm/Algorithm.hpp>

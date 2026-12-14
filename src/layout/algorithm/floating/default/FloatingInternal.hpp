@@ -31,7 +31,7 @@ namespace Layout::Floating::Detail {
     constexpr double         SPLIT_BORDER_EDGE_SLOP    = 16.0;
     constexpr double         SPLIT_SEAM_GRAB_SLOP      = 24.0;
 
-    inline bool boxMatchesWithin(const CBox& a, const CBox& b, double tol) {
+    inline bool              boxMatchesWithin(const CBox& a, const CBox& b, double tol) {
         return std::abs(a.x - b.x) < tol && std::abs(a.y - b.y) < tol && std::abs(a.w - b.w) < tol && std::abs(a.h - b.h) < tol;
     }
 

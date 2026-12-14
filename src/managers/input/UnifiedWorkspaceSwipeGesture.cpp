@@ -151,7 +151,7 @@ void CUnifiedWorkspaceSwipeGesture::reset() {
     m_boundaryDelta    = 0;
     m_initialDirection = 0;
     m_velocitySamples.clear();
-    m_sessionID        = 0;
+    m_sessionID = 0;
 }
 
 void CUnifiedWorkspaceSwipeGesture::cancel() {
@@ -182,10 +182,10 @@ bool CUnifiedWorkspaceSwipeGesture::begin(PHLMONITOR monitor) {
 
     LOG(Log::DEBUG, "CUnifiedWorkspaceSwipeGesture::begin: Starting a swipe from {}", PWORKSPACE->displayName());
 
-    m_workspaceBegin   = PWORKSPACE;
-    m_delta            = 0;
-    m_boundaryDelta    = 0;
-    m_monitor          = MONITOR;
+    m_workspaceBegin = PWORKSPACE;
+    m_delta          = 0;
+    m_boundaryDelta  = 0;
+    m_monitor        = MONITOR;
     m_velocitySamples.clear();
     m_initialDirection = 0;
     m_sessionID        = ++m_sessionSerial;
@@ -427,12 +427,12 @@ bool CUnifiedWorkspaceSwipeGesture::endSegment() {
     // Our own activation emits the same signals that invalidate an externally replaced session.
     resetListeners();
 
-    auto       PWORKSPACER = State::Workspace::state()->find(workspaceRight); // not guaranteed if PSWIPENEW || PSWIPENUMBER
-    auto       PWORKSPACEL = State::Workspace::state()->find(workspaceLeft);  // not guaranteed if PSWIPENUMBER
+    auto         PWORKSPACER = State::Workspace::state()->find(workspaceRight); // not guaranteed if PSWIPENEW || PSWIPENUMBER
+    auto         PWORKSPACEL = State::Workspace::state()->find(workspaceLeft);  // not guaranteed if PSWIPENUMBER
 
-    const auto RENDEROFFSETMIDDLE = m_workspaceBegin->m_renderOffset->value();
-    const auto XDISTANCE          = m_monitor->m_size.x + *PWORKSPACEGAP;
-    const auto YDISTANCE          = m_monitor->m_size.y + *PWORKSPACEGAP;
+    const auto   RENDEROFFSETMIDDLE = m_workspaceBegin->m_renderOffset->value();
+    const auto   XDISTANCE          = m_monitor->m_size.x + *PWORKSPACEGAP;
+    const auto   YDISTANCE          = m_monitor->m_size.y + *PWORKSPACEGAP;
 
     const double signedSpeed      = releaseSpeed();
     const double directionalSpeed = m_delta < 0 ? -signedSpeed : signedSpeed;

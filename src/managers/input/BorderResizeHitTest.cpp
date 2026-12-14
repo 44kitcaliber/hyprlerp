@@ -53,14 +53,14 @@ namespace Input::BorderResize {
         if (w->backend().isX11() && w->backend().traits().overrideRedirect)
             return BORDERICON_NONE;
 
-        static auto PEXTENDBORDERGRAB = CConfigValue<Config::INTEGER>("general:extend_border_grab_area");
-        const int                BORDERSIZE    = w->presentation().borderSize();
-        const Math::SCornerRadii ROUNDING      = w->presentation().rounding();
-        const float              ROUNDINGPOWER = w->presentation().roundingPower();
-        const double             CORNER        = ROUNDING.max() + BORDERSIZE + 10;
-        const CBox  box               = windowBorderFrameBox(w);
-        const CBox  boxFullGrabInput  = {box.x - *PEXTENDBORDERGRAB - BORDERSIZE, box.y - *PEXTENDBORDERGRAB - BORDERSIZE, box.width + 2 * (*PEXTENDBORDERGRAB + BORDERSIZE),
-                                         box.height + 2 * (*PEXTENDBORDERGRAB + BORDERSIZE)};
+        static auto              PEXTENDBORDERGRAB = CConfigValue<Config::INTEGER>("general:extend_border_grab_area");
+        const int                BORDERSIZE        = w->presentation().borderSize();
+        const Math::SCornerRadii ROUNDING          = w->presentation().rounding();
+        const float              ROUNDINGPOWER     = w->presentation().roundingPower();
+        const double             CORNER            = ROUNDING.max() + BORDERSIZE + 10;
+        const CBox               box               = windowBorderFrameBox(w);
+        const CBox boxFullGrabInput = {box.x - *PEXTENDBORDERGRAB - BORDERSIZE, box.y - *PEXTENDBORDERGRAB - BORDERSIZE, box.width + 2 * (*PEXTENDBORDERGRAB + BORDERSIZE),
+                                       box.height + 2 * (*PEXTENDBORDERGRAB + BORDERSIZE)};
 
         if (!boxFullGrabInput.containsPoint(mouseCoords))
             return BORDERICON_NONE;

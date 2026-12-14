@@ -495,15 +495,16 @@ namespace {
         std::filesystem::create_directories(tmpDir);
         const auto envFile = tmpDir / "env.txt";
 
-        const auto cmd   = std::format("printf 'WS=%s\\nAUTH=%s\\nWD=%s\\n' \"$WAYLAND_SOCKET\" \"$LERP_LOCK_COMPOSITOR_AUTH\" \"${{WAYLAND_DISPLAY:-UNSET}}\" > \"{}\"", envFile.string());
+        const auto cmd =
+            std::format("printf 'WS=%s\\nAUTH=%s\\nWD=%s\\n' \"$WAYLAND_SOCKET\" \"$LERP_LOCK_COMPOSITOR_AUTH\" \"${{WAYLAND_DISPLAY:-UNSET}}\" > \"{}\"", envFile.string());
         const auto reply = Config::mgr()->getConfigValue("misc:lockscreen_cmd");
         ASSERT_NE(reply.dataptr, nullptr);
         **rc<std::string* const*>(reply.dataptr) = cmd;
 
         // Set WAYLAND_DISPLAY in parent to confirm child unsets it.
-        const char* prevWD = getenv("WAYLAND_DISPLAY");
+        const char*       prevWD  = getenv("WAYLAND_DISPLAY");
         const std::string savedWD = prevWD ? prevWD : "";
-        const bool hadWD = prevWD != nullptr;
+        const bool        hadWD   = prevWD != nullptr;
         setenv("WAYLAND_DISPLAY", "wayland-should-be-unset", 1);
 
         ASSERT_TRUE(g_pSessionLockManager->launchLockscreen());
@@ -752,14 +753,17 @@ namespace {
         int pinchBegins = 0, pinchUpdates = 0, pinchEnds = 0, pinchCancels = 0;
         int holdBegins = 0, holdUpdates = 0, holdEnds = 0, holdCancels = 0;
 
-        ASSERT_TRUE(g_pTrackpadGestures->addGesture(makeUnique<SMockTrackpadGesture>(&swipeBegins, &swipeUpdates, &swipeEnds, &swipeCancels), 3, TRACKPAD_GESTURE_DIR_HORIZONTAL,
-                                                    Input::HL_MODIFIER_NONE, 1.F, false)
+        ASSERT_TRUE(g_pTrackpadGestures
+                        ->addGesture(makeUnique<SMockTrackpadGesture>(&swipeBegins, &swipeUpdates, &swipeEnds, &swipeCancels), 3, TRACKPAD_GESTURE_DIR_HORIZONTAL,
+                                     Input::HL_MODIFIER_NONE, 1.F, false)
                         .has_value());
-        ASSERT_TRUE(g_pTrackpadGestures->addGesture(makeUnique<SMockTrackpadGesture>(&pinchBegins, &pinchUpdates, &pinchEnds, &pinchCancels), 2, TRACKPAD_GESTURE_DIR_PINCH,
-                                                    Input::HL_MODIFIER_NONE, 1.F, false)
+        ASSERT_TRUE(g_pTrackpadGestures
+                        ->addGesture(makeUnique<SMockTrackpadGesture>(&pinchBegins, &pinchUpdates, &pinchEnds, &pinchCancels), 2, TRACKPAD_GESTURE_DIR_PINCH,
+                                     Input::HL_MODIFIER_NONE, 1.F, false)
                         .has_value());
-        ASSERT_TRUE(g_pTrackpadGestures->addGesture(makeUnique<SMockTrackpadGesture>(&holdBegins, &holdUpdates, &holdEnds, &holdCancels), 3, TRACKPAD_GESTURE_DIR_HOLD,
-                                                    Input::HL_MODIFIER_NONE, 1.F, false)
+        ASSERT_TRUE(g_pTrackpadGestures
+                        ->addGesture(makeUnique<SMockTrackpadGesture>(&holdBegins, &holdUpdates, &holdEnds, &holdCancels), 3, TRACKPAD_GESTURE_DIR_HOLD, Input::HL_MODIFIER_NONE,
+                                     1.F, false)
                         .has_value());
 
         // Start a swipe and hold while unlocked, then lock mid-gesture: cancel() must fire, end() must not.
@@ -819,7 +823,7 @@ namespace {
     }
 
     TEST_F(CSessionLockProtocolTest, HyprctlLockedDispatchAndSocket2Events) {
-        auto prevSock2 = std::move(IPC::Socket2::sock());
+        auto       prevSock2 = std::move(IPC::Socket2::sock());
 
         const auto tmpDir = std::filesystem::temp_directory_path() / std::format("hyprlerp-lockipc-{}", std::chrono::steady_clock::now().time_since_epoch().count());
         std::filesystem::create_directories(tmpDir);
@@ -831,7 +835,7 @@ namespace {
         // Connect a Unix client to Socket2 to verify sessionlock>>1 / sessionlock>>0 events.
         CFileDescriptor s2Client{socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0)};
         ASSERT_TRUE(s2Client.isValid());
-        sockaddr_un addr = {.sun_family = AF_UNIX};
+        sockaddr_un addr   = {.sun_family = AF_UNIX};
         const auto  s2Path = std::format("{}/.socket2.sock", tmpDir.string());
         std::strncpy(addr.sun_path, s2Path.c_str(), sizeof(addr.sun_path) - 1);
         ASSERT_EQ(connect(s2Client.get(), rc<sockaddr*>(&addr), SUN_LEN(&addr)), 0);
@@ -896,8 +900,8 @@ namespace {
     }
 
     TEST_F(CSessionLockProtocolTest, LockClearsTitleBarDecorPointerAndBlocksMissionControlGrab) {
-        auto prevMC = std::move(g_pMissionControl);
-        auto prevSD = std::move(g_pShowDesktop);
+        auto prevMC       = std::move(g_pMissionControl);
+        auto prevSD       = std::move(g_pShowDesktop);
         g_pMissionControl = makeUnique<CMissionControl>();
         g_pShowDesktop    = makeUnique<CShowDesktopController>();
 

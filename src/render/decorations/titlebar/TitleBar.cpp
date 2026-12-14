@@ -239,7 +239,7 @@ void CTitleBar::damageEntire() {
     const auto w = m_window.lock();
     if (!validMapped(w) || !g_pHyprRenderer)
         return;
-    auto        win      = windowBox();
+    auto win = windowBox();
     win.translate(w->presentation().floatingOffset());
     const auto  radii    = w->presentation().rounding();
     const float topRound = std::max(radii.topLeft, radii.topRight);

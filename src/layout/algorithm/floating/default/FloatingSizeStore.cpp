@@ -146,7 +146,6 @@ static std::optional<CBox> takeSavedFloatingBoxImpl(const SP<ITarget>& target) {
     return BOX;
 }
 
-
 namespace Layout::Floating::Detail {
     std::optional<Vector2D> readRememberedSize(const std::string& app) {
         return rememberedSizeStore().read(app);

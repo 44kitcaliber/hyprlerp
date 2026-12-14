@@ -335,10 +335,7 @@ void IHyprRenderer::scheduleSeamlessReadyFallback() {
     if (m_seamlessReadyFD < 0 || m_seamlessReadyFallbackTimer || !g_pEventLoopManager)
         return;
 
-    m_seamlessReadyFallbackTimer = makeShared<CEventLoopTimer>(
-        std::chrono::milliseconds(250),
-        [this](SP<CEventLoopTimer>, void*) { notifySeamlessReady(); },
-        nullptr);
+    m_seamlessReadyFallbackTimer = makeShared<CEventLoopTimer>(std::chrono::milliseconds(250), [this](SP<CEventLoopTimer>, void*) { notifySeamlessReady(); }, nullptr);
     g_pEventLoopManager->addTimer(m_seamlessReadyFallbackTimer);
 }
 
@@ -468,8 +465,7 @@ void IHyprRenderer::renderWorkspaceWindowsFullscreen(CRenderContext& ctx, PHLMON
 }
 
 static bool isWorkspaceFullscreenWindow(const PHLWINDOW& w) {
-    return w && Fullscreen::controller()->isPresentedFullscreen(w) &&
-        !(w->isFloating() && Fullscreen::controller()->isPresentedFullscreen(w, Fullscreen::FSMODE_MAXIMIZED));
+    return w && Fullscreen::controller()->isPresentedFullscreen(w) && !(w->isFloating() && Fullscreen::controller()->isPresentedFullscreen(w, Fullscreen::FSMODE_MAXIMIZED));
 }
 
 void IHyprRenderer::renderWorkspaceWindowsFullscreen(CRenderContext& ctx, PHLMONITOR pMonitor, PHLWORKSPACE pWorkspace, const Time::steady_tp& time, eSceneMode mode) {
@@ -841,12 +837,12 @@ static void applySurfaceBackdrop(CSurfacePassElement::SRenderData& elemData, SP<
         elemData.subsurfaceBlur = true;
 
     if (bd.mode == Render::eBlurMode::BLUR_MODE_SHAPES) {
-        elemData.useBlurShapes   = true;
+        elemData.useBlurShapes = true;
         elemData.blurShapes.clear();
         elemData.blurShapes.reserve(bd.shapes.size());
         for (const auto& sh : bd.shapes)
             elemData.blurShapes.push_back(Render::SBlurShape{.box = sh.box, .radius = sh.radius, .alpha = sh.alpha});
-        elemData.blurMask        = 0.F;
+        elemData.blurMask = 0.F;
         elemData.liquidMaskCache.reset();
         elemData.liquidCommitRev = 0;
         elemData.blurStrength    = bd.strength;
@@ -1017,9 +1013,9 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
         if ((pWindow->backend().isX11() && *PXWLUSENN) || pWindow->m_ruleApplicator->nearestNeighbor().valueOrDefault())
             renderdata.useNearestNeighbor = true;
 
-        const auto CROP            = pWindow->clientGeometryCrop();
-        const auto GEOM            = pWindow->backend().geometry().box;
-        const bool OFFSET_FALLBACK = !pWindow->backend().isX11() && !CROP.has_value() && GEOM.pos() != Vector2D{};
+        const auto  CROP            = pWindow->clientGeometryCrop();
+        const auto  GEOM            = pWindow->backend().geometry().box;
+        const bool  OFFSET_FALLBACK = !pWindow->backend().isX11() && !CROP.has_value() && GEOM.pos() != Vector2D{};
 
         static auto PBLUR          = CConfigValue<Config::BOOL>("decoration:blur:enabled");
         static auto PLIQUIDENABLED = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:enabled");
@@ -1031,7 +1027,7 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
         renderdata.surfaceCounter = 0;
         pWindow->wlSurface()->resource()->breadthfirst(
             [this, &ctx, &renderdata, &pWindow, &CROP, &GEOM, OFFSET_FALLBACK, WIN_BLUR_VAR, WIN_BLUR_MASK, WIN_CAN_BLUR](SP<CWLSurfaceResource> s, const Vector2D& offset,
-                                                                                                                           void* data) {
+                                                                                                                          void* data) {
                 if (!s->m_current.texture)
                     return;
 
@@ -1398,8 +1394,7 @@ void IHyprRenderer::renderLayer(CRenderContext& ctx, PHLLS pLayer, PHLMONITOR pM
                 elemData.mainSurface       = IS_MAIN_SURFACE;
                 elemData.liquid            = elemData.blur && LIQUID_RULE && IS_MAIN_SURFACE;
                 elemData.blurMask          = (elemData.blur && !elemData.liquid && IS_MAIN_SURFACE) ? LAYER_BLUR_MASK : 0.F;
-                if (elemData.blur && !elemData.liquid && IS_MAIN_SURFACE && LAYER_BLUR_VAR.has_value() &&
-                    (*LAYER_BLUR_VAR != Render::eBlurType::BLUR_LIQUID || *PLIQUIDENABLED))
+                if (elemData.blur && !elemData.liquid && IS_MAIN_SURFACE && LAYER_BLUR_VAR.has_value() && (*LAYER_BLUR_VAR != Render::eBlurType::BLUR_LIQUID || *PLIQUIDENABLED))
                     elemData.blurVariant = LAYER_BLUR_VAR;
 
                 if (elemData.liquid) {
@@ -2523,7 +2518,7 @@ void IHyprRenderer::beginBackdropScope(CRenderContext& ctx, SP<SBackdropScope> s
             GL::CFramebufferBindingGuard bindings{backend};
             auto                         state = ctx.saveDrawState();
             CScopeGuard                  restoreBlend{[this, savedBlend] { blend(savedBlend); }};
-            CRegion copyDamage = scope->damage.copy();
+            CRegion                      copyDamage = scope->damage.copy();
             expandBlurDamage(ctx, copyDamage);
             copyDamage.intersect(CBox{{}, ctx.m_data.pMonitor->m_transformedSize});
 
@@ -2533,9 +2528,8 @@ void IHyprRenderer::beginBackdropScope(CRenderContext& ctx, SP<SBackdropScope> s
                 backend->disableScissor();
                 backend->bindFramebuffer(GL_READ_FRAMEBUFFER, srcGL->getFBID());
                 backend->bindFramebuffer(GL_DRAW_FRAMEBUFFER, dstGL->getFBID());
-                copyDamage.forEachRect([](const auto& RECT) {
-                    glBlitFramebuffer(RECT.x1, RECT.y1, RECT.x2, RECT.y2, RECT.x1, RECT.y1, RECT.x2, RECT.y2, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-                });
+                copyDamage.forEachRect(
+                    [](const auto& RECT) { glBlitFramebuffer(RECT.x1, RECT.y1, RECT.x2, RECT.y2, RECT.x1, RECT.y1, RECT.x2, RECT.y2, GL_COLOR_BUFFER_BIT, GL_NEAREST); });
             } else {
                 bindFB(ctx, backdrop);
                 ctx.m_data.damage             = copyDamage;

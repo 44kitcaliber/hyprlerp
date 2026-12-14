@@ -1501,7 +1501,7 @@ void CInputManager::setPointerConfigs() {
     for (auto const& m : m_pointers) {
         auto       devname = m->m_hlName;
 
-        const auto HASCONFIG = Config::mgr()->deviceConfigExists(devname);
+        const auto HASCONFIG     = Config::mgr()->deviceConfigExists(devname);
         bool       deviceEnabled = true;
 
         m->m_deviceTags.clear();
@@ -1542,9 +1542,8 @@ void CInputManager::setPointerConfigs() {
             if (ISTOUCHPAD && deviceEnabled) {
                 const auto DISABLE_ON_MOUSE = Config::mgr()->getDeviceInt(devname, "disable_on_external_mouse", "input:touchpad:disable_on_external_mouse") != 0;
                 const auto MODES            = libinput_device_config_send_events_get_modes(LIBINPUTDEV);
-                const auto MODE             = (DISABLE_ON_MOUSE && (MODES & LIBINPUT_CONFIG_SEND_EVENTS_DISABLED_ON_EXTERNAL_MOUSE)) ?
-                    LIBINPUT_CONFIG_SEND_EVENTS_DISABLED_ON_EXTERNAL_MOUSE :
-                    LIBINPUT_CONFIG_SEND_EVENTS_ENABLED;
+                const auto MODE = (DISABLE_ON_MOUSE && (MODES & LIBINPUT_CONFIG_SEND_EVENTS_DISABLED_ON_EXTERNAL_MOUSE)) ? LIBINPUT_CONFIG_SEND_EVENTS_DISABLED_ON_EXTERNAL_MOUSE :
+                                                                                                                           LIBINPUT_CONFIG_SEND_EVENTS_ENABLED;
                 if (libinput_device_config_send_events_get_mode(LIBINPUTDEV) != MODE)
                     libinput_device_config_send_events_set_mode(LIBINPUTDEV, MODE);
             }

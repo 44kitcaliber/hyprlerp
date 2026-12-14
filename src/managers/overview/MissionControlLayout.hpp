@@ -32,12 +32,12 @@ namespace Overview {
             totalAspect += aspects[i];
         }
 
-        const size_t                        maxRows = std::min<size_t>(n, 5);
-        double                              bestScore = -1.0;
-        std::vector<CBox>                   bestRects(n);
-        std::vector<CBox>                   candidate(n);
+        const size_t                           maxRows   = std::min<size_t>(n, 5);
+        double                                 bestScore = -1.0;
+        std::vector<CBox>                      bestRects(n);
+        std::vector<CBox>                      candidate(n);
         std::vector<std::pair<size_t, size_t>> rows;
-        std::vector<double>                 rowHeights;
+        std::vector<double>                    rowHeights;
         rows.reserve(maxRows);
         rowHeights.reserve(maxRows);
 
@@ -110,7 +110,7 @@ namespace Overview {
                 const auto [begin, end] = rows[ri];
                 const double rh         = rowHeights[ri];
 
-                double rowW = gap * static_cast<double>(end - begin - 1);
+                double       rowW = gap * static_cast<double>(end - begin - 1);
                 for (size_t idx = begin; idx < end; ++idx) {
                     const double s = std::min(maxScale, rh / hs[idx]);
                     rowW += ws[idx] * s;

@@ -19,7 +19,7 @@ namespace {
     uint64_t g_kawaseCacheHits   = 0;
     uint64_t g_kawaseCacheMisses = 0;
 
-    void configureMipTexture(const SP<ITexture>& tex) {
+    void     configureMipTexture(const SP<ITexture>& tex) {
         if (!tex)
             return;
         tex->bind();
@@ -138,9 +138,9 @@ CDualKawaseBlurProvider::SMonitorBlurPyramid* CDualKawaseBlurProvider::acquirePy
         found->format      = format;
     }
 
-    const int monW    = std::max(1, sc<int>(monSize.x));
-    const int monH    = std::max(1, sc<int>(monSize.y));
-    const int clamped = std::clamp<int>(sc<int>(maxLevel), 0, 8);
+    const int monW     = std::max(1, sc<int>(monSize.x));
+    const int monH     = std::max(1, sc<int>(monSize.y));
+    const int clamped  = std::clamp<int>(sc<int>(maxLevel), 0, 8);
     auto      ensureFB = [&](SP<CGLFramebuffer>& fb, const std::string& name, int w, int h) -> bool {
         if (!fb)
             fb = makeShared<CGLFramebuffer>(name);
@@ -187,20 +187,20 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     m_impl.blend(false);
     m_impl.setCapStatus(GL_STENCIL_TEST, false);
 
-    CBox                       MONITORBOX = {0, 0, m_renderData.pMonitor->m_transformedSize.x, m_renderData.pMonitor->m_transformedSize.y};
-    const auto&                glMatrix   = g_pHyprRenderer->projectBoxToTarget(ctx, MONITORBOX);
+    CBox        MONITORBOX = {0, 0, m_renderData.pMonitor->m_transformedSize.x, m_renderData.pMonitor->m_transformedSize.y};
+    const auto& glMatrix   = g_pHyprRenderer->projectBoxToTarget(ctx, MONITORBOX);
 
-    static auto                PBLURSIZE             = CConfigValue<Config::INTEGER>("decoration:blur:size");
-    static auto                PBLURPASSES           = CConfigValue<Config::INTEGER>("decoration:blur:passes");
-    static auto                PBLURVIBRANCY         = CConfigValue<Config::FLOAT>("decoration:blur:vibrancy");
-    static auto                PBLURVIBRANCYDARKNESS = CConfigValue<Config::FLOAT>("decoration:blur:vibrancy_darkness");
-    static auto                PBLURCONTRAST         = CConfigValue<Config::FLOAT>("decoration:blur:contrast");
-    static auto                PBLURBRIGHTNESS       = CConfigValue<Config::FLOAT>("decoration:blur:brightness");
+    static auto PBLURSIZE             = CConfigValue<Config::INTEGER>("decoration:blur:size");
+    static auto PBLURPASSES           = CConfigValue<Config::INTEGER>("decoration:blur:passes");
+    static auto PBLURVIBRANCY         = CConfigValue<Config::FLOAT>("decoration:blur:vibrancy");
+    static auto PBLURVIBRANCYDARKNESS = CConfigValue<Config::FLOAT>("decoration:blur:vibrancy_darkness");
+    static auto PBLURCONTRAST         = CConfigValue<Config::FLOAT>("decoration:blur:contrast");
+    static auto PBLURBRIGHTNESS       = CConfigValue<Config::FLOAT>("decoration:blur:brightness");
 
-    const auto                 BLUR_PASSES = std::clamp<int64_t>(m_material->blurPasses(ctx, *PBLURPASSES), 0, 8);
-    const float                BLUR_RADIUS = m_material->blurSize(ctx, *PBLURSIZE, strength);
+    const auto  BLUR_PASSES = std::clamp<int64_t>(m_material->blurPasses(ctx, *PBLURPASSES), 0, 8);
+    const float BLUR_RADIUS = m_material->blurSize(ctx, *PBLURSIZE, strength);
 
-    CRegion                    outputDamage{originalDamage};
+    CRegion     outputDamage{originalDamage};
     outputDamage.intersect(MONITORBOX);
 
     const SBlurMaterialContext materialContext{
@@ -210,15 +210,15 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     };
     m_material->prepareForFrame(ctx, materialContext);
 
-    const auto MATERIAL_REQUIREMENTS   = m_material->requirements();
-    const bool REQUIRES_PREPARED_INPUT = MATERIAL_REQUIREMENTS.preparedInput;
-    const bool RAW_BACKDROP            = MATERIAL_REQUIREMENTS.rawBackdrop;
-    const bool skipCM                  = !m_impl.m_cmSupported || !g_pHyprRenderer->workBufferImageDescription(ctx)->needsCM(getDefaultImageDescription());
-    const bool skipPrepare             = RAW_BACKDROP && skipCM && !REQUIRES_PREPARED_INPUT;
-    const bool cacheableMaterial = (RAW_BACKDROP || MATERIAL_REQUIREMENTS.finishFragment == SH_FRAG_BLURFINISH) && !REQUIRES_PREPARED_INPUT;
-    const bool halfResFinish     = cacheableMaterial && BLUR_PASSES >= 1;
-    const bool singlePassHalfUp  = halfResFinish && BLUR_PASSES == 1;
-    const bool directFinish      = context.skipFinish && RAW_BACKDROP && skipCM && halfResFinish && !outputDamage.empty();
+    const auto         MATERIAL_REQUIREMENTS   = m_material->requirements();
+    const bool         REQUIRES_PREPARED_INPUT = MATERIAL_REQUIREMENTS.preparedInput;
+    const bool         RAW_BACKDROP            = MATERIAL_REQUIREMENTS.rawBackdrop;
+    const bool         skipCM                  = !m_impl.m_cmSupported || !g_pHyprRenderer->workBufferImageDescription(ctx)->needsCM(getDefaultImageDescription());
+    const bool         skipPrepare             = RAW_BACKDROP && skipCM && !REQUIRES_PREPARED_INPUT;
+    const bool         cacheableMaterial       = (RAW_BACKDROP || MATERIAL_REQUIREMENTS.finishFragment == SH_FRAG_BLURFINISH) && !REQUIRES_PREPARED_INPUT;
+    const bool         halfResFinish           = cacheableMaterial && BLUR_PASSES >= 1;
+    const bool         singlePassHalfUp        = halfResFinish && BLUR_PASSES == 1;
+    const bool         directFinish            = context.skipFinish && RAW_BACKDROP && skipCM && halfResFinish && !outputDamage.empty();
 
     SP<CGLFramebuffer> POUTPUTFB;
     if (!directFinish) {
@@ -227,9 +227,9 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
             return nullptr;
     }
 
-    const DRMFormat      pyramidFormat = POUTPUTFB ? POUTPUTFB->m_drmFormat : source->m_drmFormat;
-    const bool           wantCache     = ctx.m_backdropHash != 0 && halfResFinish && !ctx.readOnlyEffects() && ctx.m_mode == RENDER_MODE_NORMAL &&
-        source == ctx.m_data.currentFB && !outputDamage.empty();
+    const DRMFormat pyramidFormat = POUTPUTFB ? POUTPUTFB->m_drmFormat : source->m_drmFormat;
+    const bool      wantCache =
+        ctx.m_backdropHash != 0 && halfResFinish && !ctx.readOnlyEffects() && ctx.m_mode == RENDER_MODE_NORMAL && source == ctx.m_data.currentFB && !outputDamage.empty();
 
     SMonitorBlurPyramid* pyramid = BLUR_PASSES > 0 ? acquirePyramid(ctx, pyramidFormat, BLUR_PASSES, singlePassHalfUp) : nullptr;
     if (BLUR_PASSES == 0 && ctx.m_data.pMonitor) {
@@ -249,7 +249,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     const bool canUseCache = pyramid && wantCache;
     const auto cacheFB     = pyramid ? (singlePassHalfUp ? pyramid->halfUp : pyramid->levels[1]) : SP<CGLFramebuffer>{};
 
-    auto findCacheEntry = [](SMonitorBlurPyramid& p, uint64_t hash) -> SKawaseCacheEntry* {
+    auto       findCacheEntry = [](SMonitorBlurPyramid& p, uint64_t hash) -> SKawaseCacheEntry* {
         for (auto& e : p.entries) {
             if (e.belowHash == hash)
                 return &e;
@@ -346,8 +346,8 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
 
         if (BLUR_PASSES > 0 && !workingDamage.empty()) {
             auto runMipPass = [&](WP<CShader> shader, ePreparedFragmentShader frag, const SP<CGLFramebuffer>& srcFB, const SP<CGLFramebuffer>& dstFB, const CRegion& monDamage) {
-                const int  dstW = std::max(1, sc<int>(dstFB->m_size.x));
-                const int  dstH = std::max(1, sc<int>(dstFB->m_size.y));
+                const int   dstW = std::max(1, sc<int>(dstFB->m_size.x));
+                const int   dstH = std::max(1, sc<int>(dstFB->m_size.y));
                 const float srcW = std::max(1.F, sc<float>(srcFB->m_size.x));
                 const float srcH = std::max(1.F, sc<float>(srcFB->m_size.y));
 

@@ -29,12 +29,12 @@ struct SPersistedSession {
 
 class CSessionStore {
   public:
-    static constexpr size_t MAX_TOPLEVELS_PER_SESSION = 256;
-    static constexpr size_t MAX_SESSION_FILE_BYTES    = 256 * 1024;
-    static constexpr double MAX_RESTORE_COORD         = 65536.0;
+    static constexpr size_t              MAX_TOPLEVELS_PER_SESSION = 256;
+    static constexpr size_t              MAX_SESSION_FILE_BYTES    = 256 * 1024;
+    static constexpr double              MAX_RESTORE_COORD         = 65536.0;
 
-    static bool             isValidBox(const Hyprutils::Math::CBox& box);
-    static std::string      generateSessionId();
+    static bool                          isValidBox(const Hyprutils::Math::CBox& box);
+    static std::string                   generateSessionId();
 
     void                                 setStorageDirOverride(std::optional<std::filesystem::path> dir);
     std::optional<std::filesystem::path> sessionFilePath(std::string_view sessionId) const;

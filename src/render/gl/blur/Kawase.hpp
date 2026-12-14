@@ -46,9 +46,9 @@ namespace Render::GL {
             std::vector<SKawaseCacheEntry>    entries;
         };
 
-        SMonitorBlurPyramid* acquirePyramid(CRenderContext& ctx, DRMFormat format, int64_t maxLevel, bool needHalfUp);
-        float                damageRadius() const;
-        float                damageRadius(const CRenderContext& ctx) const;
+        SMonitorBlurPyramid*             acquirePyramid(CRenderContext& ctx, DRMFormat format, int64_t maxLevel, bool needHalfUp);
+        float                            damageRadius() const;
+        float                            damageRadius(const CRenderContext& ctx) const;
 
         CHyprOpenGLImpl&                 m_impl;
         UP<IGLBlurMaterial>              m_material;

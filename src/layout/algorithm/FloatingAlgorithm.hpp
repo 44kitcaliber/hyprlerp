@@ -40,7 +40,7 @@ namespace Layout {
         virtual void moveTarget(const Vector2D& Δ, SP<ITarget> target) = 0;
 
         // a target is moved to a pos x size
-        virtual void                             setTargetGeom(const CBox& geom, SP<ITarget> target) = 0;
+        virtual void setTargetGeom(const CBox& geom, SP<ITarget> target) = 0;
 
         // Update cached geometry after geometry changes/initialization/transfers/swaps; implementations must not move the target.
         virtual void                             updateTarget(SP<ITarget> target);

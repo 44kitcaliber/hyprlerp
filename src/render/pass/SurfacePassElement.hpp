@@ -59,7 +59,7 @@ class CSurfacePassElement : public IPassElement {
         float                             blurMask           = 0.F;
         float                             blurStrength       = 1.F;
         std::optional<Render::eBlurType>  blurVariant;
-        bool                              subsurfaceBlur     = false;
+        bool                              subsurfaceBlur = false;
         SP<Render::SLiquidMaskCache>      liquidMaskCache;
         float                             liquidIgnoreAlpha = 0.06F;
         uint64_t                          liquidCommitRev   = 0;

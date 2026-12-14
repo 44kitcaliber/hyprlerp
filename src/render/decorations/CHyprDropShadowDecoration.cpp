@@ -194,7 +194,7 @@ bool CHyprDropShadowDecoration::peekBackdropFingerprint(PHLMONITOR pMonitor, flo
     const auto CORRECTIONOFFSET = sc<float>(BORDERSIZE * (M_SQRT2 - 1) * std::max(2.0 - ROUNDINGPOWER, 0.0));
     const auto ROUNDING         = ROUNDINGBASE.expanded(BORDERSIZE - CORRECTIONOFFSET);
 
-    CBox fullBox = g_pDecorationPositioner->getBoxWithIncludedDecos(PWINDOW);
+    CBox       fullBox = g_pDecorationPositioner->getBoxWithIncludedDecos(PWINDOW);
     fullBox.translate(-pMonitor->m_position + presentation.workspaceOffset);
     fullBox.x -= *PSHADOWSIZE;
     fullBox.y -= *PSHADOWSIZE;

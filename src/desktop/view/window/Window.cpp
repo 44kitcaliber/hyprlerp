@@ -1343,7 +1343,7 @@ void CWindow::mapWindow() {
             requestedInternalFSMode = Fullscreen::FSMODE_MAXIMIZED;
     }
 
-    auto      setStaticProps = [&]() {
+    auto setStaticProps = [&]() {
         SFullscreenRequestSuppression fullscreenSuppression;
         m_requestSuppression = {};
 
@@ -1783,8 +1783,8 @@ void CWindow::unmapWindow() {
     captureCloseSnapshots();
     const auto SNAPSHOTS = std::exchange(m_closeSnapshots, std::nullopt);
 
-    bool      wasLastWindow = WAS_FOCUSED;
-    PHLWINDOW nextInGroup   = RESTORED_SWALLOW_WINDOW ? RESTORED_SWALLOW_WINDOW : [this] -> PHLWINDOW {
+    bool       wasLastWindow = WAS_FOCUSED;
+    PHLWINDOW  nextInGroup   = RESTORED_SWALLOW_WINDOW ? RESTORED_SWALLOW_WINDOW : [this] -> PHLWINDOW {
         if (!m_grouping->group())
             return nullptr;
 

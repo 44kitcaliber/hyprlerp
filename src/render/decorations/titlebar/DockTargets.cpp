@@ -24,7 +24,7 @@ namespace {
 
     std::unordered_map<std::string, STargets> g_targets;
 
-    std::string identity(std::string value) {
+    std::string                               identity(std::string value) {
         for (auto& c : value)
             c = sc<char>(std::tolower(sc<unsigned char>(c)));
         return value;
@@ -37,7 +37,7 @@ namespace {
     constexpr double MAX_COORD               = 65536.0;
     constexpr double MAX_DIM                 = 32768.0;
 
-    void rawGetField(lua_State* L, int tableIdx, const char* key) {
+    void             rawGetField(lua_State* L, int tableIdx, const char* key) {
         const int absIdx = lua_absindex(L, tableIdx);
         lua_pushstring(L, key);
         lua_rawget(L, absIdx);

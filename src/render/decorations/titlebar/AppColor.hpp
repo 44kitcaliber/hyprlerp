@@ -26,12 +26,12 @@ namespace TitleBarDecor::AppColor {
     };
 
     std::optional<SSampleSpan> computeSampleSpan(const Hyprutils::Math::Vector2D& rootSize, const std::optional<Hyprutils::Math::CBox>& clientGeometry = std::nullopt);
-    bool                       damageTouchesSampleSpan(const SSampleSpan& span, const Hyprutils::Math::Vector2D& surfaceOffset, const Hyprutils::Math::Vector2D& surfaceSize,
-                                                       const Hyprutils::Math::CRegion& surfaceDamage, const Hyprutils::Math::CRegion& bufferDamage,
-                                                       const Hyprutils::Math::CBox& bufferSource, int bufferScale, wl_output_transform transform);
-    bool                       commitTouchesTop(PHLWINDOW window, const SP<CWLSurfaceResource>& surface, const Hyprutils::Math::Vector2D& offset, const SSurfaceState& pending);
+    bool damageTouchesSampleSpan(const SSampleSpan& span, const Hyprutils::Math::Vector2D& surfaceOffset, const Hyprutils::Math::Vector2D& surfaceSize,
+                                 const Hyprutils::Math::CRegion& surfaceDamage, const Hyprutils::Math::CRegion& bufferDamage, const Hyprutils::Math::CBox& bufferSource,
+                                 int bufferScale, wl_output_transform transform);
+    bool commitTouchesTop(PHLWINDOW window, const SP<CWLSurfaceResource>& surface, const Hyprutils::Math::Vector2D& offset, const SSurfaceState& pending);
 
     // Samples the dominant colour along a window's top edge (call with current GL context).
-    std::optional<CHyprColor>  top(PHLWINDOW window);
-    void                       cleanup();
+    std::optional<CHyprColor> top(PHLWINDOW window);
+    void                      cleanup();
 }

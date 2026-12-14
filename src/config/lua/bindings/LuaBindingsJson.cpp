@@ -17,7 +17,7 @@ namespace {
     constexpr size_t MAX_JSON_DECODE_DEPTH = 256;
     constexpr size_t MAX_JSON_DECODE_BYTES = 16ULL * 1024ULL * 1024ULL;
 
-    bool validateJsonLimits(std::string_view sv, std::string& err) {
+    bool             validateJsonLimits(std::string_view sv, std::string& err) {
         if (sv.size() > MAX_JSON_DECODE_BYTES) {
             err = "JSON payload exceeds maximum size of 16 MiB";
             return false;

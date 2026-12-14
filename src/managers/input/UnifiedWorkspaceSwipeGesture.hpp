@@ -30,36 +30,36 @@ class CUnifiedWorkspaceSwipeGesture {
         std::optional<float>                     previewAlpha;
     };
 
-    SParticipant&             acquire(PHLWORKSPACE workspace);
-    void                      setPreviewOffset(PHLWORKSPACE workspace, const Hyprutils::Math::Vector2D& offset);
-    void                      setPreviewAlpha(PHLWORKSPACE workspace, float alpha);
-    void                      restore(const SParticipant& participant);
-    void                      release(PHLWORKSPACE workspace);
-    void                      releaseOtherParticipants(PHLWORKSPACE workspace);
-    void                      finishParticipants(PHLWORKSPACE animatedNeighbor = nullptr);
-    void                      restoreLayers();
-    void                      reset();
-    void                      resetListeners();
-    bool                      validOrigin() const;
-    bool                      endSegment();
+    SParticipant& acquire(PHLWORKSPACE workspace);
+    void          setPreviewOffset(PHLWORKSPACE workspace, const Hyprutils::Math::Vector2D& offset);
+    void          setPreviewAlpha(PHLWORKSPACE workspace, float alpha);
+    void          restore(const SParticipant& participant);
+    void          release(PHLWORKSPACE workspace);
+    void          releaseOtherParticipants(PHLWORKSPACE workspace);
+    void          finishParticipants(PHLWORKSPACE animatedNeighbor = nullptr);
+    void          restoreLayers();
+    void          reset();
+    void          resetListeners();
+    bool          validOrigin() const;
+    bool          endSegment();
 
     struct SVelocitySample {
         std::chrono::steady_clock::time_point time;
         double                                delta = 0;
     };
 
-    double                    releaseSpeed() const;
+    double                      releaseSpeed() const;
 
-    std::vector<SParticipant> m_participants;
-    PHLWORKSPACE              m_workspaceBegin = nullptr;
-    PHLMONITORREF             m_monitor;
+    std::vector<SParticipant>   m_participants;
+    PHLWORKSPACE                m_workspaceBegin = nullptr;
+    PHLMONITORREF               m_monitor;
 
     double                      m_delta            = 0;
     double                      m_boundaryDelta    = 0;
     int                         m_initialDirection = 0;
     std::deque<SVelocitySample> m_velocitySamples;
-    uint64_t                    m_sessionID        = 0;
-    uint64_t                    m_sessionSerial    = 0;
+    uint64_t                    m_sessionID     = 0;
+    uint64_t                    m_sessionSerial = 0;
 
     struct {
         CHyprSignalListener monitorDisconnect;

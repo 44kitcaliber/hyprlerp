@@ -798,8 +798,7 @@ void CXWM::handleSelectionRequest(xcb_selection_request_event_t* e) {
     }
 
     const bool DND_ACTIVE = sel == &m_dndSelection && !m_dndDataOffers.empty();
-    if (!DND_ACTIVE &&
-        (!g_pSeatManager->m_state.keyboardFocusResource || g_pSeatManager->m_state.keyboardFocusResource->client() != g_pXWayland->m_server->m_xwaylandClient)) {
+    if (!DND_ACTIVE && (!g_pSeatManager->m_state.keyboardFocusResource || g_pSeatManager->m_state.keyboardFocusResource->client() != g_pXWayland->m_server->m_xwaylandClient)) {
         LOG(Log::TRACE, "[xwm] Ignoring clipboard access: xwayland not in focus");
         selectionSendNotify(e, false);
         return;
@@ -1386,12 +1385,12 @@ void CXWM::updateXResources() {
     if (!connection || !m_screen || !m_screen->root || !g_pXWayland)
         return;
 
-    const float       scale       = g_pXWayland->scale();
-    const int         dpi         = std::max(96, sc<int>(std::lround(scale * 96.0)));
-    const auto&       cursorMgr   = Pointer::Cursor::mgr();
-    const int         baseCursor  = cursorMgr ? cursorMgr->baseSize() : 24;
-    const int         cursorSize  = std::max(1, sc<int>(std::lround(baseCursor * scale)));
-    const std::string cursorTheme = cursorMgr ? cursorMgr->activeTheme() : "";
+    const float                           scale       = g_pXWayland->scale();
+    const int                             dpi         = std::max(96, sc<int>(std::lround(scale * 96.0)));
+    const auto&                           cursorMgr   = Pointer::Cursor::mgr();
+    const int                             baseCursor  = cursorMgr ? cursorMgr->baseSize() : 24;
+    const int                             cursorSize  = std::max(1, sc<int>(std::lround(baseCursor * scale)));
+    const std::string                     cursorTheme = cursorMgr ? cursorMgr->activeTheme() : "";
 
     std::string                           existing;
     const auto                            cookie = xcb_get_property(connection, 0, m_screen->root, XCB_ATOM_RESOURCE_MANAGER, XCB_ATOM_STRING, 0, 16384);

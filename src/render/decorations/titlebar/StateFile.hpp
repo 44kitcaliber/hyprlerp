@@ -75,7 +75,7 @@ namespace TitleBarDecor::StateFile {
         write(buf);
         if (!buf)
             return;
-        const std::string data = buf.str();
+        const std::string     data = buf.str();
 
         std::filesystem::path temp;
         int                   fd = -1;

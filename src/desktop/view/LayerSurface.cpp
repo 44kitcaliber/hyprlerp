@@ -330,7 +330,7 @@ void CLayerSurface::onUnmap() {
 namespace {
     constexpr double INPUT_DAMAGE_PAD = 96.0;
 
-    void accumulateLiquidDamage(Render::SLiquidMaskCache& cache, const SSurfaceState& cur) {
+    void             accumulateLiquidDamage(Render::SLiquidMaskCache& cache, const SSurfaceState& cur) {
         if (cur.size.x <= 0 || cur.size.y <= 0 || cur.transform != WL_OUTPUT_TRANSFORM_NORMAL || cur.viewport.hasSource || cur.viewport.hasDestination || cur.scale <= 0) {
             cache.fullDamage = true;
             return;
@@ -429,7 +429,7 @@ void CLayerSurface::onCommit() {
     if (m_layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND || m_layer == ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM)
         PMONITOR->m_blurFBDirty = true;
 
-    CBox geomFixed = {m_geometry.x, m_geometry.y, m_geometry.width, m_geometry.height};
+    CBox                geomFixed = {m_geometry.x, m_geometry.y, m_geometry.width, m_geometry.height};
 
     std::optional<CBox> nextGeom;
     if (m_layerSurface->m_current.committed == 0) {
@@ -441,8 +441,8 @@ void CLayerSurface::onCommit() {
 
     const auto inputDamage = (nextGeom && *nextGeom == geomFixed) ? computeInputDamageBox(geomFixed) : std::nullopt;
     if (inputDamage) {
-        const CBox damage     = m_lastCommitDamageBox ? unionBoxes(*m_lastCommitDamageBox, *inputDamage) : *inputDamage;
-        m_commitDamageClip    = damage;
+        const CBox damage  = m_lastCommitDamageBox ? unionBoxes(*m_lastCommitDamageBox, *inputDamage) : *inputDamage;
+        m_commitDamageClip = damage;
         // Keep the union until a buffer commit arrives so an input-region shrink does not clip the next frame's clear.
         m_lastCommitDamageBox = bufferChanged ? inputDamage : std::optional<CBox>{damage};
         g_pHyprRenderer->damageBox(damage);

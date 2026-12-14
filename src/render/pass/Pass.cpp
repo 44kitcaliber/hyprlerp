@@ -61,11 +61,11 @@ namespace {
     }
 
     struct SBelowBackdropEntry {
-        size_t   index                = 0;
+        size_t   index = 0;
         CBox     physBB;
-        uint64_t baseHash             = 0;
-        bool     unbounded            = false;
-        bool     cacheable            = false;
+        uint64_t baseHash              = 0;
+        bool     unbounded             = false;
+        bool     cacheable             = false;
         bool     needsSelfBackdropHash = false;
     };
 
@@ -152,7 +152,8 @@ namespace {
             BH::mix(h, cur.viewport.hasSource ? 1ULL : 0ULL);
             if (cur.viewport.hasSource)
                 BH::mixBox(h, cur.viewport.source);
-            BH::mix(h, sc<uint64_t>(cur.colorRepresentation.coefficients) | (sc<uint64_t>(cur.colorRepresentation.range) << 8) |
+            BH::mix(h,
+                    sc<uint64_t>(cur.colorRepresentation.coefficients) | (sc<uint64_t>(cur.colorRepresentation.range) << 8) |
                         (sc<uint64_t>(cur.colorRepresentation.chromaLocation) << 16));
             if (const auto cm = surfRes->m_colorManagement.lock(); cm && cm->hasImageDescription()) {
                 const auto& desc = cm->imageDescription();
@@ -490,9 +491,9 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
     if (m_passElements.empty())
         return {};
 
-    const bool providerIsAnimated = g_pHyprRenderer->blurProviderIsAnimated(ctx);
-    CRegion    animatedBlurDamage;
-    bool       usesPrecomputedBlur = false;
+    const bool            providerIsAnimated = g_pHyprRenderer->blurProviderIsAnimated(ctx);
+    CRegion               animatedBlurDamage;
+    bool                  usesPrecomputedBlur = false;
 
     std::vector<uint64_t> backdropHashes;
     if (willBlur && !ctx.readOnlyEffects() && ctx.m_mode == RENDER_MODE_NORMAL && !hasActiveRenderModif(ctx.m_data.renderModif) && pMonitor) {

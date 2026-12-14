@@ -112,7 +112,6 @@ std::optional<CBox> CDefaultFloatingAlgorithm::placeNewTarget(SP<ITarget> target
     return bestBox;
 }
 
-
 CBox CDefaultFloatingAlgorithm::fitBoxInWorkArea(const CBox& box, SP<ITarget> t, bool fully) {
     const auto WORK_AREA = m_parent->space()->workArea(true);
     const auto EXTENTS   = t->window() ? t->window()->getWindowExtentsUnified(Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS) : SBoxExtents{};
@@ -145,4 +144,3 @@ CBox CDefaultFloatingAlgorithm::fitBoxInWorkArea(const CBox& box, SP<ITarget> t,
 
     return targetBox.addExtents(SBoxExtents{.topLeft = -EXTENTS.topLeft, .bottomRight = -EXTENTS.bottomRight});
 }
-

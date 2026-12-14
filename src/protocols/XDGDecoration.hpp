@@ -12,8 +12,8 @@ class CXDGDecoration {
   public:
     CXDGDecoration(SP<CZxdgToplevelDecorationV1> resource_, wl_resource* toplevel);
 
-    uint32_t     mostRecentlySent      = 0;
-    uint32_t     mostRecentlyRequested = 0;
+    uint32_t                 mostRecentlySent      = 0;
+    uint32_t                 mostRecentlyRequested = 0;
 
     bool                     good();
     bool                     wantsCSD() const;

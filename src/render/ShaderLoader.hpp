@@ -30,8 +30,8 @@ namespace Render {
         SH_FEAT_EXTERNAL          = (1 << 15), // samplerExternalOES texture sampling; condition: TEXTURE_EXTERNAL
 
         // hyprlerp (high bit range reserved to avoid upstream collisions)
-        SH_FEAT_BLUR_MASK         = (1u << 24), // condition: blur_mask rule or mask mode
-        SH_FEAT_LIQUID_FINISH     = (1u << 25), // condition: single-pass Liquid Glass directly in surface.frag
+        SH_FEAT_BLUR_MASK     = (1u << 24), // condition: blur_mask rule or mask mode
+        SH_FEAT_LIQUID_FINISH = (1u << 25), // condition: single-pass Liquid Glass directly in surface.frag
 
         // uniforms: targetPrimariesXYZ; condition: SH_FEAT_TONEMAP || SH_FEAT_SDR_MOD
     };
