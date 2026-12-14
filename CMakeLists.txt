@@ -708,6 +708,10 @@ install(FILES ${MANPAGES} DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
 install(FILES ${CMAKE_BINARY_DIR}/hyprland.pc
         DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/pkgconfig)
 
+# third-party license texts
+install(FILES ${CMAKE_SOURCE_DIR}/LICENSES/MIT-Hugeicons.txt
+        DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/licenses/hyprlerp)
+
 # protocol headers
 set(HEADERS_PROTO "${CMAKE_CURRENT_SOURCE_DIR}/protocols")
 install(

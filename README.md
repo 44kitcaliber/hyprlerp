@@ -4,12 +4,12 @@ A [Hyprland](https://github.com/hyprwm/Hyprland) fork built for the [Lerp](https
 
 It tracks upstream Hyprland releases and carries Lerp's compositor-side patches:
 
-- Compositor Liquid Glass shader pass (`decoration.lerp_liquid.*`)
+- Compositor Liquid Glass shader pass (`decoration.lerp_liquid.*`) and `lerp-blur-v1` Wayland protocol
+- In-tree compositor titlebar decorations, traffic-light/button chrome, genie minimize, and window motion (`src/render/decorations/titlebar/`, formerly the archived `hyprdecor` plugin)
 - Floating window edge/corner snapping, paired split resize, and 8-way border resize
-- Native minimize, shared floating/maximized stacking, and modal parent handling (`lerp_native` pkg-config flag for [`hyprdecor`](https://github.com/thelerp/hyprdecor))
+- Native minimize, shared floating/maximized stacking, and modal parent handling
 - Mission Control workspace/window overview
 - `xdg-session-management` persistence and dead-locker recovery (`misc.allow_session_lock_restore`)
-- Additional bug fixes and performance improvements
 
 ## Build
 
@@ -26,22 +26,21 @@ cmake -B build-lerp -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-lerp
 ```
 
-Tests:
+Tests (`hyprland_gtests`):
 
 ```sh
-cmake -B build-lerp-test -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
-cmake --build build-lerp-test --target hyprland_tests
-ctest --test-dir build-lerp-test --output-on-failure
+cmake -B build-lerp-test -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON -DNO_UWSM=ON
+cmake --build build-lerp-test --target hyprland_gtests -j"$(nproc)"
+ctest --test-dir build-lerp-test --output-on-failure -R hyprland_gtests
 ```
 
-## Related repos
+## Related Repositories
 
-- [`lerp`](https://github.com/thelerp/lerp): Hyprland Lua config, themes, CLI helpers, installer, docs
-- [`core`](https://github.com/thelerp/core): `LerpCore` QML services and C++ `SettingsCore` modules
-- [`mac`](https://github.com/thelerp/mac): Quickshell desktop shell, Settings app, `LerpLock`, `LerpGreeter`
-- [`greeter`](https://github.com/thelerp/greeter): `greetd` Wayland greeter backend
-- [`hyprdecor`](https://github.com/thelerp/hyprdecor): C++ window decoration plugin
+- [`thelerp/lerp`](https://github.com/thelerp/lerp): Desktop engine (`Lerp.*` QML SDK, `SettingsCore`, `SysHelper`, greeter backend, `lerp-portal`, `lerp-up`, packaging, docs)
+- [`thelerp/mac`](https://github.com/thelerp/mac): macOS-inspired Look implementing `look.toml`
+- [`thelerp/quicklerp`](https://github.com/thelerp/quicklerp): Quickshell fork
+- [`thelerp/greetlerp`](https://github.com/thelerp/greetlerp): `greetd` fork with opt-in seamless Wayland VT handover
 
 ## License
 
-Based on [Hyprland](https://github.com/hyprwm/Hyprland) by Vaxry and contributors. `BSD-3-Clause`, see [`LICENSE`](LICENSE).
+Based on [Hyprland](https://github.com/hyprwm/Hyprland) by Vaxry and contributors. `BSD-3-Clause`, see [`LICENSE`](LICENSE) and [`LICENSES/MIT-Hugeicons.txt`](LICENSES/MIT-Hugeicons.txt).

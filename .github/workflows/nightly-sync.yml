@@ -6,14 +6,12 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Test merge and build without pushing to main"
+        description: "Test merge and build without opening a PR"
         required: false
         type: boolean
         default: false
 
-permissions:
-  contents: write
-  issues: write
+permissions: {}
 
 concurrency:
   group: nightly-sync
@@ -21,41 +19,45 @@ concurrency:
 
 jobs:
   sync:
-    name: Sync upstream Hyprland -> main
+    name: Sync upstream Hyprland -> PR
     runs-on: ubuntu-latest
     container:
       image: archlinux
+    permissions:
+      contents: write
+      pull-requests: write
     outputs:
       updated: ${{ steps.merge.outputs.updated }}
       upstream_sha: ${{ steps.merge.outputs.upstream_sha }}
-      failure_stage: ${{ steps.stage.outputs.stage }}
+      failure_stage: ${{ steps.record_stage.outputs.stage }}
     steps:
-      - name: Track stage
-        id: stage
-        run: echo "stage=checkout" >> "$GITHUB_OUTPUT"
+      - name: Initialize stage tracking
+        run: echo "CURRENT_STAGE=checkout" >> "$GITHUB_ENV"
 
       - name: Checkout repository actions
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa1551a30e30af803 # v6
         with:
           sparse-checkout: .github/actions
+          persist-credentials: false
 
       - name: Setup base
         uses: ./.github/actions/setup_base
         with:
           INSTALL_XORG_PKGS: true
 
-      - name: Fetch upstream and merge into detached work branch
+      - name: Fetch upstream and merge into sync branch
         id: merge
         run: |
-          echo "stage=merge" >> "$GITHUB_OUTPUT"
+          echo "CURRENT_STAGE=merge" >> "$GITHUB_ENV"
           git fetch --unshallow origin main 2>/dev/null || git fetch origin main
-          git checkout -B sync-work origin/main
+          git checkout -B nightly-sync/upstream origin/main
           git remote remove upstream 2>/dev/null || true
           git remote add upstream https://github.com/hyprwm/Hyprland.git
           git fetch upstream main
           up_sha=$(git rev-parse upstream/main)
           short_sha=$(git rev-parse --short upstream/main)
           echo "upstream_sha=$up_sha" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$short_sha" >> "$GITHUB_OUTPUT"
           if git merge-base --is-ancestor "$up_sha" HEAD; then
             echo "Already up to date with upstream/main ($short_sha)"
             echo "updated=false" >> "$GITHUB_OUTPUT"
@@ -70,22 +72,44 @@ jobs:
       - name: Build and run hyprland_gtests
         if: steps.merge.outputs.updated == 'true'
         run: |
-          echo "stage=build-and-test" >> "$GITHUB_OUTPUT"
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DWITH_TESTS=ON -DNO_UWSM=ON
-          cmake --build build -j"$(nproc)"
+          echo "CURRENT_STAGE=build-and-test" >> "$GITHUB_ENV"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON -DNO_UWSM=ON
+          cmake --build build --target Hyprland hyprland_gtests -j"$(nproc)"
           ctest --test-dir build --output-on-failure -R hyprland_gtests
 
-      - name: Push updated main
+      - name: Push sync branch and open/update PR
         if: steps.merge.outputs.updated == 'true' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHORT_SHA: ${{ steps.merge.outputs.short_sha }}
+          UPSTREAM_SHA: ${{ steps.merge.outputs.upstream_sha }}
         run: |
-          echo "stage=push" >> "$GITHUB_OUTPUT"
-          git push origin HEAD:refs/heads/main
+          echo "CURRENT_STAGE=open-pr" >> "$GITHUB_ENV"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          git push --force-with-lease origin HEAD:refs/heads/nightly-sync/upstream
+          pacman --noconfirm --noprogressbar -Sy --needed github-cli
+          pr_title="chore(upstream): sync Hyprland main (${SHORT_SHA})"
+          pr_body=$(printf 'Automated upstream sync from `hyprwm/Hyprland` (`main` @ `%s`).\n\n- `Hyprland` and `hyprland_gtests` built and passed.\n- Merge after CI completes.\n' "$UPSTREAM_SHA")
+          existing_pr=$(gh pr list --repo "$REPO" --head nightly-sync/upstream --state open --json number --jq '.[0].number // empty')
+          if [ -n "$existing_pr" ]; then
+            gh pr edit "$existing_pr" --repo "$REPO" --title "$pr_title" --body "$pr_body"
+          else
+            gh pr create --repo "$REPO" --base main --head nightly-sync/upstream --title "$pr_title" --body "$pr_body"
+          fi
+
+      - name: Record final stage
+        id: record_stage
+        if: always()
+        run: echo "stage=${CURRENT_STAGE:-unknown}" >> "$GITHUB_OUTPUT"
 
   notify:
     name: Update nightly-sync-blocked issue status
     needs: sync
     if: always() && (needs.sync.result == 'failure' || needs.sync.outputs.updated == 'true')
     runs-on: ubuntu-24.04
+    permissions:
+      issues: write
     steps:
       - name: Ensure label and update or close issue
         env:
@@ -100,7 +124,7 @@ jobs:
           existing=$(gh issue list --repo "$REPO" --label nightly-sync-blocked --state open --json number --jq '.[0].number // empty')
           if [ "$SYNC_RESULT" = "success" ] && [ "$SYNC_UPDATED" = "true" ]; then
             if [ -n "$existing" ]; then
-              gh issue close "$existing" --repo "$REPO" --comment "Nightly sync succeeded at upstream \`${UPSTREAM_SHA}\` ([run](${RUN_URL}))."
+              gh issue close "$existing" --repo "$REPO" --comment "Nightly sync PR updated for upstream \`${UPSTREAM_SHA}\` ([run](${RUN_URL}))."
             fi
             exit 0
           fi
