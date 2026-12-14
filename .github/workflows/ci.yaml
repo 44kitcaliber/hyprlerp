@@ -65,7 +65,7 @@ jobs:
       - name: Install clang-format
         run: |
           pacman --noconfirm --noprogressbar -Syyu
-          pacman --noconfirm --noprogressbar -Sy clang
+          pacman --noconfirm --noprogressbar -Sy clang git
 
       - name: Check clang-format
         env:
@@ -85,7 +85,11 @@ jobs:
           DEEPLINK="${SERVER_URL}/${REPO}/commit/${COMMIT_SHA}"
           {
             printf 'Format check failed on commit [%s](%s) with files:\n\n' "${COMMIT_SHA:0:8}" "$DEEPLINK"
-            cat "${WORKSPACE}/failing-files.txt"
+            if [ -f "${WORKSPACE}/failing-files.txt" ]; then
+              cat "${WORKSPACE}/failing-files.txt"
+            else
+              echo "(failing-files.txt was not generated)"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   zizmor:
