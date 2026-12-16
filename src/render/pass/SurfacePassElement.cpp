@@ -259,15 +259,47 @@ CRegion CSurfacePassElement::opaqueRegion(Render::CRenderContext& ctx) {
     if (ALPHA < 1.F)
         return {};
 
-    const auto opaqueBox = [this](CBox box) -> CBox {
-        box.expand(-std::max(0.F, m_data.rounding.max()));
-
+    const auto insetBox = [](CBox box) -> CBox {
         // Only claim fully covered logical pixels, after all fractional transforms.
         const double left = std::ceil(box.x), top = std::ceil(box.y);
         const double right = std::floor(box.x + box.w), bottom = std::floor(box.y + box.h);
         if (right > left && bottom > top)
             return {left, top, right - left, bottom - top};
         return {};
+    };
+
+    const auto subtractRoundedCorners = [&](CRegion region, const CBox& texBox) -> CRegion {
+        if (region.empty() || !m_data.rounding.isRounded())
+            return region;
+
+        const double scale = (m_data.pMonitor && m_data.pMonitor->m_scale > 0.F) ? sc<double>(m_data.pMonitor->m_scale) : 1.0;
+        const auto   padR  = [scale](float physR) -> double {
+            if (physR <= 0.F)
+                return 0.0;
+            // Logical corner radius with AA feather margin.
+            return std::ceil((sc<double>(physR) + 0.6) / scale);
+        };
+
+        const double tl = padR(m_data.rounding.topLeft);
+        const double tr = padR(m_data.rounding.topRight);
+        const double br = padR(m_data.rounding.bottomRight);
+        const double bl = padR(m_data.rounding.bottomLeft);
+
+        const double x0 = std::floor(texBox.x);
+        const double y0 = std::floor(texBox.y);
+        const double x1 = std::ceil(texBox.x + texBox.w);
+        const double y1 = std::ceil(texBox.y + texBox.h);
+
+        if (tl > 0.0)
+            region.subtract(CBox{x0, y0, tl, tl});
+        if (tr > 0.0)
+            region.subtract(CBox{x1 - tr, y0, tr, tr});
+        if (br > 0.0)
+            region.subtract(CBox{x1 - br, y1 - br, br, br});
+        if (bl > 0.0)
+            region.subtract(CBox{x0, y1 - bl, bl, bl});
+
+        return region;
     };
 
     const auto projectOpaqueRects = [&](const CBox& srcBox) -> CRegion {
@@ -283,7 +315,7 @@ CRegion CSurfacePassElement::opaqueRegion(Render::CRenderContext& ctx) {
             if (box.empty())
                 continue;
 
-            box = opaqueBox(box.translate(-srcBox.pos()).scale(scale).translate(texBox.pos()));
+            box = insetBox(box.translate(-srcBox.pos()).scale(scale).translate(texBox.pos()));
             if (box.empty())
                 continue;
 
@@ -301,18 +333,28 @@ CRegion CSurfacePassElement::opaqueRegion(Render::CRenderContext& ctx) {
         pixman_region32_t opaque = {};
         const bool        valid  = pixman_region32_init_rects(&opaque, rects.data(), sc<int>(count));
         CScopeGuard       cleanup{[&opaque] { pixman_region32_fini(&opaque); }};
-        return valid ? CRegion{&opaque} : CRegion{};
+        return valid ? subtractRoundedCorners(CRegion{&opaque}, texBox) : CRegion{};
     };
 
     if (m_data.surface && m_data.mainSurface && m_data.pWindow) {
-        if (const auto CROP = m_data.pWindow->clientGeometryCrop(); CROP.has_value() && CROP->w > 0 && CROP->h > 0)
-            return projectOpaqueRects(*CROP);
+        if (const auto CROP = m_data.pWindow->clientGeometryCrop(); CROP.has_value() && CROP->w > 0 && CROP->h > 0) {
+            if (auto region = projectOpaqueRects(*CROP); !region.empty())
+                return region;
+        }
     }
 
-    if (m_data.surface && m_data.surface->m_current.size == Vector2D{m_data.w, m_data.h})
-        return projectOpaqueRects(CBox{{}, {m_data.w, m_data.h}});
+    if (m_data.surface && m_data.surface->m_current.size == Vector2D{m_data.w, m_data.h}) {
+        if (auto region = projectOpaqueRects(CBox{{}, {m_data.w, m_data.h}}); !region.empty())
+            return region;
+    }
 
-    return m_data.texture && m_data.texture->m_opaque ? CRegion{opaqueBox(*boundingBox(ctx))} : CRegion{};
+    const bool forceRGBX = m_data.pWindow && !m_data.popup && m_data.mainSurface && m_data.pWindow->m_ruleApplicator->RGBX().valueOrDefault();
+    if ((m_data.texture && m_data.texture->m_opaque) || forceRGBX) {
+        const auto texBox = *boundingBox(ctx);
+        const auto box    = insetBox(texBox);
+        return box.empty() ? CRegion{} : subtractRoundedCorners(CRegion{box}, texBox);
+    }
+    return {};
 }
 
 CRegion CSurfacePassElement::visibleRegion(Render::CRenderContext& ctx, bool& cancel) {

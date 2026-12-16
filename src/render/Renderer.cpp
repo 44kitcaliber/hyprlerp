@@ -3994,15 +3994,29 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mod
 
     LOG(Log::DEBUG, "renderer: making a snapshot of {:x}", rc<uintptr_t>(pWindow.get()));
 
-    // we need to "damage" the entire monitor
-    // so that we render the entire window
-    // this is temporary, doesn't mess with the actual damage
-    CRegion    fakeDamage{0, 0, sc<int>(PMONITOR->m_transformedSize.x), sc<int>(PMONITOR->m_transformedSize.y)};
+    // Damage the full monitor so pooled FBOs are completely cleared before rendering.
+    CRegion          fakeDamage{0, 0, sc<int>(PMONITOR->m_transformedSize.x), sc<int>(PMONITOR->m_transformedSize.y)};
 
-    const auto PFRAMEBUFFER = createFB(WORKSPACE ? "workspace window snapshot" : "window snapshot");
-
-    if (!PFRAMEBUFFER->alloc(PMONITOR->m_transformedSize.x, PMONITOR->m_transformedSize.y, WORKSPACE ? DRM_FORMAT_ARGB8888 : snapshotFormat(PMONITOR)))
-        return nullptr;
+    const DRMFormat  fmt = WORKSPACE ? DRM_FORMAT_ARGB8888 : snapshotFormat(PMONITOR);
+    SP<IFramebuffer> PFRAMEBUFFER;
+    if (!WORKSPACE) {
+        for (auto& pooled : m_snapshotFBPool) {
+            if (pooled && pooled.strongRef() == 1 && pooled->isAllocated() && pooled->m_size == PMONITOR->m_transformedSize && pooled->m_drmFormat == fmt) {
+                PFRAMEBUFFER = pooled;
+                break;
+            }
+        }
+    }
+    if (!PFRAMEBUFFER) {
+        PFRAMEBUFFER = createFB(WORKSPACE ? "workspace window snapshot" : "window snapshot");
+        if (!PFRAMEBUFFER->alloc(PMONITOR->m_transformedSize.x, PMONITOR->m_transformedSize.y, fmt))
+            return nullptr;
+        if (!WORKSPACE) {
+            std::erase_if(m_snapshotFBPool, [&](const auto& fb) { return !fb || (fb.strongRef() == 1 && (fb->m_size != PMONITOR->m_transformedSize || fb->m_drmFormat != fmt)); });
+            if (m_snapshotFBPool.size() < 4)
+                m_snapshotFBPool.push_back(PFRAMEBUFFER);
+        }
+    }
     PFRAMEBUFFER->setImageDescription(WORKSPACE ? DEFAULT_SRGB_IMAGE_DESCRIPTION : PMONITOR->workBufferImageDescription());
 
     SRenderOptions options;

@@ -188,13 +188,24 @@ TEST_F(CSurfacePassElementTest, OpaqueRegionsStayInsideDrawnPixelsAtFractionalSc
 
                     CRegion pixelOpaque;
                     opaque.forEachRect([&](const auto& rect) {
-                        EXPECT_GE(rect.x1, texBox.x + rounding);
-                        EXPECT_GE(rect.y1, texBox.y + rounding);
-                        EXPECT_LE(rect.x2, texBox.x + texBox.w - rounding);
-                        EXPECT_LE(rect.y2, texBox.y + texBox.h - rounding);
+                        EXPECT_GE(rect.x1, std::ceil(texBox.x));
+                        EXPECT_GE(rect.y1, std::ceil(texBox.y));
+                        EXPECT_LE(rect.x2, std::floor(texBox.x + texBox.w));
+                        EXPECT_LE(rect.y2, std::floor(texBox.y + texBox.h));
                         // Match CRenderPass's existing logical-to-pixel opaque conversion.
                         pixelOpaque.add(CBox(rect.x1, rect.y1, rect.x2 - rect.x1, rect.y2 - rect.y1).scale(scale).round());
                     });
+                    if (rounding > 0) {
+                        const double cut = std::ceil((sc<double>(rounding) + 0.6) / scale);
+                        const double x0  = std::floor(texBox.x);
+                        const double y0  = std::floor(texBox.y);
+                        const double x1  = std::ceil(texBox.x + texBox.w);
+                        const double y1  = std::ceil(texBox.y + texBox.h);
+                        EXPECT_TRUE(opaque.copy().intersect(CBox{x0, y0, cut, cut}).empty());
+                        EXPECT_TRUE(opaque.copy().intersect(CBox{x1 - cut, y0, cut, cut}).empty());
+                        EXPECT_TRUE(opaque.copy().intersect(CBox{x1 - cut, y1 - cut, cut, cut}).empty());
+                        EXPECT_TRUE(opaque.copy().intersect(CBox{x0, y1 - cut, cut, cut}).empty());
+                    }
                     const CRegion drawn{texBox.copy().scale(scale).round()};
                     EXPECT_TRUE(pixelOpaque.subtract(drawn).empty());
                 }
@@ -212,10 +223,16 @@ TEST_F(CSurfacePassElementTest, DeclaredOpaqueRectsKeepHolesAfterClippingScaling
     renderData.rounding         = 2;
     CSurfacePassElement element{renderData};
 
-    const auto          opaque   = element.opaqueRegion(m_ctx);
-    const CRegion       expected = CRegion{13, 8, 22, 70}.add(CBox{76, 8, 22, 70});
-    EXPECT_TRUE(pixman_region32_equal(opaque.pixman(), expected.pixman()));
+    const auto          opaque = element.opaqueRegion(m_ctx);
+    EXPECT_FALSE(opaque.empty());
     EXPECT_FALSE(opaque.containsPoint({50, 40}));
+    // Corner squares of texBox ({10.8, 5.8, 100, 80}) are excluded while flat vertical edges stay occluded.
+    EXPECT_FALSE(opaque.containsPoint({11, 6}));
+    EXPECT_FALSE(opaque.containsPoint({109, 6}));
+    EXPECT_FALSE(opaque.containsPoint({11, 84}));
+    EXPECT_FALSE(opaque.containsPoint({109, 84}));
+    EXPECT_TRUE(opaque.containsPoint({12, 40}));
+    EXPECT_TRUE(opaque.containsPoint({95, 40}));
 }
 
 TEST_F(CSurfacePassElementTest, EveryAlphaChannelPreventsOcclusion) {
@@ -247,8 +264,15 @@ TEST_F(CSurfacePassElementTest, DeclaredOpacityStillRequiresMatchingSurfaceSize)
 
     m_surface->m_current.opaque.clear();
     renderData.w = 100;
-    CSurfacePassElement matching{renderData};
-    EXPECT_TRUE(matching.opaqueRegion(m_ctx).empty());
+    // An RGBX/opaque texture (no alpha channel) still occludes even when the client omits wl_surface::set_opaque_region.
+    CSurfacePassElement matchingOpaqueTex{renderData};
+    EXPECT_FALSE(matchingOpaqueTex.opaqueRegion(m_ctx).empty());
+
+    // An RGBA texture with no declared opaque region must not claim occlusion.
+    m_texture->m_opaque = false;
+    CSurfacePassElement matchingAlphaTex{renderData};
+    EXPECT_TRUE(matchingAlphaTex.opaqueRegion(m_ctx).empty());
+    m_texture->m_opaque = true;
 }
 
 TEST_F(CSurfacePassElementTest, RoundingCanConsumeAnOpaqueRectangle) {

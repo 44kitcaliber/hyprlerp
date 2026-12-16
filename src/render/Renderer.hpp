@@ -281,15 +281,16 @@ namespace Render {
             return false;
         };
 
-        SP<ITexture>         getBackground(CRenderContext& ctx, PHLMONITOR pMonitor);
-        virtual SP<ITexture> getBlurTexture(PHLMONITORREF pMonitor);
+        SP<ITexture>                  getBackground(CRenderContext& ctx, PHLMONITOR pMonitor);
+        virtual SP<ITexture>          getBlurTexture(PHLMONITORREF pMonitor);
 
-        SP<ITexture>         m_lockDeadTexture;
-        SP<ITexture>         m_lockDead2Texture;
-        SP<ITexture>         m_lockDead3Texture;
-        SP<ITexture>         m_lockTtyTextTexture;
+        SP<ITexture>                  m_lockDeadTexture;
+        SP<ITexture>                  m_lockDead2Texture;
+        SP<ITexture>                  m_lockDead3Texture;
+        SP<ITexture>                  m_lockTtyTextTexture;
+        std::vector<SP<IFramebuffer>> m_snapshotFBPool;
 
-        void                 handleFullscreenSettings(PHLMONITOR pMonitor);
+        void                          handleFullscreenSettings(PHLMONITOR pMonitor);
 
         // old private:
         void arrangeLayerArray(PHLMONITOR, const std::vector<PHLLSREF>&, bool, CBox*);

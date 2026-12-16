@@ -439,7 +439,9 @@ TEST_F(COutputTest, HiDpiRoundedSurfaceKeepsCornerBackdropAtFractionalPositions)
             auto                opaque = element.opaqueRegion(ctx);
             ASSERT_FALSE(opaque.empty());
             // Match the logical-to-pixel conversion used by pass simplification.
-            opaque = opaque.getExtents().scale(m_monitor->m_scale).round();
+            CRegion scaledOpaque;
+            opaque.forEachRect([&](const auto& rect) { scaledOpaque.add(CBox(rect.x1, rect.y1, rect.x2 - rect.x1, rect.y2 - rect.y1).scale(m_monitor->m_scale).round()); });
+            opaque = scaledOpaque;
             EXPECT_TRUE(opaque.containsPoint(box.pos() + box.size() / 2.0));
 
             for (const Vector2D offset : {Vector2D{0, 0}, Vector2D{199, 0}, Vector2D{199, 199}, Vector2D{0, 199}}) {
