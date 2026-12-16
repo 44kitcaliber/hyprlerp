@@ -5,6 +5,8 @@
 #define SMOOTHING_CONSTANT (M_PI / 5.34665792551)
 
 float distanceWithRounding(vec2 coords, float roundingPower) {
+    if (abs(roundingPower - 2.0) < 1e-3)
+        return length(coords);
     return pow(pow(coords.x, roundingPower) + pow(coords.y, roundingPower), 1.0 / roundingPower);
 }
 

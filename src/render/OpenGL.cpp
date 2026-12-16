@@ -1234,7 +1234,7 @@ void CHyprOpenGLImpl::renderRectWithBlurInternal(CRenderContext& ctx, const CBox
     const auto SAVEDRENDERMODIF = ctx.m_data.renderModif;
     ctx.m_data.renderModif      = {}; // fix shit
 
-    const auto blurUV = resolveBlurUV(box, blurredBG->m_size);
+    const auto blurUV = resolveBlurUV(box, ctx.m_data.pMonitor ? ctx.m_data.pMonitor->m_transformedSize : blurredBG->m_size);
 
     renderTexture(ctx, blurredBG, box,
                   STextureRenderData{
@@ -1483,10 +1483,11 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         default: RASSERT(false, "tex->m_iTarget unsupported!");
     }
 
-    if (data.finalMonitorCM || (ctx.m_data.currentWindow && ctx.m_data.currentWindow->m_ruleApplicator->RGBX().valueOrDefault()))
+    const auto surface             = ctx.m_data.surface;
+    const bool isMainWindowSurface = ctx.m_data.currentWindow && ctx.m_data.currentWindow->wlSurface() && surface && ctx.m_data.currentWindow->wlSurface()->resource() == surface;
+    if (data.finalMonitorCM || (isMainWindowSurface && ctx.m_data.currentWindow->m_ruleApplicator->RGBX().valueOrDefault()))
         shaderFeatures &= ~SH_FEAT_RGBA;
 
-    const auto surface                       = ctx.m_data.surface;
     const auto WORK_BUFFER_IMAGE_DESCRIPTION = g_pHyprRenderer->workBufferImageDescription(ctx);
 
     // chosenSdrEotf contains the valid eotf for this display
@@ -1544,6 +1545,8 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
 
     if (data.motionBlur.enabled)
         shaderFeatures |= SH_FEAT_MOTION_BLUR;
+    else if (data.genieBlur.enabled)
+        shaderFeatures |= SH_FEAT_GENIE_BLUR;
 
     if (data.discardActive)
         shaderFeatures |= SH_FEAT_DISCARD;
@@ -1564,8 +1567,21 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         (ctx.m_data.currentWindow->presentation().notRespondingTint() > 0 || ctx.m_data.currentWindow->presentation().dimPercent() > 0))
         shaderFeatures |= SH_FEAT_TINT;
 
-    if (ROUNDING.isRounded())
+    if (ROUNDING.isRounded()) {
         shaderFeatures |= SH_FEAT_ROUNDING;
+        if (tex && newBox.w > 0.0 && newBox.h > 0.0) {
+            double srcW = tex->m_size.x;
+            double srcH = tex->m_size.y;
+            if (data.allowCustomUV && data.primarySurfaceUVTopLeft != Vector2D(-1, -1)) {
+                srcW *= std::abs(data.primarySurfaceUVBottomRight.x - data.primarySurfaceUVTopLeft.x);
+                srcH *= std::abs(data.primarySurfaceUVBottomRight.y - data.primarySurfaceUVTopLeft.y);
+            }
+            if (tex->m_transform % 2 == 1)
+                std::swap(srcW, srcH);
+            if (srcW > newBox.w * 1.75 || srcH > newBox.h * 1.75)
+                shaderFeatures |= SH_FEAT_DOWNSCALE_AA;
+        }
+    }
 
     if (!skipCM) {
         const auto settings = g_pHyprRenderer->getCMSettings(ctx, SOURCE_IMAGE_DESCRIPTION, TARGET_IMAGE_DESCRIPTION, surface.valid() ? surface.lock() : nullptr, true,
@@ -1619,7 +1635,7 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         shader->setUniformFloat4(SHADER_LIQUID_KEY, 0.F, 0.F, 0.F, 0.F);
 
     if (shaderFeatures & SH_FEAT_BLUR) {
-        const auto BLUR_UV_REF = (shaderFeatures & SH_FEAT_LIQUID_FINISH) ? ctx.m_data.pMonitor->m_transformedSize : data.blurredBG->m_size;
+        const auto BLUR_UV_REF = ctx.m_data.pMonitor ? ctx.m_data.pMonitor->m_transformedSize : data.blurredBG->m_size;
         const auto BLURUV      = resolveBlurUV(newBox, BLUR_UV_REF);
 
         shader->setUniformInt(SHADER_BLURRED_BG, 1);
@@ -1689,6 +1705,10 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         shader->setUniformFloat2(SHADER_MOTION_SOURCE_TEX_ORIGIN, data.motionBlur.sourceTexOrigin.x, data.motionBlur.sourceTexOrigin.y);
         shader->setUniformFloat2(SHADER_MOTION_SOURCE_TEX_SIZE, data.motionBlur.sourceTexSize.x, data.motionBlur.sourceTexSize.y);
         shader->setUniformInt(SHADER_MOTION_SAMPLES, data.motionBlur.samples);
+    } else if (shaderFeatures & SH_FEAT_GENIE_BLUR) {
+        shader->setUniformFloat4(SHADER_GENIE_UV_RECT, sc<float>(data.genieBlur.uvRect.x), sc<float>(data.genieBlur.uvRect.y),
+                                 sc<float>(data.genieBlur.uvRect.x + data.genieBlur.uvRect.w), sc<float>(data.genieBlur.uvRect.y + data.genieBlur.uvRect.h));
+        shader->setUniformFloat4(SHADER_GENIE_VEL, sc<float>(data.genieBlur.velY.x), sc<float>(data.genieBlur.velY.y), data.genieBlur.velX, 0.F);
     }
 
     if (data.allowDim && ctx.m_data.currentWindow) {
@@ -1854,8 +1874,7 @@ void CHyprOpenGLImpl::renderTextureMesh(CRenderContext& ctx, SP<ITexture> tex, c
     GLCALL(glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_UV_VAO)));
     bindArrayBuffer(shader->getUniformLocation(SHADER_SHADER_UV_VBO));
 
-    glBufferData(GL_ARRAY_BUFFER, sizeof(SMeshRenderVertex) * vertices.size(), nullptr, GL_DYNAMIC_DRAW);
-    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(SMeshRenderVertex) * vertices.size(), vertices.data());
+    glBufferData(GL_ARRAY_BUFFER, sizeof(SMeshRenderVertex) * vertices.size(), vertices.data(), GL_STREAM_DRAW);
 
     if (!ctx.m_data.clipBox.empty() || !data.clipRegion.empty()) {
         CRegion damageClip = ctx.m_data.clipBox;

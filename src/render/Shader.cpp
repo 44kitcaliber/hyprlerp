@@ -154,6 +154,8 @@ void CShader::getUniformLocations() {
     m_uniformLocations[SHADER_MOTION_SOURCE_TEX_ORIGIN] = getUniform("motionSourceTexOrigin");
     m_uniformLocations[SHADER_MOTION_SOURCE_TEX_SIZE]   = getUniform("motionSourceTexSize");
     m_uniformLocations[SHADER_MOTION_SAMPLES]           = getUniform("motionSamples");
+    m_uniformLocations[SHADER_GENIE_UV_RECT]            = getUniform("genieUVRect");
+    m_uniformLocations[SHADER_GENIE_VEL]                = getUniform("genieVel");
     m_uniformLocations[SHADER_BLUR_ALPHA_MATTE]         = getUniform("blurAlphaMatte");
     m_uniformLocations[SHADER_BLUR_ALPHA]               = getUniform("blurAlpha");
     m_uniformLocations[SHADER_ALPHA]                    = getUniform("alpha");

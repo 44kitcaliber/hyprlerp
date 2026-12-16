@@ -467,6 +467,14 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
     horizTex->unbind();
     impl.disableScissor();
 
+    // Discard transient JFA/smooth scratch attachments after building the mask.
+    for (const auto& scratchFB : impl.m_liquidScratchFBs) {
+        if (scratchFB && scratchFB->isAllocated()) {
+            scratchFB->bind();
+            scratchFB->invalidate({GL_COLOR_ATTACHMENT0});
+        }
+    }
+
     cache.renderBox      = box;
     cache.sdfRect        = scaledSdfRect(finalGLFB->m_size);
     cache.liquidKey      = liquidKey;
@@ -510,7 +518,7 @@ CLiquidBlurMaterial::CLiquidBlurMaterial(CHyprOpenGLImpl& impl) : m_impl(impl) {
         if (*PSTRENGTH <= 0.0F || *PRIM <= 0.0F)
             return;
 
-        if (m_hasLastPointerDamage && (pos - m_lastPointerDamagePos).size() < 4.0)
+        if (m_hasLastPointerDamage && (pos - m_lastPointerDamagePos).size() < 8.0)
             return;
 
         bool damagedAny = false;
@@ -519,7 +527,7 @@ CLiquidBlurMaterial::CLiquidBlurMaterial(CHyprOpenGLImpl& impl) : m_impl(impl) {
             if (!mon || boxPx.width <= 0.0 || boxPx.height <= 0.0)
                 continue;
             const float    pxScale = liquidPixelScale(mon->m_scale);
-            const double   halo    = 240.0 * pxScale;
+            const double   halo    = 170.0 * pxScale;
             const Vector2D curPx   = (pos - mon->m_position) * mon->m_scale;
             const Vector2D prevPx  = (m_lastPointerDamagePos - mon->m_position) * mon->m_scale;
             const CBox     curBox  = CBox{curPx.x - halo, curPx.y - halo, halo * 2.0, halo * 2.0}.intersection(boxPx);

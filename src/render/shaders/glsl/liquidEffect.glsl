@@ -179,17 +179,10 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
         refracted = liquidUnpremul(c);
         outAlpha  = c.a;
     } else {
-        vec3 u0   = liquidUnpremul(texture(bgTex, liquidRefractedUV(baseUV, disp * (1.0 - disperse), dx, dy, uvMin, uvMax)));
-        vec3 u1   = liquidUnpremul(texture(bgTex, liquidRefractedUV(baseUV, disp * (1.0 - 0.5 * disperse), dx, dy, uvMin, uvMax)));
+        vec4 s0   = texture(bgTex, liquidRefractedUV(baseUV, disp * (1.0 - disperse), dx, dy, uvMin, uvMax));
         vec4 s2   = texture(bgTex, liquidRefractedUV(baseUV, disp, dx, dy, uvMin, uvMax));
-        vec3 u2   = liquidUnpremul(s2);
-        vec3 u3   = liquidUnpremul(texture(bgTex, liquidRefractedUV(baseUV, disp * (1.0 + 0.5 * disperse), dx, dy, uvMin, uvMax)));
-        vec3 u4   = liquidUnpremul(texture(bgTex, liquidRefractedUV(baseUV, disp * (1.0 + disperse), dx, dy, uvMin, uvMax)));
-        refracted = vec3(
-            0.50 * (u0.r + u1.r),
-            0.25 * u1.g + 0.50 * u2.g + 0.25 * u3.g,
-            0.50 * (u3.b + u4.b)
-        );
+        vec4 s4   = texture(bgTex, liquidRefractedUV(baseUV, disp * (1.0 + disperse), dx, dy, uvMin, uvMax));
+        refracted = vec3(liquidUnpremul(s0).r, liquidUnpremul(s2).g, liquidUnpremul(s4).b);
         outAlpha  = s2.a;
     }
 

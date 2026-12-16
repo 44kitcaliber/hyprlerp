@@ -63,6 +63,11 @@ uniform int   motionSamples;
 #include "motion_blur.glsl"
 #endif
 
+#if USE_GENIE_BLUR
+uniform vec4 genieUVRect;
+uniform vec4 genieVel;
+#endif
+
 #if USE_CM
 const int sourceTF = SOURCE_TF;
 const int targetTF = TARGET_TF;
@@ -89,7 +94,7 @@ vec4 sampleSurface(samplerExternalOES s, vec2 uv) {
 #else
 vec4 sampleSurface(sampler2D s, vec2 uv) {
 #endif
-#if USE_ROUNDING
+#if USE_DOWNSCALE_AA && USE_ROUNDING
     return sampleDownscaleAA(s, uv, topLeft, fullSize);
 #else
     return texture(s, uv);
@@ -103,6 +108,22 @@ void main() {
     float blurAlphaMask =
         clamp(motionBlurSample(blurAlphaMatte, motionPrevBox, motionCurrBox, motionSourceBox, motionSourceTexOrigin, motionSourceTexSize, motionSamples, true).r, 0.0, 1.0);
 #endif
+#elif USE_GENIE_BLUR
+    float genieVNorm = clamp((v_texcoord.y - genieUVRect.y) / max(genieUVRect.w - genieUVRect.y, 1e-5), 0.0, 1.0);
+    vec2  genieV     = vec2(genieVel.z * genieVNorm, mix(genieVel.x, genieVel.y, genieVNorm));
+    float genieIgn   = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+    vec4  genieAcc   = vec4(0.0);
+    for (int i = 0; i < 5; ++i) {
+        float t   = (float(i) + 0.5 + genieIgn) * 0.2 - 0.5;
+        vec2  uv  = v_texcoord - genieV * t;
+        vec2  inB = step(genieUVRect.xy, uv) * step(uv, genieUVRect.zw);
+        vec4  s   = texture(tex, clamp(uv, genieUVRect.xy, genieUVRect.zw));
+#if !USE_RGBA
+        s.a = 1.0;
+#endif
+        genieAcc += s * (inB.x * inB.y);
+    }
+    vec4 pixColor = genieAcc * 0.2;
 #else
 #if USE_RGBA
     vec4 pixColor = sampleSurface(tex, v_texcoord);

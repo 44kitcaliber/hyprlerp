@@ -42,11 +42,12 @@ namespace Render::GL {
             DRMFormat                         format = DRM_FORMAT_INVALID;
             std::array<SP<CGLFramebuffer>, 9> levels;
             SP<CGLFramebuffer>                halfUp;
+            SP<CGLFramebuffer>                halfFinish;
             uint64_t                          paramsHash = 0;
             std::vector<SKawaseCacheEntry>    entries;
         };
 
-        SMonitorBlurPyramid*             acquirePyramid(CRenderContext& ctx, DRMFormat format, int64_t maxLevel, bool needHalfUp);
+        SMonitorBlurPyramid*             acquirePyramid(CRenderContext& ctx, DRMFormat format, int64_t maxLevel, bool needHalfUp, bool needHalfFinish);
         float                            damageRadius() const;
         float                            damageRadius(const CRenderContext& ctx) const;
 
