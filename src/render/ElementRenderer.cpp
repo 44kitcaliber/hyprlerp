@@ -574,7 +574,23 @@ namespace {
                 if (liquidBox)
                     *liquidBox = cachedBox;
                 inverseOpaque.intersect(cachedBox);
-            }
+            } else
+                return false;
+        } else if (const auto clipBox = ls->commitDamageClipBox();
+                   clipBox && clipBox->width >= 1.0 && clipBox->height >= 1.0 && ls->m_geometry.width > 0.0 && ls->m_geometry.height > 0.0) {
+            // Non-liquid blur_input_region layer fading out after its input region was cleared.
+            CBox fadeBox =
+                clipBox->copy().translate(-ls->m_geometry.pos()).scale({data.box.width / ls->m_geometry.width, data.box.height / ls->m_geometry.height}).translate(data.box.pos());
+            renderModif.applyToBox(fadeBox);
+            fadeBox = fadeBox.intersection(surfaceBox);
+            if (fadeBox.width < 1.0 || fadeBox.height < 1.0)
+                return false;
+            if (liquidBox)
+                *liquidBox = fadeBox;
+            inverseOpaque.intersect(fadeBox);
+        } else {
+            // Empty input region with no prior blur footprint (e.g. Spotlight frame 0 before vis > 0): skip full-screen blur/JFA.
+            return false;
         }
 
         return !inverseOpaque.empty();

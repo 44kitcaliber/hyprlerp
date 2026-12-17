@@ -28,6 +28,7 @@
 #include "Renderbuffer.hpp"
 #include "gl/GpuFrameTimer.hpp"
 #include "gl/HalfResMipCache.hpp"
+#include "gl/ShaderPrewarm.hpp"
 #include "../desktop/DesktopTypes.hpp"
 #include "pass/Pass.hpp"
 
@@ -275,6 +276,7 @@ namespace Render::GL {
                                                                    NColorManagement::eTransferFunction sourceTF = Render::SHADER_DEFAULT_TF,
                                                                    NColorManagement::eTransferFunction targetTF = Render::SHADER_DEFAULT_TF);
         WP<CShader>                               getShaderVariant(Render::ePreparedFragmentShader frag, const Render::SShaderVariant& variant);
+        bool                                      hasShaderVariant(Render::ePreparedFragmentShader frag, const Render::SShaderVariant& variant) const;
 
         bool                                      m_shadersInitialized = false;
         SP<SPreparedShaders>                      m_shaders;
@@ -328,6 +330,7 @@ namespace Render::GL {
         std::vector<GLint> m_windowRects;
         CHalfResMipCache   m_halfMipCache;
         CGpuFrameTimer     m_gpuTimer;
+        CShaderPrewarmer   m_shaderPrewarmer;
 
         enum eEGLContextVersion : uint8_t {
             EGL_CONTEXT_GLES_2_0 = 0,

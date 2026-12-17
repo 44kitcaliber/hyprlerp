@@ -404,6 +404,7 @@ CHyprOpenGLImpl::CHyprOpenGLImpl() : m_drmFD(g_pCompositor->m_drmRenderNode.fd >
     }
 
     m_gpuTimer.init(m_extensions);
+    m_shaderPrewarmer.init(m_extensions);
 
     RASSERT(m_extensions.contains("GL_EXT_texture_format_BGRA8888"), "GL_EXT_texture_format_BGRA8888 support by the GPU driver is required");
 
@@ -494,6 +495,7 @@ CHyprOpenGLImpl::CHyprOpenGLImpl() : m_drmFD(g_pCompositor->m_drmRenderNode.fd >
 }
 
 CHyprOpenGLImpl::~CHyprOpenGLImpl() {
+    m_shaderPrewarmer.shutdown();
     if (m_shaderCompilerReleaseTimer && g_pEventLoopManager)
         g_pEventLoopManager->removeTimer(m_shaderCompilerReleaseTimer);
 
@@ -1080,6 +1082,7 @@ bool CHyprOpenGLImpl::initShaders(const std::string& path) {
 
     m_shaders            = shaders;
     m_shadersInitialized = true;
+    m_shaderPrewarmer.schedule(*this);
 
     LOG(Log::DEBUG, "Shaders initialized successfully.");
     return true;
@@ -2812,6 +2815,10 @@ bool CHyprOpenGLImpl::fp16Supported() {
 
 WP<CShader> CHyprOpenGLImpl::getShaderVariant(ePreparedFragmentShader frag, ShaderFeatureFlags features, eTransferFunction sourceTF, eTransferFunction targetTF) {
     return getShaderVariant(frag, SShaderVariant{.features = features, .sourceTF = sourceTF, .targetTF = targetTF});
+}
+
+bool CHyprOpenGLImpl::hasShaderVariant(ePreparedFragmentShader frag, const SShaderVariant& variant) const {
+    return m_shaders && m_shaders->fragVariants[frag].contains(variant);
 }
 
 WP<CShader> CHyprOpenGLImpl::getShaderVariant(ePreparedFragmentShader frag, const SShaderVariant& variant) {
