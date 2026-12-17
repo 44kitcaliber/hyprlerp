@@ -951,6 +951,8 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
     if (standalone)
         decorate = false;
 
+    const bool ALLOW_SNAPSHOT_BLUR = !ctx.m_renderingSnapshot || (!ctx.m_backdropCaptures.empty() && ctx.m_backdropCaptures.back().framebuffer);
+
     renderdata.surface   = pWindow->wlSurface()->resource();
     renderdata.dontRound = Fullscreen::controller()->isPresentedFullscreen(pWindow, Fullscreen::FSMODE_FULLSCREEN);
     renderdata.fadeAlpha = presentation.fadeAlpha;
@@ -958,7 +960,7 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
     renderdata.decorate  = decorate && !pWindow->backend().traits().suggestsNoBorder && !Fullscreen::controller()->isPresentedFullscreen(pWindow, Fullscreen::FSMODE_FULLSCREEN);
     renderdata.rounding  = standalone || renderdata.dontRound ? Math::SCornerRadii{} : pWindow->presentation().surfaceRounding() * pMonitor->m_scale;
     renderdata.roundingPower = standalone || renderdata.dontRound ? 2.0f : pWindow->presentation().roundingPower();
-    renderdata.blur          = !standalone && !ctx.m_renderingSnapshot && pWindow->shouldBlur(presentation);
+    renderdata.blur          = !standalone && ALLOW_SNAPSHOT_BLUR && pWindow->shouldBlur(presentation);
     renderdata.pWindow       = pWindow;
 
     if (standalone) {
@@ -1045,7 +1047,7 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
         const auto  WIN_BLUR_VAR   = Render::parseBlurVariant(Desktop::Rule::BlurEffects::windowBlurVariant(pWindow->m_ruleApplicator.get()));
         const float WIN_BLUR_MASK  = Desktop::Rule::BlurEffects::windowBlurMask(pWindow->m_ruleApplicator.get());
         const bool  WIN_NO_BLUR    = pWindow->m_ruleApplicator->noBlur().valueOrDefault() || pWindow->m_ruleApplicator->RGBX().valueOrDefault();
-        const bool  WIN_CAN_BLUR   = !standalone && !ctx.m_renderingSnapshot && !TRANSFORMEDWINDOW && *PBLUR && !WIN_NO_BLUR;
+        const bool  WIN_CAN_BLUR   = !standalone && ALLOW_SNAPSHOT_BLUR && !TRANSFORMEDWINDOW && *PBLUR && !WIN_NO_BLUR;
 
         renderdata.surfaceCounter = 0;
         pWindow->wlSurface()->resource()->breadthfirst(
@@ -1184,7 +1186,7 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
 
             static CConfigValue PBLURIGNOREA = CConfigValue<Config::FLOAT>("decoration:blur:popups_ignorealpha");
 
-            renderdata.blur = !ctx.m_renderingSnapshot && pWindow->popupHead()->shouldBlur();
+            renderdata.blur = ALLOW_SNAPSHOT_BLUR && pWindow->popupHead()->shouldBlur();
 
             if (renderdata.blur) {
                 renderdata.discardMode |= DISCARD_ALPHA;
@@ -2144,6 +2146,9 @@ SP<IFramebuffer> IHyprRenderer::getWorkBuffer(CRenderContext& ctx, std::optional
 }
 
 bool IHyprRenderer::shouldUseNewBlurOptimizations(CRenderContext& ctx, PHLLS pLayer, PHLWINDOW pWindow) {
+    if (ctx.m_renderingSnapshot)
+        return false;
+
     static auto PBLURNEWOPTIMIZE = CConfigValue<Config::BOOL>("decoration:blur:new_optimizations");
     static auto PBLURXRAY        = CConfigValue<Config::BOOL>("decoration:blur:xray");
 
@@ -2550,6 +2555,11 @@ SP<IFramebuffer> IHyprRenderer::blurMainFramebuffer(CRenderContext& ctx, float s
 
 void IHyprRenderer::beginBackdropScope(CRenderContext& ctx, SP<SBackdropScope> scope) {
     RASSERT(scope, "Cannot begin a null backdrop scope");
+
+    if (ctx.m_renderingSnapshot && !ctx.m_backdropCaptures.empty() && ctx.m_backdropCaptures.back().framebuffer) {
+        ctx.m_backdropCaptures.emplace_back(CRenderContext::SBackdropCapture{.scope = std::move(scope), .framebuffer = ctx.m_backdropCaptures.back().framebuffer});
+        return;
+    }
 
     SP<IFramebuffer> backdrop;
     if (scope->required && !scope->damage.empty() && ctx.m_data.currentFB && ctx.m_data.currentFB->getTexture()) {
@@ -4086,6 +4096,32 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow) {
     return makeSnapshotFB(pWindow, eSceneMode::MONITOR);
 }
 
+static bool windowNeedsSnapshotBlur(const PHLWINDOW& pWindow, const Render::SWindowRenderPresentation& presentation) {
+    if (!pWindow || !pWindow->wlSurface() || !pWindow->wlSurface()->resource())
+        return false;
+    if (pWindow->shouldBlur(presentation))
+        return true;
+
+    static auto PBLUR = CConfigValue<Config::BOOL>("decoration:blur:enabled");
+    if (!*PBLUR || pWindow->m_ruleApplicator->noBlur().valueOrDefault() || pWindow->m_ruleApplicator->RGBX().valueOrDefault())
+        return false;
+
+    bool hasSubsurfaceBackdrop = false;
+    pWindow->wlSurface()->resource()->breadthfirst(
+        [&](SP<CWLSurfaceResource> s, const Vector2D&, void*) {
+            if (hasSubsurfaceBackdrop || !s || s == pWindow->wlSurface()->resource())
+                return;
+            const auto hlSurf = Desktop::View::CWLSurface::fromResource(s);
+            if (!hlSurf || !hlSurf->m_backdrop.active || hlSurf->m_backdrop.disabled)
+                return;
+            if (hlSurf->m_backdrop.mode == Render::eBlurMode::BLUR_MODE_SHAPES && hlSurf->m_backdrop.shapes.empty())
+                return;
+            hasSubsurfaceBackdrop = true;
+        },
+        nullptr);
+    return hasSubsurfaceBackdrop;
+}
+
 SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mode) {
     if (m_context.active())
         return nullptr;
@@ -4105,9 +4141,13 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mod
 
     LOG(Log::DEBUG, "renderer: making a snapshot of {:x}", rc<uintptr_t>(pWindow.get()));
 
-    // Cap transient animation snapshots on 4K+/HiDPI outputs to half-res (e.g. 1920x1080 on 4K)
-    // to avoid 33-66 MB allocations and 8.3M-pixel clears/draws on minimize and close fadeouts.
-    const bool     DOWNSCALE_SNAP = !WORKSPACE && std::max(PMONITOR->m_transformedSize.x, PMONITOR->m_transformedSize.y) > 2560.0;
+    const auto PRESENTATION = resolveWindowSnapshotPresentation(pWindow->presentation().renderPresentation(mode));
+    const auto NOW          = Time::steadyNow();
+    const bool WANT_BLUR    = !WORKSPACE && windowNeedsSnapshotBlur(pWindow, PRESENTATION);
+
+    // Cap opaque animation snapshots on 4K+/HiDPI outputs to half-res (e.g. 1920x1080 on 4K).
+    // Blurred snapshots stay at monitor resolution so blurUV and blurShapes align 1:1 with backdropFB.
+    const bool     DOWNSCALE_SNAP = !WORKSPACE && !WANT_BLUR && std::max(PMONITOR->m_transformedSize.x, PMONITOR->m_transformedSize.y) > 2560.0;
     const float    SNAP_SCALE     = DOWNSCALE_SNAP ? 0.5F : 1.F;
     const Vector2D SNAP_SIZE      = DOWNSCALE_SNAP ?
         Vector2D{std::max(1.0, std::round(PMONITOR->m_transformedSize.x * 0.5)), std::max(1.0, std::round(PMONITOR->m_transformedSize.y * 0.5))} :
@@ -4123,6 +4163,87 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mod
     if (!PFRAMEBUFFER)
         return nullptr;
     PFRAMEBUFFER->setImageDescription(WORKSPACE ? DEFAULT_SRGB_IMAGE_DESCRIPTION : PMONITOR->workBufferImageDescription());
+
+    // Bake the backdrop behind blurred windows into a scratch buffer so translucent/frosted
+    // regions stay blurred instead of turning clear during minimize/restore snapshots.
+    SP<IFramebuffer> backdropFB;
+    if (WANT_BLUR) {
+        CBox    winBox = pWindow->getFullWindowBoundingBox().translate(-PMONITOR->m_position).scale(PMONITOR->m_scale).round();
+        CRegion backdropDamage{winBox};
+        expandBlurDamage(backdropDamage, 1.5F);
+        backdropDamage.expand(16.F);
+        backdropDamage.intersect(CBox{{}, PMONITOR->m_transformedSize});
+
+        if (!backdropDamage.empty()) {
+            backdropFB = PMONITOR->resources()->getUnusedWorkBuffer();
+            if (backdropFB && beginRender(PMONITOR, backdropDamage, RENDER_MODE_FULL_FAKE, nullptr, backdropFB, true)) {
+                bool              backdropFinishing = false;
+                const CScopeGuard backdropCleanup([&] {
+                    if (!backdropFinishing) {
+                        abortRender();
+                        backdropFB.reset();
+                    }
+                });
+
+                m_context.m_blockSurfaceFeedback = true;
+                draw(m_context, CClearPassElement::SClearData{CHyprColor(0, 0, 0, 1)});
+                startRenderPass(m_context);
+
+                renderMonitorBackground(m_context, PMONITOR, NOW, nullptr, eSceneMode::MONITOR);
+                for (auto const& ls : PMONITOR->m_layerSurfaceLayers[ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM])
+                    renderLayer(m_context, ls.lock(), PMONITOR, NOW);
+
+                if (const auto PWORKSPACE = pWindow->presentation().workspace()) {
+                    const bool SPECIAL     = PWORKSPACE->type() == Workspace::eWorkspaceType::SPECIAL;
+                    auto       renderBelow = [&](const PHLWINDOW& w, eRenderPassMode passMode) {
+                        if (!w || w == pWindow || w->isHidden() || !w->mapped())
+                            return;
+                        if (!shouldRenderWindowInScene(w, PMONITOR, PWORKSPACE, eSceneMode::MONITOR))
+                            return;
+                        const auto WWS            = w->presentation().workspace();
+                        const bool IGNORE_SPECIAL = w->presentation().movingFromMonitor() && (WWS && !WWS->visible());
+                        if (!IGNORE_SPECIAL && SPECIAL != w->presentation().onSpecialWorkspace())
+                            return;
+                        if (w->isFloating() && ((w->m_state & WINDOW_STATE_PINNED) || (SPECIAL && w->presentation().monitor() != PWORKSPACE->m_monitor)))
+                            return;
+                        renderWindow(m_context, w, PMONITOR, w->presentation().renderPresentation(eSceneMode::MONITOR), NOW, true, passMode);
+                    };
+
+                    const auto& allWindows = Desktop::windowState()->windows();
+                    if (Desktop::CWindowState::tiledAboveFloating(allWindows, PWORKSPACE)) {
+                        for (auto const& w : allWindows) {
+                            if (w == pWindow)
+                                break;
+                            renderBelow(w, RENDER_PASS_ALL);
+                        }
+                    } else if (pWindow->isFloating()) {
+                        for (auto const& w : allWindows) {
+                            if (!w->isFloating())
+                                renderBelow(w, RENDER_PASS_ALL);
+                        }
+                        for (auto const& w : allWindows) {
+                            if (w == pWindow)
+                                break;
+                            if (w->isFloating())
+                                renderBelow(w, RENDER_PASS_ALL);
+                        }
+                    } else {
+                        for (auto const& w : allWindows) {
+                            if (w == pWindow)
+                                break;
+                            if (!w->isFloating())
+                                renderBelow(w, RENDER_PASS_MAIN);
+                        }
+                    }
+                }
+
+                backdropFinishing = true;
+                endRender();
+            } else {
+                backdropFB.reset();
+            }
+        }
+    }
 
     SRenderOptions options;
     if (WORKSPACE)
@@ -4140,6 +4261,8 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mod
     m_context.m_renderingSnapshot    = true;
     m_context.m_renderingCapture     = WORKSPACE;
     m_context.m_blockSurfaceFeedback = WORKSPACE;
+    if (backdropFB)
+        m_context.m_backdropCaptures.emplace_back(CRenderContext::SBackdropCapture{.scope = nullptr, .framebuffer = backdropFB});
     if (DOWNSCALE_SNAP)
         m_context.m_data.noSimplify = true;
 
@@ -4154,8 +4277,7 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mod
 
     LOG(Log::DEBUG, "renderer: cleared a snapshot of {:x}", rc<uintptr_t>(pWindow.get()));
 
-    const auto PRESENTATION = resolveWindowSnapshotPresentation(pWindow->presentation().renderPresentation(mode));
-    renderWindow(m_context, pWindow, PMONITOR, PRESENTATION, Time::steadyNow(), !pWindow->backend().traits().suggestsNoBorder, RENDER_PASS_ALL);
+    renderWindow(m_context, pWindow, PMONITOR, PRESENTATION, NOW, !pWindow->backend().traits().suggestsNoBorder, RENDER_PASS_ALL);
 
     if (DOWNSCALE_SNAP)
         currentPass(m_context).add(makeUnique<CRendererHintsPassElement>(CRendererHintsPassElement::SData{SRenderModifData{}}));

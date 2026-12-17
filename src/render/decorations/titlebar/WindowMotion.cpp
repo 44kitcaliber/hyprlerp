@@ -128,7 +128,8 @@ namespace {
                 LOG(Log::DEBUG, "[titlebar] genie fallback (minimize): the core offered no snapshot");
                 return;
             }
-            cacheMinimizedSnapshot(window, snapshot);
+            if (!window->shouldBlur())
+                cacheMinimizedSnapshot(window, snapshot);
         } else {
             window->finishAnimation();
             resetWorkspaceFade(window);
