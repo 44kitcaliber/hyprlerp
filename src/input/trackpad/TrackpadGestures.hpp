@@ -42,8 +42,8 @@ namespace Input::Trackpad {
             return m_activeHold != nullptr;
         }
 
-        eTrackpadGestureDirection        dirForString(const std::string_view& s);
-        const char*                      stringForDir(eTrackpadGestureDirection dir);
+        eTrackpadGestureDirection dirForString(const std::string_view& s);
+        const char*               stringForDir(eTrackpadGestureDirection dir);
 
       private:
         struct SGestureData {

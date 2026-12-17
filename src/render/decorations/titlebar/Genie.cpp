@@ -180,7 +180,7 @@ UP<CGenie> CGenie::capture(PHLWINDOW window, const CBox& target, float from, SP<
     const auto  MONITOR = window ? window->m_monitor.lock() : nullptr;
     const char* WHY     = !MONITOR                          ? "window has no monitor" :
         !Style::motionEnabled()                             ? "window motion is off" :
-        !Render::renderer()->glBackend()                       ? "no GL backend" :
+        !Render::renderer()->glBackend()                    ? "no GL backend" :
         window->m_ruleApplicator->noAnim().valueOrDefault() ? "noanim rule" :
                                                               nullptr;
     if (WHY) {

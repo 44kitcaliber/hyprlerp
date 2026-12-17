@@ -31,12 +31,12 @@ namespace Render::GL {
             SShaderVariant          variant;
         };
 
-        void                step(CHyprOpenGLImpl& impl);
-        void                buildQueue();
+        void                           step(CHyprOpenGLImpl& impl);
+        void                           buildQueue();
 
         SP<EventLoop::CEventLoopTimer> m_timer;
-        std::vector<SEntry> m_queue;
-        size_t              m_nextIndex = 0;
-        bool                m_parallel  = false;
+        std::vector<SEntry>            m_queue;
+        size_t                         m_nextIndex = 0;
+        bool                           m_parallel  = false;
     };
 }

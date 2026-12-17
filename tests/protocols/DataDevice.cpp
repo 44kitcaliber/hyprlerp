@@ -1067,16 +1067,16 @@ namespace {
             m_prevExtData    = std::move(PROTO::extDataDevice);
             m_prevPrimary    = std::move(PROTO::primarySelection);
 
-            Event::bus()                 = makeUnique<Event::CEventBus>();
+            Event::bus()                      = makeUnique<Event::CEventBus>();
             Core::compositor()                = makeUnique<Core::CCompositor>(true);
             Core::compositor()->m_wlDisplay   = m_display.get();
             Core::compositor()->m_wlEventLoop = wl_display_get_event_loop(m_display.get());
-            EventLoop::mgr()          = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
-            Config::watcher()            = makeUnique<Config::CConfigWatcher>();
-            Config::mgr()                = makeUnique<Config::Lua::CConfigManager>();
+            EventLoop::mgr()                  = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
+            Config::watcher()                 = makeUnique<Config::CConfigWatcher>();
+            Config::mgr()                     = makeUnique<Config::Lua::CConfigManager>();
             CConfigValueBase::flushCaches();
             PROTO::seat             = makeUnique<CWLSeatProtocol>(&wl_seat_interface, 9, "seat-data-test");
-            Seat::mgr()          = makeUnique<Seat::CSeatManager>();
+            Seat::mgr()             = makeUnique<Seat::CSeatManager>();
             PROTO::data             = makeUnique<CWLDataDeviceProtocol>(&wl_data_device_manager_interface, 3, "data-device-test");
             PROTO::dataWlr          = makeUnique<CDataDeviceWLRProtocol>(&zwlr_data_control_manager_v1_interface, 2, "data-wlr-test");
             PROTO::extDataDevice    = makeUnique<CExtDataDeviceProtocol>(&ext_data_control_manager_v1_interface, 1, "ext-data-test");
@@ -1107,9 +1107,9 @@ namespace {
             PROTO::dataWlr          = std::move(m_prevDataWlr);
             PROTO::data             = std::move(m_prevData);
             PROTO::seat             = std::move(m_prevSeat);
-            Seat::mgr()          = std::move(m_prevSeatMgr);
-            EventLoop::mgr()     = std::move(m_prevEventLoop);
-            Core::compositor()           = std::move(m_prevCompositor);
+            Seat::mgr()             = std::move(m_prevSeatMgr);
+            EventLoop::mgr()        = std::move(m_prevEventLoop);
+            Core::compositor()      = std::move(m_prevCompositor);
             Config::mgr()           = std::move(m_prevConfig);
             Config::watcher()       = std::move(m_prevWatcher);
             Event::bus()            = std::move(m_prevEventBus);
@@ -1126,9 +1126,9 @@ namespace {
         UP<Event::CEventBus>                                       m_prevEventBus;
         UP<Config::CConfigWatcher>                                 m_prevWatcher;
         UP<Config::IConfigManager>                                 m_prevConfig;
-        UP<Core::CCompositor>                                            m_prevCompositor;
-        UP<EventLoop::CEventLoopManager>                                      m_prevEventLoop;
-        UP<Seat::CSeatManager>                                           m_prevSeatMgr;
+        UP<Core::CCompositor>                                      m_prevCompositor;
+        UP<EventLoop::CEventLoopManager>                           m_prevEventLoop;
+        UP<Seat::CSeatManager>                                     m_prevSeatMgr;
         UP<CWLSeatProtocol>                                        m_prevSeat;
         UP<CWLDataDeviceProtocol>                                  m_prevData;
         UP<CDataDeviceWLRProtocol>                                 m_prevDataWlr;

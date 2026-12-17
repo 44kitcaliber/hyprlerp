@@ -194,21 +194,21 @@ namespace {
             m_prevSessionLock = std::move(PROTO::sessionLock);
             m_prevLockNotify  = std::move(PROTO::lockNotify);
 
-            Event::bus()                 = makeUnique<Event::CEventBus>();
-            m_prevMonState               = std::move(State::monitorState());
-            State::monitorState()        = makeUnique<State::CMonitorStateTracker>();
-            Desktop::focusState()        = makeShared<Desktop::CFocusState>();
+            Event::bus()                      = makeUnique<Event::CEventBus>();
+            m_prevMonState                    = std::move(State::monitorState());
+            State::monitorState()             = makeUnique<State::CMonitorStateTracker>();
+            Desktop::focusState()             = makeShared<Desktop::CFocusState>();
             Core::compositor()                = makeUnique<Core::CCompositor>(true);
             Core::compositor()->m_wlDisplay   = m_display.get();
             Core::compositor()->m_wlEventLoop = wl_display_get_event_loop(m_display.get());
-            EventLoop::mgr()          = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
-            Config::watcher()            = makeUnique<Config::CConfigWatcher>();
-            Config::mgr()                = makeUnique<Config::Lua::CConfigManager>();
+            EventLoop::mgr()                  = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
+            Config::watcher()                 = makeUnique<Config::CConfigWatcher>();
+            Config::mgr()                     = makeUnique<Config::Lua::CConfigManager>();
             CConfigValueBase::flushCaches();
-            PROTO::seat           = makeUnique<CWLSeatProtocol>(&wl_seat_interface, 9, "seat-lock-test");
+            PROTO::seat        = makeUnique<CWLSeatProtocol>(&wl_seat_interface, 9, "seat-lock-test");
             Seat::mgr()        = makeUnique<Seat::CSeatManager>();
-            PROTO::lockNotify     = makeUnique<CLockNotifyProtocol>(&hyprland_lock_notifier_v1_interface, 1, "lock-notify-test");
-            PROTO::sessionLock    = makeUnique<CSessionLockProtocol>(&ext_session_lock_manager_v1_interface, 1, "session-lock-test");
+            PROTO::lockNotify  = makeUnique<CLockNotifyProtocol>(&hyprland_lock_notifier_v1_interface, 1, "lock-notify-test");
+            PROTO::sessionLock = makeUnique<CSessionLockProtocol>(&ext_session_lock_manager_v1_interface, 1, "session-lock-test");
             SessionLock::mgr() = makeUnique<SessionLock::CSessionLockManager>();
         }
 
@@ -233,10 +233,10 @@ namespace {
             PROTO::lockNotify     = std::move(m_prevLockNotify);
             PROTO::sessionLock    = std::move(m_prevSessionLock);
             PROTO::seat           = std::move(m_prevSeat);
-            EventLoop::mgr()   = std::move(m_prevEventLoop);
-            SessionLock::mgr() = std::move(m_prevLockMgr);
-            Seat::mgr()        = std::move(m_prevSeatMgr);
-            Core::compositor()         = std::move(m_prevCompositor);
+            EventLoop::mgr()      = std::move(m_prevEventLoop);
+            SessionLock::mgr()    = std::move(m_prevLockMgr);
+            Seat::mgr()           = std::move(m_prevSeatMgr);
+            Core::compositor()    = std::move(m_prevCompositor);
             State::monitorState() = std::move(m_prevMonState);
             Desktop::focusState() = std::move(m_prevFocusState);
             Config::mgr()         = std::move(m_prevConfig);
@@ -257,10 +257,10 @@ namespace {
         UP<Config::IConfigManager>                                 m_prevConfig;
         SP<Desktop::CFocusState>                                   m_prevFocusState;
         UP<State::CMonitorStateTracker>                            m_prevMonState;
-        UP<Core::CCompositor>                                            m_prevCompositor;
-        UP<Seat::CSeatManager>                                           m_prevSeatMgr;
-        UP<SessionLock::CSessionLockManager>                                    m_prevLockMgr;
-        UP<EventLoop::CEventLoopManager>                                      m_prevEventLoop;
+        UP<Core::CCompositor>                                      m_prevCompositor;
+        UP<Seat::CSeatManager>                                     m_prevSeatMgr;
+        UP<SessionLock::CSessionLockManager>                       m_prevLockMgr;
+        UP<EventLoop::CEventLoopManager>                           m_prevEventLoop;
         UP<CWLSeatProtocol>                                        m_prevSeat;
         UP<CSessionLockProtocol>                                   m_prevSessionLock;
         UP<CLockNotifyProtocol>                                    m_prevLockNotify;
@@ -321,7 +321,7 @@ namespace {
         EXPECT_FALSE(SessionLock::mgr()->clientLocked());
 
         *CConfigValue<Config::INTEGER>("misc:allow_session_lock_restore").ptr() = 0;
-        Core::compositor()->m_startLocked                                            = false;
+        Core::compositor()->m_startLocked                                       = false;
         ASSERT_NO_FATAL_FAILURE(sendWire(denied.sock.get(), 2, 1, {3}));
         dispatch();
         EXPECT_TRUE(hasEvent(readWire(denied.sock.get()), 3, 1)); // finished
@@ -736,17 +736,17 @@ namespace {
         auto prevPG          = std::move(PROTO::pointerGestures);
         auto prevInhibit     = std::move(PROTO::shortcutsInhibit);
 
-        PROTO::cursorShape      = makeUnique<CCursorShapeProtocol>(&wp_cursor_shape_manager_v1_interface, 1, "cursor-lock-test");
-        PROTO::idleInhibit      = makeUnique<CIdleInhibitProtocol>(&zwp_idle_inhibit_manager_v1_interface, 1, "idle-lock-test");
-        PROTO::virtualKeyboard  = makeUnique<CVirtualKeyboardProtocol>(&zwp_virtual_keyboard_manager_v1_interface, 1, "vkb-lock-test");
-        PROTO::virtualPointer   = makeUnique<CVirtualPointerProtocol>(&zwlr_virtual_pointer_manager_v1_interface, 1, "vptr-lock-test");
-        PROTO::textInputV1      = makeUnique<CTextInputV1Protocol>(&zwp_text_input_manager_v1_interface, 1, "ti1-lock-test");
-        PROTO::textInputV3      = makeUnique<CTextInputV3Protocol>(&zwp_text_input_manager_v3_interface, 1, "ti3-lock-test");
-        PROTO::ime              = makeUnique<CInputMethodV2Protocol>(&zwp_input_method_manager_v2_interface, 1, "ime-lock-test");
-        PROTO::data             = makeUnique<CWLDataDeviceProtocol>(&wl_data_device_manager_interface, 3, "data-lock-test");
-        PROTO::shortcutsInhibit = makeUnique<CKeyboardShortcutsInhibitProtocol>(&zwp_keyboard_shortcuts_inhibit_manager_v1_interface, 1, "inhibit-lock-test");
-        PROTO::pointerGestures  = makeUnique<CPointerGesturesProtocol>(&zwp_pointer_gestures_v1_interface, 3, "pg-lock-test");
-        Input::mgr()         = makeUnique<Input::CInputManager>();
+        PROTO::cursorShape          = makeUnique<CCursorShapeProtocol>(&wp_cursor_shape_manager_v1_interface, 1, "cursor-lock-test");
+        PROTO::idleInhibit          = makeUnique<CIdleInhibitProtocol>(&zwp_idle_inhibit_manager_v1_interface, 1, "idle-lock-test");
+        PROTO::virtualKeyboard      = makeUnique<CVirtualKeyboardProtocol>(&zwp_virtual_keyboard_manager_v1_interface, 1, "vkb-lock-test");
+        PROTO::virtualPointer       = makeUnique<CVirtualPointerProtocol>(&zwlr_virtual_pointer_manager_v1_interface, 1, "vptr-lock-test");
+        PROTO::textInputV1          = makeUnique<CTextInputV1Protocol>(&zwp_text_input_manager_v1_interface, 1, "ti1-lock-test");
+        PROTO::textInputV3          = makeUnique<CTextInputV3Protocol>(&zwp_text_input_manager_v3_interface, 1, "ti3-lock-test");
+        PROTO::ime                  = makeUnique<CInputMethodV2Protocol>(&zwp_input_method_manager_v2_interface, 1, "ime-lock-test");
+        PROTO::data                 = makeUnique<CWLDataDeviceProtocol>(&wl_data_device_manager_interface, 3, "data-lock-test");
+        PROTO::shortcutsInhibit     = makeUnique<CKeyboardShortcutsInhibitProtocol>(&zwp_keyboard_shortcuts_inhibit_manager_v1_interface, 1, "inhibit-lock-test");
+        PROTO::pointerGestures      = makeUnique<CPointerGesturesProtocol>(&zwp_pointer_gestures_v1_interface, 3, "pg-lock-test");
+        Input::mgr()                = makeUnique<Input::CInputManager>();
         Input::Trackpad::gestures() = makeUnique<Input::Trackpad::CTrackpadGestures>();
 
         int swipeBegins = 0, swipeUpdates = 0, swipeEnds = 0, swipeCancels = 0;
@@ -808,18 +808,18 @@ namespace {
 
         SessionLock::mgr()->forceUnlock();
 
-        Input::Trackpad::gestures()     = std::move(prevGestures);
-        Input::mgr()         = std::move(prevInputMgr);
-        PROTO::pointerGestures  = std::move(prevPG);
-        PROTO::shortcutsInhibit = std::move(prevInhibit);
-        PROTO::data             = std::move(prevData);
-        PROTO::ime              = std::move(prevIME);
-        PROTO::textInputV3      = std::move(prevTIV3);
-        PROTO::textInputV1      = std::move(prevTIV1);
-        PROTO::virtualPointer   = std::move(prevVirtPtr);
-        PROTO::virtualKeyboard  = std::move(prevVirtKB);
-        PROTO::idleInhibit      = std::move(prevIdleInhibit);
-        PROTO::cursorShape      = std::move(prevCursorShape);
+        Input::Trackpad::gestures() = std::move(prevGestures);
+        Input::mgr()                = std::move(prevInputMgr);
+        PROTO::pointerGestures      = std::move(prevPG);
+        PROTO::shortcutsInhibit     = std::move(prevInhibit);
+        PROTO::data                 = std::move(prevData);
+        PROTO::ime                  = std::move(prevIME);
+        PROTO::textInputV3          = std::move(prevTIV3);
+        PROTO::textInputV1          = std::move(prevTIV1);
+        PROTO::virtualPointer       = std::move(prevVirtPtr);
+        PROTO::virtualKeyboard      = std::move(prevVirtKB);
+        PROTO::idleInhibit          = std::move(prevIdleInhibit);
+        PROTO::cursorShape          = std::move(prevCursorShape);
     }
 
     TEST_F(CSessionLockProtocolTest, HyprctlLockedDispatchAndSocket2Events) {

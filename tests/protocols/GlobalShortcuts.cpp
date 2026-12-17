@@ -52,7 +52,7 @@ namespace {
 
             Core::compositor()              = makeUnique<Core::CCompositor>(true);
             Core::compositor()->m_wlDisplay = m_display.get();
-            PROTO::globalShortcuts     = makeUnique<CGlobalShortcutsProtocol>(&hyprland_global_shortcuts_manager_v1_interface, 1, "global-shortcuts-test");
+            PROTO::globalShortcuts          = makeUnique<CGlobalShortcutsProtocol>(&hyprland_global_shortcuts_manager_v1_interface, 1, "global-shortcuts-test");
 
             PROTO::globalShortcuts->bindManager(m_client, nullptr, 1, m_managerID);
             ASSERT_NE(wl_client_get_object(m_client, m_managerID), nullptr);
@@ -71,7 +71,7 @@ namespace {
             m_display.reset();
 
             if (m_installedGlobals) {
-                Core::compositor()          = std::move(m_previousCompositor);
+                Core::compositor()     = std::move(m_previousCompositor);
                 PROTO::globalShortcuts = std::move(m_previousGlobalShortcuts);
             }
         }
@@ -157,7 +157,7 @@ namespace {
         uint32_t                                                   m_managerID        = 2;
         uint32_t                                                   m_nextID           = 3;
         bool                                                       m_installedGlobals = false;
-        UP<Core::CCompositor>                                            m_previousCompositor;
+        UP<Core::CCompositor>                                      m_previousCompositor;
         UP<CGlobalShortcutsProtocol>                               m_previousGlobalShortcuts;
     };
 }

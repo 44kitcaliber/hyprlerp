@@ -121,7 +121,7 @@ namespace {
             m_previousWatcher    = std::move(Config::watcher());
             m_installedGlobals   = true;
 
-            Event::bus()                        = makeUnique<Event::CEventBus>();
+            Event::bus()                             = makeUnique<Event::CEventBus>();
             Core::compositor()                       = makeUnique<Core::CCompositor>(true);
             Core::compositor()->m_wlDisplay          = m_display.get();
             Core::compositor()->m_wlEventLoop        = wl_display_get_event_loop(m_display.get());
@@ -130,7 +130,7 @@ namespace {
             Core::compositor()->m_explicitConfigPath = "pass-occlusion-test.lua";
 
             Aquamarine::SBackendImplementationOptions backend;
-            backend.backendType        = Aquamarine::AQ_BACKEND_NULL;
+            backend.backendType             = Aquamarine::AQ_BACKEND_NULL;
             Core::compositor()->m_aqBackend = Aquamarine::CBackend::create({backend}, Aquamarine::SBackendOptions{});
             ASSERT_TRUE(Core::compositor()->m_aqBackend);
 
@@ -156,14 +156,14 @@ namespace {
             if (!m_installedGlobals)
                 return;
 
-            Render::renderer()   = std::move(m_previousRenderer);
-            Config::mgr()     = std::move(m_previousConfig);
-            Config::watcher() = std::move(m_previousWatcher);
+            Render::renderer() = std::move(m_previousRenderer);
+            Config::mgr()      = std::move(m_previousConfig);
+            Config::watcher()  = std::move(m_previousWatcher);
             if (Config::mgr())
                 CConfigValueBase::flushCaches();
-            EventLoop::mgr() = std::move(m_previousEventLoop);
-            Core::compositor()       = std::move(m_previousCompositor);
-            Event::bus()        = std::move(m_previousEventBus);
+            EventLoop::mgr()   = std::move(m_previousEventLoop);
+            Core::compositor() = std::move(m_previousCompositor);
+            Event::bus()       = std::move(m_previousEventBus);
             Config::Supplementary::Jeremy::flushCachedCfgPath();
         }
 
@@ -177,8 +177,8 @@ namespace {
       private:
         std::unique_ptr<wl_display, decltype(&wl_display_destroy)> m_display{nullptr, wl_display_destroy};
         bool                                                       m_installedGlobals = false;
-        UP<Core::CCompositor>                                            m_previousCompositor;
-        UP<EventLoop::CEventLoopManager>                                      m_previousEventLoop;
+        UP<Core::CCompositor>                                      m_previousCompositor;
+        UP<EventLoop::CEventLoopManager>                           m_previousEventLoop;
         UP<Render::IHyprRenderer>                                  m_previousRenderer;
         UP<Event::CEventBus>                                       m_previousEventBus;
         UP<Config::IConfigManager>                                 m_previousConfig;

@@ -78,7 +78,7 @@ static SBackendTraits traitsFrom(const SP<XWayland::CXWaylandSurface>& surface) 
         PREVENTS_FOCUS_ATOM   = atom == XWayland::HYPRATOMS["_NET_WM_WINDOW_TYPE_DROPDOWN_MENU"] || atom == XWayland::HYPRATOMS["_NET_WM_WINDOW_TYPE_MENU"];
         break;
     }
-    NO_BORDER_ATOM        = hasAnyAtom(surface, NO_BORDER_ATOMS);
+    NO_BORDER_ATOM = hasAnyAtom(surface, NO_BORDER_ATOMS);
     NORMAL_OR_DIALOG_TYPE =
         surface->m_atoms.empty() || hasAtom(surface, XWayland::HYPRATOMS["_NET_WM_WINDOW_TYPE_NORMAL"]) || hasAtom(surface, XWayland::HYPRATOMS["_NET_WM_WINDOW_TYPE_DIALOG"]);
 #endif

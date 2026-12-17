@@ -101,7 +101,7 @@ namespace TitleBarDecor {
         PHLWINDOWREF                                         active;
         std::vector<uint32_t>                                held;
 
-        SP<EventLoop::CEventLoopTimer>                                  dwell, linger, resample;
+        SP<EventLoop::CEventLoopTimer>                       dwell, linger, resample;
         std::optional<std::chrono::steady_clock::time_point> resampleDeadline;
 
         // Track every decorated window, including closing ones still fading out.

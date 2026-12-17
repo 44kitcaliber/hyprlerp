@@ -362,20 +362,20 @@ namespace Desktop::View {
         bool        m_lastWorkspaceSpecial = false;
 
         // hyprlerp
-        bool                        canAnimateMinimize() const;
-        void                        minimizeWindow(const PHLWINDOW& self);
-        void                        restoreMinimizedWindow(const PHLWINDOW& self);
-        void                        onSizeChangeResizeSettled();
-        void                        startSizeChangeCrossFade();
-        void                        cancelSizeChangeTimer();
-        bool                        m_minimized               = false;
-        bool                        m_minimizeVisualTakenOver = false;
-        bool                        m_unmapping               = false;
-        bool                        m_sizeChangePending       = false;
-        SP<Render::IFramebuffer>    m_minimizeSnapshot;
-        WP<Desktop::CWindowFadeout> m_minimizeGhost;
-        CBox                        m_sizeChangeOldBox;
-        WP<Desktop::CWindowFadeout> m_sizeChangeGhost;
+        bool                           canAnimateMinimize() const;
+        void                           minimizeWindow(const PHLWINDOW& self);
+        void                           restoreMinimizedWindow(const PHLWINDOW& self);
+        void                           onSizeChangeResizeSettled();
+        void                           startSizeChangeCrossFade();
+        void                           cancelSizeChangeTimer();
+        bool                           m_minimized               = false;
+        bool                           m_minimizeVisualTakenOver = false;
+        bool                           m_unmapping               = false;
+        bool                           m_sizeChangePending       = false;
+        SP<Render::IFramebuffer>       m_minimizeSnapshot;
+        WP<Desktop::CWindowFadeout>    m_minimizeGhost;
+        CBox                           m_sizeChangeOldBox;
+        WP<Desktop::CWindowFadeout>    m_sizeChangeGhost;
         SP<EventLoop::CEventLoopTimer> m_sizeChangeTimer;
 
         struct SMinimizeRectangle {

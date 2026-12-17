@@ -108,8 +108,8 @@ struct SRememberedSizeStore {
     }
 
     std::unordered_map<std::string, Vector2D> pending;
-    SP<EventLoop::CEventLoopTimer>                       flushTimer;
-    EventLoop::CEventLoopManager*                        timerManager = nullptr;
+    SP<EventLoop::CEventLoopTimer>            flushTimer;
+    EventLoop::CEventLoopManager*             timerManager = nullptr;
 };
 
 static SRememberedSizeStore& rememberedSizeStore() {

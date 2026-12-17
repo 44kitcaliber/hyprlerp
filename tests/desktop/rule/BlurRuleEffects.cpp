@@ -52,7 +52,7 @@ TEST(BlurRuleEffects, RegistersWindowAndLayerEffectsDynamically) {
 
 TEST(BlurRuleEffects, ReadsTypedValuesFromApplicators) {
     auto prevCompositor = std::move(Core::compositor());
-    Core::compositor()       = makeUnique<Core::CCompositor>(true);
+    Core::compositor()  = makeUnique<Core::CCompositor>(true);
     auto prevWatcher    = std::move(Config::watcher());
     auto prevMgr        = std::move(Config::mgr());
     Config::watcher()   = makeUnique<Config::CConfigWatcher>();
@@ -125,8 +125,8 @@ TEST(BlurRuleEffects, ReadsTypedValuesFromApplicators) {
         EXPECT_TRUE(BlurEffects::layerBlurInputRegion(&layApp));
     }
 
-    Config::mgr()     = std::move(prevMgr);
-    Config::watcher() = std::move(prevWatcher);
-    Core::compositor()     = std::move(prevCompositor);
+    Config::mgr()      = std::move(prevMgr);
+    Config::watcher()  = std::move(prevWatcher);
+    Core::compositor() = std::move(prevCompositor);
     CConfigValueBase::flushCaches();
 }

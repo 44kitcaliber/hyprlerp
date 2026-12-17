@@ -152,8 +152,8 @@ namespace {
             m_previousXdgDecoration  = std::move(PROTO::xdgDecoration);
             m_installedGlobals       = true;
 
-            Event::bus()                      = makeUnique<Event::CEventBus>();
-            Desktop::windowState()            = makeUnique<Desktop::CWindowState>();
+            Event::bus()                           = makeUnique<Event::CEventBus>();
+            Desktop::windowState()                 = makeUnique<Desktop::CWindowState>();
             Core::compositor()                     = makeUnique<Core::CCompositor>(true);
             Core::compositor()->m_wlDisplay        = m_display.get();
             Core::compositor()->m_wlEventLoop      = wl_display_get_event_loop(m_display.get());
@@ -161,18 +161,18 @@ namespace {
             Core::compositor()->m_drmRenderNode.fd = -1;
             Core::compositor()->m_instancePath     = std::string(128, 'x');
             Aquamarine::SBackendImplementationOptions backend;
-            backend.backendType        = Aquamarine::AQ_BACKEND_NULL;
+            backend.backendType             = Aquamarine::AQ_BACKEND_NULL;
             Core::compositor()->m_aqBackend = Aquamarine::CBackend::create({backend}, Aquamarine::SBackendOptions{});
             ASSERT_TRUE(Core::compositor()->m_aqBackend);
-            EventLoop::mgr() = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
-            Config::watcher()   = makeUnique<Config::CConfigWatcher>();
-            Config::mgr()       = makeUnique<Config::Lua::CConfigManager>();
+            EventLoop::mgr()  = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
+            Config::watcher() = makeUnique<Config::CConfigWatcher>();
+            Config::mgr()     = makeUnique<Config::Lua::CConfigManager>();
             CConfigValueBase::flushCaches();
             Animation::mgr()        = makeUnique<Animation::CHyprAnimationManager>();
             Config::animationTree() = makeUnique<Config::CAnimationTreeController>();
-            Layout::mgr()         = makeUnique<Layout::CLayoutManager>();
+            Layout::mgr()           = makeUnique<Layout::CLayoutManager>();
             m_renderer              = new CStretchTestRenderer();
-            Render::renderer()         = UP<IHyprRenderer>(m_renderer);
+            Render::renderer()      = UP<IHyprRenderer>(m_renderer);
             if (Render::renderer()->m_cursorTicker)
                 wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
 
@@ -230,16 +230,16 @@ namespace {
             PROTO::xdgShell         = std::move(m_previousXdgShell);
             PROTO::compositor       = std::move(m_previousCoreCompositor);
             PROTO::presentation     = std::move(m_previousPresentation);
-            Layout::mgr()         = std::move(m_previousLayout);
-            Render::renderer()         = std::move(m_previousRenderer);
+            Layout::mgr()           = std::move(m_previousLayout);
+            Render::renderer()      = std::move(m_previousRenderer);
             Animation::mgr()        = std::move(m_previousAnimations);
             Config::animationTree() = std::move(m_previousTree);
             Config::mgr()           = std::move(m_previousConfig);
             Config::watcher()       = std::move(m_previousWatcher);
             if (Config::mgr())
                 CConfigValueBase::flushCaches();
-            EventLoop::mgr()    = std::move(m_previousEventLoop);
-            Core::compositor()          = std::move(m_previousCompositor);
+            EventLoop::mgr()       = std::move(m_previousEventLoop);
+            Core::compositor()     = std::move(m_previousCompositor);
             Desktop::windowState() = std::move(m_previousWindows);
             Event::bus()           = std::move(m_previousEventBus);
         }
@@ -292,8 +292,8 @@ namespace {
 
       private:
         bool                                 m_installedGlobals = false;
-        UP<Core::CCompositor>                      m_previousCompositor;
-        UP<EventLoop::CEventLoopManager>                m_previousEventLoop;
+        UP<Core::CCompositor>                m_previousCompositor;
+        UP<EventLoop::CEventLoopManager>     m_previousEventLoop;
         UP<IHyprRenderer>                    m_previousRenderer;
         UP<Desktop::CWindowState>            m_previousWindows;
         UP<Event::CEventBus>                 m_previousEventBus;

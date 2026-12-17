@@ -55,14 +55,14 @@ namespace {
             m_previousXdgShell       = std::move(PROTO::xdgShell);
             m_installedGlobals       = true;
 
-            Event::bus()                 = makeUnique<Event::CEventBus>();
+            Event::bus()                      = makeUnique<Event::CEventBus>();
             Core::compositor()                = makeUnique<Core::CCompositor>(true);
             Core::compositor()->m_wlDisplay   = m_display.get();
             Core::compositor()->m_wlEventLoop = wl_display_get_event_loop(m_display.get());
-            EventLoop::mgr()          = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
-            PROTO::presentation          = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "xdg-states-test-presentation");
-            PROTO::compositor            = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "xdg-states-test-compositor");
-            PROTO::xdgShell              = makeUnique<CXDGShellProtocol>(&xdg_wm_base_interface, 6, "xdg-states-test-shell");
+            EventLoop::mgr()                  = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
+            PROTO::presentation               = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "xdg-states-test-presentation");
+            PROTO::compositor                 = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "xdg-states-test-compositor");
+            PROTO::xdgShell                   = makeUnique<CXDGShellProtocol>(&xdg_wm_base_interface, 6, "xdg-states-test-shell");
 
             m_wmBase             = makeShared<CXDGWMBase>(makeShared<CXdgWmBase>(m_client, 6, m_nextID++));
             m_wmBase->m_self     = m_wmBase;
@@ -85,8 +85,8 @@ namespace {
             PROTO::xdgShell     = std::move(m_previousXdgShell);
             PROTO::compositor   = std::move(m_previousCoreCompositor);
             PROTO::presentation = std::move(m_previousPresentation);
-            EventLoop::mgr() = std::move(m_previousEventLoop);
-            Core::compositor()       = std::move(m_previousCompositor);
+            EventLoop::mgr()    = std::move(m_previousEventLoop);
+            Core::compositor()  = std::move(m_previousCompositor);
             Event::bus()        = std::move(m_previousEventBus);
         }
 
@@ -160,13 +160,13 @@ namespace {
         SP<CXDGToplevelResource>                                   m_toplevel;
 
       private:
-        bool                      m_installedGlobals = false;
-        UP<Core::CCompositor>           m_previousCompositor;
-        UP<EventLoop::CEventLoopManager>     m_previousEventLoop;
-        UP<Event::CEventBus>      m_previousEventBus;
-        UP<CPresentationProtocol> m_previousPresentation;
-        UP<CWLCompositorProtocol> m_previousCoreCompositor;
-        UP<CXDGShellProtocol>     m_previousXdgShell;
+        bool                             m_installedGlobals = false;
+        UP<Core::CCompositor>            m_previousCompositor;
+        UP<EventLoop::CEventLoopManager> m_previousEventLoop;
+        UP<Event::CEventBus>             m_previousEventBus;
+        UP<CPresentationProtocol>        m_previousPresentation;
+        UP<CWLCompositorProtocol>        m_previousCoreCompositor;
+        UP<CXDGShellProtocol>            m_previousXdgShell;
     };
 }
 

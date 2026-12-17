@@ -34,18 +34,18 @@ namespace Input {
             std::optional<float>                     previewAlpha;
         };
 
-        SParticipant&             acquire(PHLWORKSPACE workspace);
-        void                      setPreviewOffset(PHLWORKSPACE workspace, const Hyprutils::Math::Vector2D& offset);
-        void                      setPreviewAlpha(PHLWORKSPACE workspace, float alpha);
-        void                      restore(const SParticipant& participant);
-        void                      release(PHLWORKSPACE workspace);
-        void                      releaseOtherParticipants(PHLWORKSPACE workspace);
-        void                      finishParticipants(PHLWORKSPACE animatedNeighbor = nullptr);
-        void                      restoreLayers();
-        void                      reset();
-        void                      resetListeners();
-        bool                      validOrigin() const;
-        bool                      endSegment();
+        SParticipant& acquire(PHLWORKSPACE workspace);
+        void          setPreviewOffset(PHLWORKSPACE workspace, const Hyprutils::Math::Vector2D& offset);
+        void          setPreviewAlpha(PHLWORKSPACE workspace, float alpha);
+        void          restore(const SParticipant& participant);
+        void          release(PHLWORKSPACE workspace);
+        void          releaseOtherParticipants(PHLWORKSPACE workspace);
+        void          finishParticipants(PHLWORKSPACE animatedNeighbor = nullptr);
+        void          restoreLayers();
+        void          reset();
+        void          resetListeners();
+        bool          validOrigin() const;
+        bool          endSegment();
 
         struct SVelocitySample {
             std::chrono::steady_clock::time_point time;

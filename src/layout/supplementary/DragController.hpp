@@ -59,29 +59,29 @@ namespace Layout::Supplementary {
         void clearResizeGate();
         friend class ::CMonitorWindowTransactionTest;
 
-        WP<ITarget>                        m_target;
+        WP<ITarget>                          m_target;
 
-        eMouseBindMode                     m_dragMode             = MBIND_INVALID;
-        bool                               m_wasDraggingWindow    = false;
-        bool                               m_dragThresholdReached = false;
-        bool                               m_draggingTiled        = false;
-        bool                               m_exclusiveDeviceGrab  = false;
-        bool                               m_splitResizeActive    = false;
+        eMouseBindMode                       m_dragMode             = MBIND_INVALID;
+        bool                                 m_wasDraggingWindow    = false;
+        bool                                 m_dragThresholdReached = false;
+        bool                                 m_draggingTiled        = false;
+        bool                                 m_exclusiveDeviceGrab  = false;
+        bool                                 m_splitResizeActive    = false;
 
-        int                                m_mouseMoveEventCount = 0;
-        Vector2D                           m_dragHotspot;
-        Vector2D                           m_beginDragXY;
-        Vector2D                           m_beginDragUntransformedXY;
-        Vector2D                           m_lastDragXY;
-        Vector2D                           m_beginDragPositionXY;
-        Vector2D                           m_beginDragSizeXY;
-        Vector2D                           m_draggingWindowOriginalFloatSize;
-        Layout::eRectCorner                m_grabbedCorner = sc<Layout::eRectCorner>(0) /* CORNER_NONE */;
-        std::optional<Layout::eRectCorner> m_forcedGrabbedCorner;
+        int                                  m_mouseMoveEventCount = 0;
+        Vector2D                             m_dragHotspot;
+        Vector2D                             m_beginDragXY;
+        Vector2D                             m_beginDragUntransformedXY;
+        Vector2D                             m_lastDragXY;
+        Vector2D                             m_beginDragPositionXY;
+        Vector2D                             m_beginDragSizeXY;
+        Vector2D                             m_draggingWindowOriginalFloatSize;
+        Layout::eRectCorner                  m_grabbedCorner = sc<Layout::eRectCorner>(0) /* CORNER_NONE */;
+        std::optional<Layout::eRectCorner>   m_forcedGrabbedCorner;
 
-        std::optional<Vector2D>            m_pendingResizePos;
-        std::optional<Time::steady_tp>     m_lastResizeTime;
-        std::optional<Time::steady_tp>     m_lastGeomEvent;
+        std::optional<Vector2D>              m_pendingResizePos;
+        std::optional<Time::steady_tp>       m_lastResizeTime;
+        std::optional<Time::steady_tp>       m_lastGeomEvent;
         UP<EventLoop::SEventLoopDoLaterLock> m_resizeReplayLock;
         SP<EventLoop::CEventLoopTimer>       m_resizeTimeoutTimer;
     };
