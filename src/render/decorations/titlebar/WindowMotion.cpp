@@ -11,8 +11,10 @@
 #include "../../../desktop/view/window/WindowPresentation.hpp"
 #include "../../../event/EventBus.hpp"
 #include "../../../output/Monitor.hpp"
+#include "../../../protocols/core/Compositor.hpp"
 #include "../../Renderer.hpp"
 
+#include <algorithm>
 #include <unordered_map>
 #include <vector>
 
@@ -22,6 +24,63 @@ namespace {
     std::vector<CHyprSignalListener>             g_listeners;
     std::unordered_map<PHLWINDOWREF, UP<CGenie>> g_effects;
     std::vector<UP<CGenie>>                      g_closing;
+
+    // Cache the last 2 minimized snapshots so restore skips makeSnapshotFB() when unchanged.
+    struct SMinimizedSnapshotEntry {
+        PHLWINDOWREF             window;
+        PHLMONITORREF            monitor;
+        CBox                     windowBox;
+        uint64_t                 commitSerial = 0;
+        SP<Render::IFramebuffer> snapshot;
+    };
+    std::vector<SMinimizedSnapshotEntry> g_minimizedCache;
+
+    uint64_t                             surfaceCommitSerial(const PHLWINDOW& window) {
+        if (!window || !window->wlSurface() || !window->wlSurface()->resource())
+            return 0;
+        return window->wlSurface()->resource()->commitSerial();
+    }
+
+    void dropMinimizedSnapshot(const PHLWINDOW& window) {
+        std::erase_if(g_minimizedCache, [&](const auto& e) { return e.window.expired() || e.window.lock() == window; });
+    }
+
+    void cacheMinimizedSnapshot(const PHLWINDOW& window, const SP<Render::IFramebuffer>& snapshot) {
+        if (!window || !snapshot || !snapshot->isAllocated())
+            return;
+        dropMinimizedSnapshot(window);
+        while (g_minimizedCache.size() >= 2)
+            g_minimizedCache.erase(g_minimizedCache.begin());
+        g_minimizedCache.push_back(SMinimizedSnapshotEntry{
+            .window       = window,
+            .monitor      = window->m_monitor,
+            .windowBox    = window->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT),
+            .commitSerial = surfaceCommitSerial(window),
+            .snapshot     = snapshot,
+        });
+    }
+
+    SP<Render::IFramebuffer> takeCachedRestoreSnapshot(const PHLWINDOW& window) {
+        if (!window)
+            return nullptr;
+        SP<Render::IFramebuffer> hit;
+        const auto               curBox    = window->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+        const uint64_t           curSerial = surfaceCommitSerial(window);
+        for (auto it = g_minimizedCache.begin(); it != g_minimizedCache.end();) {
+            if (it->window.expired()) {
+                it = g_minimizedCache.erase(it);
+                continue;
+            }
+            if (it->window.lock() == window) {
+                if (it->monitor == window->m_monitor && it->windowBox == curBox && it->commitSerial == curSerial && it->snapshot && it->snapshot->isAllocated())
+                    hit = it->snapshot;
+                it = g_minimizedCache.erase(it);
+                break;
+            }
+            ++it;
+        }
+        return hit;
+    }
 
     struct SOpening {
         PHLWINDOWREF    window;
@@ -69,9 +128,11 @@ namespace {
                 LOG(Log::DEBUG, "[titlebar] genie fallback (minimize): the core offered no snapshot");
                 return;
             }
+            cacheMinimizedSnapshot(window, snapshot);
         } else {
             window->finishAnimation();
             resetWorkspaceFade(window);
+            snapshot = takeCachedRestoreSnapshot(window);
         }
         if (auto effect = CGenie::capture(window, localTarget(window), minimizing ? 0.F : 1.F, snapshot)) {
             window->takeOverMinimizeVisual();
@@ -118,6 +179,7 @@ namespace {
         if (!window)
             return;
         g_opening.erase(window);
+        dropMinimizedSnapshot(window);
         const auto TARGET = DockTargets::find(window, true);
         UP<CGenie> effect;
         if (const auto IT = g_effects.find(window); IT != g_effects.end()) {
@@ -153,20 +215,17 @@ namespace {
             launch(W, OPEN.target);
             return true;
         });
+        std::erase_if(g_minimizedCache, [](const auto& e) { return e.window.expired(); });
         std::erase_if(g_effects, [ENABLED](const auto& entry) { return entry.first.expired() || !ENABLED || !entry.second->valid() || entry.second->finished(); });
         std::erase_if(g_closing, [ENABLED](const auto& effect) { return !ENABLED || !effect->valid() || effect->finished(); });
-        bool activeOnMonitor = false;
-        auto markActive      = [&](const auto& effect) {
-            if (effect->monitor() == monitor) {
+        auto resetSolitary = [&](const auto& effect) {
+            if (effect->monitor() == monitor)
                 monitor->m_solitaryClient.reset();
-                activeOnMonitor = true;
-            }
         };
         for (const auto& [_, effect] : g_effects)
-            markActive(effect);
+            resetSolitary(effect);
         for (const auto& effect : g_closing)
-            markActive(effect);
-        CGenie::tickIdle(monitor, activeOnMonitor);
+            resetSolitary(effect);
     }
 
     void paint(const Event::SRenderStageEvent& event) {
@@ -201,13 +260,13 @@ CWindowMotion::CWindowMotion() {
         std::erase_if(g_opening, [&](const auto& entry) { return entry.first.expired() || entry.second.monitor.lock() == m; });
         std::erase_if(g_effects, [&](const auto& entry) { return entry.first.expired() || entry.second->monitor() == m; });
         std::erase_if(g_closing, [&](const auto& effect) { return effect->monitor() == m; });
-        CGenie::releaseMonitor(m);
+        std::erase_if(g_minimizedCache, [&](const auto& e) { return e.window.expired() || e.monitor.lock() == m; });
     }));
     g_listeners.emplace_back(events.config.reloaded.listen([] {
         g_opening.clear();
         g_effects.clear();
         g_closing.clear();
-        CGenie::releaseIdle();
+        g_minimizedCache.clear();
     }));
 }
 
@@ -216,6 +275,7 @@ CWindowMotion::~CWindowMotion() {
     g_opening.clear();
     g_effects.clear();
     g_closing.clear();
+    g_minimizedCache.clear();
     DockTargets::clear();
     CGenie::clearPass();
 }

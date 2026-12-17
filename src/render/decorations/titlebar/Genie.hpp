@@ -26,9 +26,6 @@ namespace TitleBarDecor {
         PHLMONITOR  monitor() const;
         void        damage();
 
-        static void tickIdle(PHLMONITOR monitor, bool active);
-        static void releaseIdle();
-        static void releaseMonitor(PHLMONITOR monitor);
         static void clearPass();
 
       private:
@@ -39,7 +36,7 @@ namespace TitleBarDecor {
         PHLMONITORREF            m_monitor;
         PHLWORKSPACEREF          m_workspace;
         CBox                     m_source, m_frame, m_target, m_windowBox, m_lastDamaged;
-        SP<Render::IFramebuffer> m_snapshot, m_blur;
+        SP<Render::IFramebuffer> m_snapshot;
         SP<Style::Config>        m_config;
         PHLANIMVAR<float>        m_progress;
         float                    m_from    = 0.F;

@@ -8,27 +8,16 @@
 #include "../../../output/Monitor.hpp"
 #include "../../OpenGL.hpp"
 #include "../../Renderer.hpp"
-#include "../../pass/ClearPassElement.hpp"
 
 #include <hyprutils/animation/BezierCurve.hpp>
 
 #include <algorithm>
 #include <cmath>
-#include <unordered_map>
 
 using namespace TitleBarDecor;
 
 namespace {
-    constexpr uint32_t GENIE_BLUR_IDLE_RELEASE_FRAMES = 300;
-
-    // Pooled per monitor to avoid reallocating or thrashing FP16 framebuffers across monitors.
-    struct SGenieBlurPoolEntry {
-        SP<Render::IFramebuffer> fb;
-        uint32_t                 idleFrames = 0;
-    };
-    std::unordered_map<PHLMONITORREF, SGenieBlurPoolEntry> g_blurFBs;
-
-    double                                                 smoothstep(double from, double to, double value) {
+    double smoothstep(double from, double to, double value) {
         const double t = std::clamp((value - from) / (to - from), 0.0, 1.0);
         return t * t * (3 - 2 * t);
     }
@@ -60,16 +49,6 @@ namespace {
         return {MIN_X, MIN_Y, MAX_X - MIN_X, MAX_Y - MIN_Y};
     }
 
-    CBox unionBox(const CBox& a, const CBox& b) {
-        if (a.empty())
-            return b;
-        if (b.empty())
-            return a;
-        const double MIN_X = std::min(a.x, b.x), MIN_Y = std::min(a.y, b.y);
-        const double MAX_X = std::max(a.x + a.w, b.x + b.w), MAX_Y = std::max(a.y + a.h, b.y + b.h);
-        return {MIN_X, MIN_Y, MAX_X - MIN_X, MAX_Y - MIN_Y};
-    }
-
     double maxCornerTravelPx(const CBox& source, const CBox& frame, const CBox& target, double a, double b, double scale) {
         double best = 0;
         for (double u : {0.0, 1.0}) {
@@ -81,29 +60,8 @@ namespace {
         return best;
     }
 
-    SP<Render::IFramebuffer> acquireBlurFB(const PHLMONITOR& monitor, const SP<Render::IFramebuffer>& snapshot) {
-        if (!monitor || Style::minimizeExposure() <= 0 || !g_pHyprRenderer->fp16Supported())
-            return nullptr;
-        std::erase_if(g_blurFBs, [](const auto& kv) { return kv.first.expired(); });
-        // Half-resolution accumulation gives 4x more motion-blur samples at the same memory bandwidth.
-        const Vector2D SIZE{std::max(1.0, std::floor(snapshot->m_size.x * 0.5)), std::max(1.0, std::floor(snapshot->m_size.y * 0.5))};
-        auto&          entry = g_blurFBs[monitor];
-        entry.idleFrames     = 0;
-        auto& fb             = entry.fb;
-        if (!fb)
-            fb = g_pHyprRenderer->createFB("Genie motion exposure");
-        if (!fb->isAllocated() || fb->m_size != SIZE || fb->m_drmFormat != DRM_FORMAT_ABGR16161616F) {
-            if (!fb->alloc(sc<int>(SIZE.x), sc<int>(SIZE.y), DRM_FORMAT_ABGR16161616F)) {
-                g_blurFBs.erase(monitor);
-                return nullptr;
-            }
-        }
-        fb->setImageDescription(snapshot->imageDescription());
-        return fb;
-    }
-
     void appendMesh(std::vector<SMeshRenderVertex>& out, const CBox& source, const CBox& frame, const CBox& target, const Vector2D& output, double progress) {
-        constexpr int STRIPS = 32;
+        constexpr int STRIPS = 20;
         const double  NECK   = smoothstep(0, 0.4, progress);
         const double  FALL   = smoothstep(0.35, 1, progress);
         const double  END    = target.y + target.h / 2;
@@ -127,15 +85,13 @@ namespace {
 
     class CGeniePass : public IPassElement {
       public:
-        CGeniePass(SP<Render::IFramebuffer> snapshot, SP<Render::IFramebuffer> blur, const CBox& source, const CBox& frame, const CBox& target, const Vector2D& output,
-                   const std::vector<float>& poses, bool privateContent) : m_snapshot(snapshot), m_blur(blur), m_poseCount(poses.size()), m_private(privateContent) {
-            constexpr size_t VERTS_PER_POSE = 32 * 6;
-            m_vertices.reserve(poses.size() * VERTS_PER_POSE);
-            for (float pose : poses) {
-                appendMesh(m_vertices, source, frame, target, output, pose);
-                m_bounds = unionBox(m_bounds, poseBounds(source, frame, target, pose));
-            }
-            m_bounds = m_bounds.intersection({0, 0, output.x, output.y});
+        CGeniePass(SP<Render::IFramebuffer> snapshot, const CBox& source, const CBox& frame, const CBox& target, const Vector2D& output, float progress,
+                   const Render::GL::CHyprOpenGLImpl::STextureRenderData::SGenieBlurData& genieBlur, bool privateContent) :
+            m_snapshot(snapshot), m_genieBlur(genieBlur), m_private(privateContent) {
+            constexpr size_t VERTS = 20 * 6;
+            m_vertices.reserve(VERTS);
+            appendMesh(m_vertices, source, frame, target, output, progress);
+            m_bounds = poseBounds(source, frame, target, progress).intersection({0, 0, output.x, output.y});
         }
 
         std::vector<UP<IPassElement>> draw(Render::CRenderContext& ctx) override {
@@ -150,39 +106,7 @@ namespace {
             if (compositeDamage.empty())
                 return {};
 
-            if (m_blur && m_poseCount > 1) {
-                CBox blurBox = compositeDamage.getExtents();
-                if (ctx.m_data.transformDamage) {
-                    const auto TR = Math::wlTransformToHyprutils(Math::invertTransform(MONITOR->m_transform));
-                    blurBox.transform(TR, MONITOR->m_transformedSize.x, MONITOR->m_transformedSize.y);
-                }
-                const Vector2D SCALE{m_blur->m_size.x / std::max(1.0, m_snapshot->m_size.x), m_blur->m_size.y / std::max(1.0, m_snapshot->m_size.y)};
-                blurBox = CBox{blurBox.x * SCALE.x, blurBox.y * SCALE.y, blurBox.w * SCALE.x, blurBox.h * SCALE.y}.expand(2).round().intersection(
-                    {0, 0, m_blur->m_size.x, m_blur->m_size.y});
-                if (blurBox.empty())
-                    return {};
-                CRegion blurDamage{blurBox};
-                {
-                    auto state                 = ctx.saveDrawState();
-                    auto framebuffer           = g_pHyprRenderer->bindTempFB(ctx, m_blur);
-                    ctx.m_data.renderModif     = {};
-                    ctx.m_data.clipBox         = {};
-                    ctx.m_data.transformDamage = false;
-                    ctx.m_data.damage          = blurDamage;
-                    g_pHyprRenderer->draw(ctx, CClearPassElement::SClearData{CHyprColor{0, 0, 0, 0}}, blurDamage);
-                    const bool                BLEND = GL->blendEnabled();
-                    const Render::CScopeGuard restoreBlend([GL, BLEND] {
-                        GL->blendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-                        GL->blend(BLEND);
-                    });
-                    GL->blend(true);
-                    GL->blendFunc(GL_ONE, GL_ONE);
-                    GL->renderTextureMesh(ctx, m_snapshot->getTexture(), BOX, m_vertices, {.damage = &blurDamage, .a = 1.F / sc<float>(m_poseCount), .allowDim = false});
-                }
-                GL->renderTexture(ctx, m_blur->getTexture(), BOX, {.damage = &compositeDamage, .allowDim = false});
-            } else {
-                GL->renderTextureMesh(ctx, m_snapshot->getTexture(), BOX, m_vertices, {.damage = &compositeDamage, .allowDim = false});
-            }
+            GL->renderTextureMesh(ctx, m_snapshot->getTexture(), BOX, m_vertices, {.damage = &compositeDamage, .allowDim = false, .genieBlur = m_genieBlur});
             return {};
         }
 
@@ -203,11 +127,11 @@ namespace {
         }
 
       private:
-        SP<Render::IFramebuffer>       m_snapshot, m_blur;
-        CBox                           m_bounds;
-        std::vector<SMeshRenderVertex> m_vertices;
-        size_t                         m_poseCount;
-        bool                           m_private;
+        SP<Render::IFramebuffer>                                        m_snapshot;
+        CBox                                                            m_bounds;
+        std::vector<SMeshRenderVertex>                                  m_vertices;
+        Render::GL::CHyprOpenGLImpl::STextureRenderData::SGenieBlurData m_genieBlur;
+        bool                                                            m_private;
     };
 }
 
@@ -238,7 +162,6 @@ UP<CGenie> CGenie::capture(PHLWINDOW window, const CBox& target, float from, SP<
             effect->m_source.h, effect->m_frame.w, effect->m_frame.h);
         return nullptr;
     }
-    effect->m_blur = acquireBlurFB(MONITOR, SNAPSHOT);
     return effect;
 }
 
@@ -279,10 +202,11 @@ void CGenie::paint(Render::CRenderContext& ctx) const {
     const auto MONITOR = monitor();
     if (!MONITOR)
         return;
-    const auto         W       = m_window.lock();
-    const float        CURRENT = m_progress->value();
-    std::vector<float> poses{CURRENT};
-    if (m_blur && m_config && Style::minimizeExposure() > 0) {
+    const auto                                                      W       = m_window.lock();
+    const float                                                     CURRENT = m_progress->value();
+
+    Render::GL::CHyprOpenGLImpl::STextureRenderData::SGenieBlurData genieBlur;
+    if (m_config && Style::minimizeExposure() > 0 && MONITOR->m_size.x > 0.0 && MONITOR->m_size.y > 0.0) {
         const auto  CURVE   = Animation::mgr()->getBezier(m_progress->getBezierName());
         const float PHASE   = m_progress->getPercent();
         const float SHUTTER = sc<float>(Style::minimizeExposure()) / (m_config->internalSpeed * 100.F);
@@ -294,24 +218,30 @@ void CGenie::paint(Render::CRenderContext& ctx) const {
         };
         const float  EARLIEST = sampleAt(PHASE - SHUTTER);
         const double TRAIL_PX = maxCornerTravelPx(m_source, m_frame, m_target, CURRENT, EARLIEST, MONITOR->m_scale);
-        if (TRAIL_PX >= 1.5) {
-            const CBox       BOUNDS         = unionBox(poseBounds(m_source, m_frame, m_target, CURRENT), poseBounds(m_source, m_frame, m_target, EARLIEST))
-                                                  .intersection({0, 0, MONITOR->m_size.x, MONITOR->m_size.y});
-            const double     HALF_AREA_PX   = BOUNDS.w * BOUNDS.h * MONITOR->m_scale * MONITOR->m_scale * 0.25;
-            constexpr double PIXEL_BUDGET   = 8'000'000.0;
-            const int        VEL_SAMPLES    = std::clamp(sc<int>(std::ceil(TRAIL_PX / 8.0)) + 1, 2, 12);
-            const int        BUDGET_SAMPLES = std::clamp(sc<int>(PIXEL_BUDGET / std::max(HALF_AREA_PX, 1.0)), 6, 12);
-            const int        SAMPLES        = std::min(VEL_SAMPLES, BUDGET_SAMPLES);
-            for (int i = 1; i < SAMPLES; ++i) {
-                const float POSE = sampleAt(PHASE - SHUTTER * sc<float>(i) / sc<float>(SAMPLES - 1));
-                if (std::abs(POSE - poses.back()) > 1e-4F)
-                    poses.push_back(POSE);
-            }
+        if (TRAIL_PX >= 2.0) {
+            const Vector2D OUT    = MONITOR->m_size;
+            const auto     topCur = deformPoint(m_source, m_frame, m_target, CURRENT, 0.5, 0.0);
+            const auto     botCur = deformPoint(m_source, m_frame, m_target, CURRENT, 0.5, 1.0);
+            const auto     topEar = deformPoint(m_source, m_frame, m_target, EARLIEST, 0.5, 0.0);
+            const auto     botEar = deformPoint(m_source, m_frame, m_target, EARLIEST, 0.5, 1.0);
+
+            const double   curH   = std::max(1.0, std::abs(botCur.y - topCur.y));
+            const double   scaleY = m_source.h / curH;
+            const double   maxY   = 44.0 / OUT.y;
+            const double   maxX   = 32.0 / OUT.x;
+            const double   velTop = std::clamp((topCur.y - topEar.y) * scaleY / OUT.y, -maxY, maxY);
+            const double   velBot = std::clamp((botCur.y - botEar.y) * scaleY / OUT.y, -maxY, maxY);
+            const double   velX   = std::clamp((botCur.x - botEar.x) / OUT.x, -maxX, maxX);
+
+            genieBlur.enabled = true;
+            genieBlur.uvRect  = {m_source.x / OUT.x, m_source.y / OUT.y, m_source.w / OUT.x, m_source.h / OUT.y};
+            genieBlur.velY    = {velTop, velBot};
+            genieBlur.velX    = sc<float>(velX);
         }
     }
-    Render::IHyprRenderer::addPassElement(
-        ctx,
-        makeUnique<CGeniePass>(m_snapshot, m_blur, m_source, m_frame, m_target, MONITOR->m_size, poses, m_private || (W && W->m_ruleApplicator->noScreenShare().valueOrDefault())));
+    Render::IHyprRenderer::addPassElement(ctx,
+                                          makeUnique<CGeniePass>(m_snapshot, m_source, m_frame, m_target, MONITOR->m_size, CURRENT, genieBlur,
+                                                                 m_private || (W && W->m_ruleApplicator->noScreenShare().valueOrDefault())));
 }
 
 CBox CGenie::currentBounds() const {
@@ -319,17 +249,7 @@ CBox CGenie::currentBounds() const {
     if (!MONITOR || !m_progress)
         return {};
     const float CURRENT = m_progress->value();
-    CBox        bounds  = poseBounds(m_source, m_frame, m_target, CURRENT);
-    if (m_blur && m_config && Style::minimizeExposure() > 0) {
-        const auto  CURVE    = Animation::mgr()->getBezier(m_progress->getBezierName());
-        const float PHASE    = m_progress->getPercent();
-        const float SHUTTER  = sc<float>(Style::minimizeExposure()) / (m_config->internalSpeed * 100.F);
-        const float T        = std::clamp(PHASE - SHUTTER, 0.F, 1.F);
-        const float VALUE    = std::lerp(m_from, m_progress->goal(), CURVE ? CURVE->getYForPoint(T) : T);
-        const float EARLIEST = std::clamp(VALUE, std::min(m_from, CURRENT), std::max(m_from, CURRENT));
-        bounds               = unionBox(bounds, poseBounds(m_source, m_frame, m_target, EARLIEST));
-    }
-    return bounds.intersection({0, 0, MONITOR->m_size.x, MONITOR->m_size.y});
+    return poseBounds(m_source, m_frame, m_target, CURRENT).intersection({0, 0, MONITOR->m_size.x, MONITOR->m_size.y});
 }
 
 bool CGenie::finished() const {
@@ -371,44 +291,7 @@ void CGenie::damage() {
     m_lastDamaged = CUR;
 }
 
-void CGenie::tickIdle(PHLMONITOR monitor, bool active) {
-    std::erase_if(g_blurFBs, [](const auto& kv) { return kv.first.expired(); });
-    if (!monitor)
-        return;
-    const auto it = g_blurFBs.find(monitor);
-    if (it == g_blurFBs.end())
-        return;
-    if (active) {
-        it->second.idleFrames = 0;
-        return;
-    }
-    if (!Style::motionEnabled() || Style::minimizeExposure() <= 0 || ++it->second.idleFrames >= GENIE_BLUR_IDLE_RELEASE_FRAMES) {
-        if (it->second.fb)
-            it->second.fb->release();
-        g_blurFBs.erase(it);
-    }
-}
-
-void CGenie::releaseIdle() {
-    for (auto& [_, entry] : g_blurFBs)
-        if (entry.fb)
-            entry.fb->release();
-    g_blurFBs.clear();
-}
-
-void CGenie::releaseMonitor(PHLMONITOR monitor) {
-    if (monitor) {
-        if (const auto it = g_blurFBs.find(monitor); it != g_blurFBs.end()) {
-            if (it->second.fb)
-                it->second.fb->release();
-            g_blurFBs.erase(it);
-        }
-    }
-    std::erase_if(g_blurFBs, [](const auto& kv) { return kv.first.expired(); });
-}
-
 void CGenie::clearPass() {
-    releaseIdle();
     if (!g_pHyprRenderer)
         return;
     auto& ctx = g_pHyprRenderer->context();
