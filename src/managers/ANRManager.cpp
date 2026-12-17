@@ -18,7 +18,7 @@ using namespace Hyprutils::OS;
 static constexpr auto TIMER_TIMEOUT = std::chrono::milliseconds(1500);
 
 CANRManager::CANRManager() {
-    m_timer = makeShared<CEventLoopTimer>(TIMER_TIMEOUT, [this](SP<CEventLoopTimer> self, void* data) { onTick(); }, this);
+    m_timer = makeShared<CEventLoopTimer>(std::nullopt, [this](SP<CEventLoopTimer> self, void* data) { onTick(); }, this);
     g_pEventLoopManager->addTimer(m_timer);
 
     m_active = true;
@@ -47,6 +47,9 @@ CANRManager::CANRManager() {
                     std::erase(m_data, DATA);
             }),
         });
+
+        if (m_timer && !m_timer->armed())
+            m_timer->updateTimeout(TIMER_TIMEOUT);
     });
 
     static auto P1 = Event::bus()->m_events.window.close.listen([this](PHLWINDOW window) {
@@ -69,20 +72,27 @@ CANRManager::CANRManager() {
 
         if (DATA->windows.empty())
             std::erase(m_data, DATA);
+
+        if (m_data.empty() && m_timer)
+            m_timer->updateTimeout(std::nullopt);
     });
 
-    m_timer->updateTimeout(TIMER_TIMEOUT);
+    static auto P2 = Event::bus()->m_events.window.minimize.listen([](PHLWINDOW, bool minimized) {
+        if (!minimized && g_pANRManager && !g_pANRManager->m_data.empty() && g_pANRManager->m_timer && !g_pANRManager->m_timer->armed())
+            g_pANRManager->m_timer->updateTimeout(TIMER_TIMEOUT);
+    });
 }
 
 void CANRManager::onTick() {
     static auto PENABLEANR    = CConfigValue<Config::BOOL>("misc:enable_anr_dialog");
     static auto PANRTHRESHOLD = CConfigValue<Config::INTEGER>("misc:anr_missed_pings");
 
+    bool        anyActive = false;
     for (auto& data : m_data) {
         PHLWINDOW firstWindow;
         int       count = 0;
         for (const auto& w : Desktop::windowState()->windows()) {
-            if (!w->mapped())
+            if (!w->mapped() || w->isMinimized())
                 continue;
 
             if (!data->fitsWindow(w))
@@ -95,6 +105,8 @@ void CANRManager::onTick() {
 
         if (count == 0)
             continue;
+
+        anyActive = true;
 
         if (data->missedResponses >= *PANRTHRESHOLD) {
             if (!data->emittedUnresponsive) {
@@ -127,7 +139,8 @@ void CANRManager::onTick() {
         data->ping();
     }
 
-    m_timer->updateTimeout(TIMER_TIMEOUT);
+    if (m_timer)
+        m_timer->updateTimeout(anyActive ? std::optional<Time::steady_dur>{TIMER_TIMEOUT} : std::nullopt);
 }
 
 void CANRManager::onResponse(Desktop::View::SBackendClientID clientID) {

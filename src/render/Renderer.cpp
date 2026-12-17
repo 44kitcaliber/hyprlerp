@@ -106,9 +106,23 @@ extern "C" {
 #include <xf86drm.h>
 }
 
+static void scheduleCursorTicker(wl_event_source* ticker, bool hiddenOnTimeout) {
+    if (!ticker || !Config::mgr() || !g_pInputManager)
+        return;
+
+    static auto PCURSORTIMEOUT = CConfigValue<Config::FLOAT>("cursor:inactive_timeout");
+    if (*PCURSORTIMEOUT <= 0.F || hiddenOnTimeout) {
+        wl_event_source_timer_update(ticker, 0);
+        return;
+    }
+
+    const double remainingSec = *PCURSORTIMEOUT - g_pInputManager->m_lastCursorMovement.getSeconds();
+    const int    delayMs      = std::max(50, sc<int>(std::ceil(remainingSec * 1000.0)) + 10);
+    wl_event_source_timer_update(ticker, delayMs);
+}
+
 static int cursorTicker(void* data) {
     g_pHyprRenderer->ensureCursorRenderingMode();
-    wl_event_source_timer_update(g_pHyprRenderer->m_cursorTicker, 500);
     return 0;
 }
 
@@ -228,7 +242,12 @@ IHyprRenderer::IHyprRenderer() {
     });
 
     m_cursorTicker = wl_event_loop_add_timer(g_pCompositor->m_wlEventLoop, cursorTicker, nullptr);
-    wl_event_source_timer_update(m_cursorTicker, 500);
+    scheduleCursorTicker(m_cursorTicker, m_cursorHiddenConditions.hiddenOnTimeout);
+
+    static auto P5 = Event::bus()->m_events.config.reloaded.listen([]() {
+        if (g_pHyprRenderer)
+            g_pHyprRenderer->ensureCursorRenderingMode();
+    });
 
     m_renderUnfocusedTimer = makeShared<CEventLoopTimer>(
         std::nullopt,
@@ -3871,6 +3890,8 @@ void IHyprRenderer::ensureCursorRenderingMode() {
 
     if (*PCURSORTIMEOUT > 0)
         m_cursorHiddenConditions.hiddenOnTimeout = *PCURSORTIMEOUT < g_pInputManager->m_lastCursorMovement.getSeconds();
+
+    scheduleCursorTicker(m_cursorTicker, m_cursorHiddenConditions.hiddenOnTimeout);
 
     m_cursorHiddenByCondition =
         m_cursorHiddenConditions.hiddenOnTimeout || m_cursorHiddenConditions.hiddenOnTouch || m_cursorHiddenConditions.hiddenOnTablet || m_cursorHiddenConditions.hiddenOnKeyboard;
