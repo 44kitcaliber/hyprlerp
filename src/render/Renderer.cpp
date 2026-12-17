@@ -3574,6 +3574,77 @@ void IHyprRenderer::arrangeLayersForMonitor(const MONITORID& monitor) {
     g_layoutManager->invalidateMonitorGeometries(PMONITOR);
 }
 
+static void cullOccludedWindowDamage(const PHLWINDOW& owner, const PHLMONITOR& m, CRegion& pixelDamage) {
+    if (pixelDamage.empty() || !owner || !m || !owner->mapped() || (owner->m_state & WINDOW_STATE_PINNED))
+        return;
+    if (m->needsACopyFB() || m->needsUnmodifiedCopy() || m->m_activeSpecialWorkspace)
+        return;
+    if (g_pMissionControl && g_pMissionControl->shouldRender(m))
+        return;
+
+    const auto ws = owner->presentation().workspace();
+    if (!ws || ws != m->m_activeWorkspace || ws->m_renderOffset->isBeingAnimated())
+        return;
+
+    const bool  ownerFloating = owner->isFloating();
+    const bool  ownerWsFs     = isWorkspaceFullscreenWindow(owner);
+    const auto& windows       = Desktop::windowState()->windows();
+
+    bool        seenOwner = false;
+    for (const auto& above : windows) {
+        if (above == owner) {
+            seenOwner = true;
+            continue;
+        }
+        if (!above || !above->mapped() || above->isHidden())
+            continue;
+        if (above->presentation().workspace() != ws)
+            continue;
+
+        const bool aboveWsFs = isWorkspaceFullscreenWindow(above);
+        const bool isAbove =
+            (aboveWsFs && !ownerWsFs && !(ownerFloating && owner->shouldRenderOverFullscreen())) || (!aboveWsFs && above->isFloating() && (!ownerFloating || seenOwner));
+        if (!isAbove)
+            continue;
+
+        if (above->positionAnimation()->isBeingAnimated() || above->sizeAnimation()->isBeingAnimated() || above->sizeChangeAnimationActive() ||
+            above->effects().hasActiveTransformers())
+            continue;
+
+        auto& pres = above->presentation();
+        if (pres.alphaValue(WINDOW_ALPHA_FADE) < 1.F || pres.alphaValue(WINDOW_ALPHA_FULLSCREEN) < 1.F || pres.alphaValue(WINDOW_ALPHA_ACTIVE) < 1.F)
+            continue;
+        if (!pres.opaque() && !above->m_ruleApplicator->RGBX().valueOrDefault())
+            continue;
+
+        CBox aboveBox = above->getWindowMainSurfaceBox();
+        aboveBox.translate(-m->m_position).scale(m->m_scale).round();
+        if (aboveBox.empty())
+            continue;
+
+        CRegion    opaqueAbove{aboveBox};
+        const auto r = (pres.surfaceRounding() * m->m_scale).clamped(aboveBox.size());
+        if (r.isRounded()) {
+            const double x0 = aboveBox.x, y0 = aboveBox.y;
+            const double x1 = aboveBox.x + aboveBox.w, y1 = aboveBox.y + aboveBox.h;
+            const auto   cut = [&](float rad, double cx, double cy) {
+                if (rad <= 0.F)
+                    return;
+                const double pad = std::ceil(sc<double>(rad) + 1.0);
+                opaqueAbove.subtract(CBox{cx, cy, pad, pad});
+            };
+            cut(r.topLeft, x0, y0);
+            cut(r.topRight, x1 - std::ceil(sc<double>(r.topRight) + 1.0), y0);
+            cut(r.bottomRight, x1 - std::ceil(sc<double>(r.bottomRight) + 1.0), y1 - std::ceil(sc<double>(r.bottomRight) + 1.0));
+            cut(r.bottomLeft, x0, y1 - std::ceil(sc<double>(r.bottomLeft) + 1.0));
+        }
+
+        pixelDamage.subtract(opaqueAbove);
+        if (pixelDamage.empty())
+            return;
+    }
+}
+
 void IHyprRenderer::damageSurface(SP<CWLSurfaceResource> pSurface, double x, double y, double scale) {
     if (!pSurface)
         return; // wut?
@@ -3584,24 +3655,13 @@ void IHyprRenderer::damageSurface(SP<CWLSurfaceResource> pSurface, double x, dou
         return;
     }
 
-    const auto SURFACE_BOX = WLSURF->getSurfaceBoxGlobal();
-
-    // hack: schedule frame events
-    if (!pSurface->m_current.callbacks.empty() && SURFACE_BOX && !SURFACE_BOX->empty()) {
-        for (auto const& m : State::monitorState()->monitors()) {
-            if (!m->m_output)
-                continue;
-
-            if (SURFACE_BOX->overlaps(m->logicalBox()))
-                m->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_NEEDS_FRAME);
-        }
-    }
-
-    std::optional<CBox> computeBox = SURFACE_BOX;
+    const auto          SURFACE_BOX = WLSURF->getSurfaceBoxGlobal();
+    std::optional<CBox> computeBox  = SURFACE_BOX;
     std::optional<CBox> cropLocal;
     std::optional<CBox> clipGlobal;
-    const auto          VIEW   = WLSURF->view();
-    const auto          WINDOW = Desktop::View::CWindow::fromView(VIEW);
+    const auto          VIEW        = WLSURF->view();
+    const auto          WINDOW      = Desktop::View::CWindow::fromView(VIEW);
+    PHLWINDOW           ownerWindow = WINDOW;
 
     if (WINDOW && !WINDOW->backend().isX11() && pSurface == WINDOW->wlSurface()->resource()) {
         if (const auto CROP = WINDOW->clientGeometryCrop(); CROP.has_value()) {
@@ -3611,11 +3671,30 @@ void IHyprRenderer::damageSurface(SP<CWLSurfaceResource> pSurface, double x, dou
         } else if (WINDOW->backend().geometry().box.pos() != Vector2D{})
             computeBox = std::nullopt;
     } else if (const auto SUB = Desktop::View::CSubsurface::fromView(VIEW); SUB) {
-        if (const auto OWNER = SUB->windowOwner(); OWNER && OWNER->clientGeometryCrop().has_value())
-            clipGlobal = OWNER->getWindowMainSurfaceBox();
+        if (const auto OWNER = SUB->windowOwner(); OWNER) {
+            ownerWindow = OWNER;
+            if (OWNER->clientGeometryCrop().has_value())
+                clipGlobal = OWNER->getWindowMainSurfaceBox();
+        }
     } else if (const auto LAYER = Desktop::View::CLayerSurface::fromView(VIEW); LAYER && pSurface == LAYER->wlSurface()->resource()) {
         if (const auto CLIP = LAYER->commitDamageClipBox(); CLIP.has_value())
             clipGlobal = CLIP;
+    }
+
+    // hack: schedule frame events (skip if the entire window is occluded by opaque windows above)
+    if (!pSurface->m_current.callbacks.empty() && SURFACE_BOX && !SURFACE_BOX->empty()) {
+        const bool keepUnfocused = ownerWindow && ownerWindow->m_ruleApplicator->renderUnfocused().valueOrDefault();
+        for (auto const& m : State::monitorState()->monitors()) {
+            if (!m->m_output || !SURFACE_BOX->overlaps(m->logicalBox()))
+                continue;
+            if (ownerWindow && !keepUnfocused) {
+                CRegion surfPx{pixelBoxForLogical(SURFACE_BOX->copy().translate(-m->m_position), m->m_scale)};
+                cullOccludedWindowDamage(ownerWindow, m, surfPx);
+                if (surfPx.empty())
+                    continue;
+            }
+            m->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_NEEDS_FRAME);
+        }
     }
 
     CRegion damageBox = WLSURF->computeDamage(computeBox);
@@ -3653,6 +3732,8 @@ void IHyprRenderer::damageSurface(SP<CWLSurfaceResource> pSurface, double x, dou
         auto pixelDamage = surfaceDamageToPixels(damageBox, position - m->m_position, m->m_scale);
         if (clipGlobal.has_value())
             pixelDamage.intersect(pixelBoxForLogical(clipGlobal->copy().translate(-m->m_position), m->m_scale));
+        if (ownerWindow)
+            cullOccludedWindowDamage(ownerWindow, m, pixelDamage);
         if (!pixelDamage.empty())
             m->addDamage(pixelDamage);
     }

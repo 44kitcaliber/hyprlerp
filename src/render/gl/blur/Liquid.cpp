@@ -160,12 +160,13 @@ bool Render::GL::shouldReleaseLiquidScratch(uint32_t idleFrames, bool liquidEnab
 }
 
 void Render::GL::releaseLiquidScratchFBs(CHyprOpenGLImpl& impl) {
-    impl.m_liquidScratchFBs        = {};
+    impl.m_liquidScratchFBs = {};
+    impl.m_liquidFinalFBPool.clear();
     impl.m_liquidScratchIdleFrames = 0;
 }
 
 void Render::GL::tickLiquidScratchIdle(CHyprOpenGLImpl& impl) {
-    const bool hasScratch = std::ranges::any_of(impl.m_liquidScratchFBs, [](const auto& fb) { return fb && fb->isAllocated(); });
+    const bool hasScratch = std::ranges::any_of(impl.m_liquidScratchFBs, [](const auto& fb) { return fb && fb->isAllocated(); }) || !impl.m_liquidFinalFBPool.empty();
     if (!hasScratch) {
         impl.m_liquidScratchIdleFrames = 0;
         return;
@@ -309,8 +310,19 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
         usePartial = seedArea > 0.0 && seedArea < 0.70 * sc<double>(maskW) * sc<double>(maskH);
     }
 
-    if (!cache.finalFB)
-        cache.finalFB = g_pHyprRenderer->createFB("liquid-sdf");
+    if (!cache.finalFB) {
+        for (auto& pooled : impl.m_liquidFinalFBPool) {
+            if (pooled && pooled.strongRef() == 1 && pooled->isAllocated() && sc<int>(pooled->m_size.x) >= maskW && sc<int>(pooled->m_size.y) >= maskH &&
+                pooled->m_drmFormat == DRM_FORMAT_ABGR16161616F) {
+                cache.finalFB   = pooled;
+                cache.lastMaskW = 0;
+                cache.lastMaskH = 0;
+                break;
+            }
+        }
+        if (!cache.finalFB)
+            cache.finalFB = g_pHyprRenderer->createFB("liquid-sdf");
+    }
     if (!cache.finalFB) {
         cache.valid = false;
         return false;
@@ -325,6 +337,8 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
         cache.lastMaskW = 0;
         cache.lastMaskH = 0;
     }
+    if (impl.m_liquidFinalFBPool.size() < 4 && std::ranges::find(impl.m_liquidFinalFBPool, cache.finalFB) == impl.m_liquidFinalFBPool.end())
+        impl.m_liquidFinalFBPool.push_back(cache.finalFB);
 
     auto finalGLFB = dynamicPointerCast<CGLFramebuffer>(cache.finalFB);
     if (!finalGLFB) {

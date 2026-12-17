@@ -281,6 +281,7 @@ namespace Render::GL {
 
         std::map<PHLMONITORREF, SP<IFramebuffer>> m_monitorBGFBs;
         std::array<SP<GL::CGLFramebuffer>, 3>     m_liquidScratchFBs;
+        std::vector<SP<IFramebuffer>>             m_liquidFinalFBPool;
         uint32_t                                  m_liquidScratchIdleFrames = 0;
         GLuint                                    m_liquidLinearSampler     = 0;
 

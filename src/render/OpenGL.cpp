@@ -835,16 +835,30 @@ bool CHyprOpenGLImpl::begin(CRenderContext& ctx, PHLMONITOR pMonitor, const CReg
         applyScreenShader(*PSHADER);
     }
 
-    const auto workBuffer = g_pHyprRenderer->getWorkBuffer(ctx);
-    if (!workBuffer)
-        return false;
-    g_pHyprRenderer->bindFB(ctx, workBuffer);
-    ctx.m_gl.offloadedFramebuffer = true;
-    if (!ctx.m_data.damage.empty())
-        GLFB(ctx.m_data.currentFB)->clearAfterInvalidation();
+    ctx.m_data.outFB = fb ? fb : (ctx.m_currentRenderbuffer ? ctx.m_currentRenderbuffer->getFB() : nullptr);
 
-    ctx.m_data.mainFB = ctx.m_data.currentFB;
-    ctx.m_data.outFB  = fb ? fb : ctx.m_currentRenderbuffer->getFB();
+    const bool WANTS_FINAL_SHADER = !ctx.m_data.blockScreenShader && (m_finalScreenShader->program() >= 1 || g_pHyprRenderer->m_crashingInProgress);
+    const bool NEEDS_CM           = pMonitor->m_imageDescription->value() != pMonitor->workBufferImageDescription()->value();
+    const bool canDirectComposite = ctx.m_mode == RENDER_MODE_NORMAL && !fb && ctx.m_data.outFB && ctx.m_data.outFB->getTexture() && ctx.m_data.outFB->getTexture()->ok() &&
+        pMonitor->m_transform == WL_OUTPUT_TRANSFORM_NORMAL && ctx.m_data.outFB->m_size == pMonitor->m_transformedSize && ctx.m_data.mouseZoomFactor == 1.0F &&
+        !ctx.readOnlyEffects() && !WANTS_FINAL_SHADER && !NEEDS_CM && !pMonitor->needsUnmodifiedCopy() && !pMonitor->needsACopyFB();
+
+    if (canDirectComposite) {
+        ctx.m_data.outFB->setImageDescription(pMonitor->workBufferImageDescription());
+        g_pHyprRenderer->bindFB(ctx, ctx.m_data.outFB);
+        ctx.m_gl.offloadedFramebuffer = false;
+        ctx.m_data.mainFB             = ctx.m_data.outFB;
+    } else {
+        const auto workBuffer = g_pHyprRenderer->getWorkBuffer(ctx);
+        if (!workBuffer)
+            return false;
+        g_pHyprRenderer->bindFB(ctx, workBuffer);
+        ctx.m_gl.offloadedFramebuffer = true;
+        if (!ctx.m_data.damage.empty())
+            GLFB(ctx.m_data.currentFB)->clearAfterInvalidation();
+
+        ctx.m_data.mainFB = ctx.m_data.currentFB;
+    }
 
     if (ctx.readOnlyEffects()) {
         // Borrowed scratch must not write through an output's MRT attachment.
@@ -871,9 +885,10 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
     ctx.m_data.surface.reset();
     ctx.m_data.clipBox = {};
 
+    ctx.m_data.damage = ctx.m_data.finalDamage;
+
     // end the render, copy the data to the main framebuffer
-    if LIKELY (ctx.m_gl.offloadedFramebuffer) {
-        ctx.m_data.damage = ctx.m_data.finalDamage;
+    if (ctx.m_gl.offloadedFramebuffer) {
         if UNLIKELY (ctx.m_mode != RENDER_MODE_NORMAL) {
             const auto TARGET_SIZE = ctx.m_data.outFB->m_size;
             const auto TEXTURE     = ctx.m_data.currentFB->getTexture();
@@ -989,6 +1004,8 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
 
         ctx.m_data.useNearestNeighbor = false;
         ctx.m_gl.applyFinalShader     = false;
+    } else if (ctx.m_mode == RENDER_MODE_NORMAL && ctx.m_data.mouseZoomFactor == 1.0F) {
+        m_renderData.pMonitor->m_zoomController.m_resetCameraState = true;
     }
 
     // Release the targets before finding unused work buffers to invalidate.
