@@ -14,10 +14,11 @@ class CHyprlandInstance {
     CHyprlandInstance(CHyprlandInstance&)       = delete;
     CHyprlandInstance(CHyprlandInstance&&)      = delete;
 
-    bool run(bool safeMode = false, bool lockedCrash = false); // if returns false, restart.
+    bool run(bool safeMode = false, bool lockedCrash = false, int restartFd = -1); // if returns false, restart.
     void forceQuit();
 
-    bool m_hyprlandLocked = false;
+    bool m_hyprlandLocked   = false;
+    bool m_restartRequested = false;
 
   private:
     void                           runHyprlandThread(bool safeMode, bool lockedCrash);

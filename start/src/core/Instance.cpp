@@ -176,7 +176,7 @@ void CHyprlandInstance::dispatchHyprlandEvent() {
     }
 }
 
-bool CHyprlandInstance::run(bool safeMode, bool lockedCrash) {
+bool CHyprlandInstance::run(bool safeMode, bool lockedCrash, int restartFd) {
     int pipefds[2];
     if (pipe(pipefds) != 0) {
         g_logger->log(Hyprutils::CLI::LOG_ERR, "pipe() failed, exiting");
@@ -198,11 +198,12 @@ bool CHyprlandInstance::run(bool safeMode, bool lockedCrash) {
     m_wakeupRead.setFlags(m_wakeupRead.getFlags() | FD_CLOEXEC);
     m_wakeupWrite.setFlags(m_wakeupWrite.getFlags() | FD_CLOEXEC);
 
-    m_hyprlandLocked = lockedCrash;
+    m_hyprlandLocked   = lockedCrash;
+    m_restartRequested = false;
 
     runHyprlandThread(safeMode, lockedCrash);
 
-    pollfd pollfds[2] = {
+    pollfd pollfds[3] = {
         {
             .fd      = m_wakeupRead.get(),
             .events  = POLLIN,
@@ -213,14 +214,48 @@ bool CHyprlandInstance::run(bool safeMode, bool lockedCrash) {
             .events  = POLLIN,
             .revents = 0,
         },
+        {
+            .fd      = restartFd,
+            .events  = POLLIN,
+            .revents = 0,
+        },
     };
 
+    const nfds_t nfds           = restartFd >= 0 ? 3 : 2;
+    bool         restartPending = false;
+
     while (true) {
-        int ret = poll(pollfds, 2, -1);
+        int ret = poll(pollfds, nfds, restartPending ? 5000 : -1);
 
         if (ret < 0) {
+            if (errno == EINTR)
+                continue;
+
             g_logger->log(Hyprutils::CLI::LOG_ERR, "poll() failed, exiting");
             exit(1);
+        }
+
+        if (ret == 0 && restartPending) {
+            g_logger->log(Hyprutils::CLI::LOG_WARN, "Hyprland did not exit within 5s after SIGUSR1 restart request, sending SIGKILL");
+            if (m_hlPid > 0)
+                kill(m_hlPid, SIGKILL);
+            restartPending = false;
+            continue;
+        }
+
+        if (nfds == 3 && (pollfds[2].revents & POLLIN)) {
+            std::array<char, 64> drainBuf;
+            while (read(restartFd, drainBuf.data(), drainBuf.size()) > 0) {}
+
+            if (!m_restartRequested) {
+                g_logger->log(Hyprutils::CLI::LOG_DEBUG, "got SIGUSR1 restart request, terminating Hyprland cleanly");
+                m_restartRequested = true;
+                m_hyprlandExiting  = true;
+                restartPending     = true;
+                if (m_hlPid > 0)
+                    kill(m_hlPid, SIGTERM);
+            }
+            continue;
         }
 
         if (pollfds[1].revents & POLLIN) {
@@ -228,6 +263,9 @@ bool CHyprlandInstance::run(bool safeMode, bool lockedCrash) {
             dispatchHyprlandEvent();
             continue;
         }
+
+        if (pollfds[1].revents & (POLLHUP | POLLERR | POLLNVAL))
+            pollfds[1].fd = -1;
 
         if (pollfds[0].revents & POLLIN) {
             g_logger->log(Hyprutils::CLI::LOG_DEBUG, "hyprland exit, breaking poll, checking state");
