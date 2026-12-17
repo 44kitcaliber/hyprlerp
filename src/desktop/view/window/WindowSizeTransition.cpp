@@ -8,8 +8,8 @@
 #include "../../../config/ConfigValue.hpp"
 #include "../../../config/shared/animation/AnimationTree.hpp"
 #include "../../../layout/LayoutManager.hpp"
-#include "../../../managers/eventLoop/EventLoopManager.hpp"
-#include "../../../managers/eventLoop/EventLoopTimer.hpp"
+#include "../../../eventLoop/EventLoopManager.hpp"
+#include "../../../eventLoop/EventLoopTimer.hpp"
 #include "../../../render/Framebuffer.hpp"
 #include "../../../render/Renderer.hpp"
 
@@ -30,10 +30,10 @@ bool CWindow::canAnimateSizeChange() const {
     if (Config::animationTree()->getAnimationPropertyConfig("windowsMove")->pValues->internalEnabled <= 0 || !m_realPosition->enabled() || !m_realSize->enabled())
         return false;
 
-    if (m_ruleApplicator->noAnim().valueOrDefault() || !g_pHyprRenderer->shouldRenderWindow(m_self.lock()))
+    if (m_ruleApplicator->noAnim().valueOrDefault() || !Render::renderer()->shouldRenderWindow(m_self.lock()))
         return false;
 
-    const auto DRAGTARGET = g_layoutManager->dragController()->target();
+    const auto DRAGTARGET = Layout::mgr()->dragController()->target();
     return !DRAGTARGET || DRAGTARGET->window() != m_self.lock();
 }
 
@@ -45,7 +45,7 @@ std::optional<CWindow::SSizeChangeSnapshot> CWindow::captureSizeChangeSnapshot()
     if (OLD_BOX.w < 1 || OLD_BOX.h < 1)
         return std::nullopt;
 
-    auto snapshot = g_pHyprRenderer->makeSnapshotFB(m_self.lock());
+    auto snapshot = Render::renderer()->makeSnapshotFB(m_self.lock());
     if (!snapshot)
         return std::nullopt;
 
@@ -85,14 +85,14 @@ void CWindow::beginSizeChangeTransition(SSizeChangeSnapshot capture) {
         m_realSize->disconnectFromActive();
 
         cancelSizeChangeTimer();
-        m_sizeChangeTimer = makeShared<CEventLoopTimer>(
+        m_sizeChangeTimer = makeShared<EventLoop::CEventLoopTimer>(
             std::chrono::milliseconds(250),
-            [this, self = m_self](SP<CEventLoopTimer>, void*) {
+            [this, self = m_self](SP<EventLoop::CEventLoopTimer>, void*) {
                 if (self && m_sizeChangePending)
                     startSizeChangeCrossFade();
             },
             nullptr);
-        g_pEventLoopManager->addTimer(m_sizeChangeTimer);
+        EventLoop::mgr()->addTimer(m_sizeChangeTimer);
         return;
     }
 
@@ -111,7 +111,7 @@ void CWindow::abortSizeChangeAnimation() {
     if (WAS_PENDING) {
         m_realPosition->warp();
         m_realSize->warp();
-        g_pHyprRenderer->damageWindow(m_self.lock());
+        Render::renderer()->damageWindow(m_self.lock());
     }
 }
 
@@ -162,7 +162,7 @@ void CWindow::startSizeChangeCrossFade() {
     if (const auto GHOST = m_sizeChangeGhost.lock())
         GHOST->startSizeChange();
 
-    g_pHyprRenderer->damageWindow(m_self.lock());
+    Render::renderer()->damageWindow(m_self.lock());
 }
 
 void CWindow::cancelSizeChangeTimer() {
@@ -170,6 +170,6 @@ void CWindow::cancelSizeChangeTimer() {
         return;
 
     m_sizeChangeTimer->cancel();
-    g_pEventLoopManager->removeTimer(m_sizeChangeTimer);
+    EventLoop::mgr()->removeTimer(m_sizeChangeTimer);
     m_sizeChangeTimer.reset();
 }

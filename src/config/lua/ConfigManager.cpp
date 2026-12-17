@@ -30,7 +30,7 @@
 #include "../../desktop/rule/Engine.hpp"
 #include "../../event/EventBus.hpp"
 #include "../../Compositor.hpp"
-#include "../../managers/input/InputManager.hpp"
+#include "../../input/InputManager.hpp"
 #include "../../keybinds/Manager.hpp"
 #include "../../output/Monitor.hpp"
 #include "../../state/MonitorState.hpp"
@@ -41,8 +41,8 @@
 #include "../../xwayland/XWayland.hpp"
 #include "../../plugins/PluginSystem.hpp"
 #include "../../ipc/s2/S2.hpp"
-#include "../../managers/eventLoop/EventLoopManager.hpp"
-#include "../../managers/input/trackpad/TrackpadGestures.hpp"
+#include "../../eventLoop/EventLoopManager.hpp"
+#include "../../input/trackpad/TrackpadGestures.hpp"
 #include "../../notification/NotificationOverlay.hpp"
 #include "../../helpers/MiscFunctions.hpp"
 
@@ -471,7 +471,7 @@ void CConfigManager::registerValue(const char* name, SP<ILuaConfigValue>&& val) 
 void CConfigManager::cleanTimers() {
     for (const auto& t : m_luaTimers) {
         t->cancel();
-        g_pEventLoopManager->removeTimer(t);
+        EventLoop::mgr()->removeTimer(t);
     }
     m_luaTimers.clear();
 }
@@ -688,7 +688,7 @@ void CConfigManager::reload() {
     Config::workspaceRuleMgr()->clear();
     Config::monitorRuleMgr()->clear();
     Desktop::Rule::ruleEngine()->clearAllRules();
-    g_pTrackpadGestures->clearGestures();
+    Input::Trackpad::gestures()->clearGestures();
     cleanTimers();
     clearLuaLayoutProviders();
     clearLuaDecorationProviders();
@@ -811,15 +811,16 @@ void CConfigManager::postConfigReload() {
     }
 
 #ifndef NO_XWAYLAND
-    g_pCompositor->m_wantsXwayland = *PXWAYLAND;
+    Core::compositor()->m_wantsXwayland = *PXWAYLAND;
     // enable/disable xwayland usage
     if (!m_isFirstLaunch &&
-        g_pXWayland /* XWayland has to be initialized by CCompositor::initManagers for this to make sense, and it doesn't have to be (e.g. very early plugin load) */) {
-        bool prevEnabledXwayland = g_pXWayland->enabled();
-        if (g_pCompositor->m_wantsXwayland != prevEnabledXwayland)
-            g_pXWayland = makeUnique<CXWayland>(g_pCompositor->m_wantsXwayland);
+        XWayland::
+            xwayland() /* XWayland has to be initialized by Core::CCompositor::initManagers for this to make sense, and it doesn't have to be (e.g. very early plugin load) */) {
+        bool prevEnabledXwayland = XWayland::xwayland()->enabled();
+        if (Core::compositor()->m_wantsXwayland != prevEnabledXwayland)
+            XWayland::xwayland() = makeUnique<XWayland::CXWayland>(Core::compositor()->m_wantsXwayland);
     } else
-        g_pCompositor->m_wantsXwayland = *PXWAYLAND;
+        Core::compositor()->m_wantsXwayland = *PXWAYLAND;
 #endif
 
     if (*PMANUALCRASH && !m_manualCrashInitiated) {
@@ -828,7 +829,7 @@ void CConfigManager::postConfigReload() {
                                                  ICON_INFO);
     } else if (m_manualCrashInitiated && !*PMANUALCRASH) {
         // cowabunga it is
-        g_pHyprRenderer->initiateManualCrash();
+        Render::renderer()->initiateManualCrash();
     }
 
     auto disableStdout = !*PENABLESTDOUT;
@@ -836,14 +837,14 @@ void CConfigManager::postConfigReload() {
         LOG(Log::DEBUG,
             "Disabling stdout logs (debug.enable_stdout_logs = 0). "
             "Further logs will be written to {}",
-            g_pCompositor->m_instancePath + (ISDEBUG ? "/hyprlandd.log" : "/hyprland.log"));
+            Core::compositor()->m_instancePath + (ISDEBUG ? "/hyprlandd.log" : "/hyprland.log"));
 
     handlePluginLoads();
 
     Config::Supplementary::refresher()->scheduleRefresh(Supplementary::REFRESH_ALL);
 
     Event::bus()->m_events.config.reloaded.emit();
-    if (!g_pCompositor->m_onlyConfigVerification && IPC::Socket2::sock())
+    if (!Core::compositor()->m_onlyConfigVerification && IPC::Socket2::sock())
         IPC::Socket2::sock()->postEvent({"configreloaded", ""});
 }
 
@@ -854,7 +855,7 @@ void CConfigManager::addError(std::string&& str) {
     }
 
     if (m_isEvaluating) {
-        m_errors.emplace_back(std::move(str));
+        m_evalErrors.emplace_back(std::move(str));
         return;
     }
 
@@ -874,7 +875,7 @@ std::optional<std::string> CConfigManager::eval(const std::string& code, bool re
     if (!m_lua)
         return "error: lua state not initialized";
 
-    m_errors.clear();
+    m_evalErrors.clear();
     m_evalIssues.clear();
     m_prints.clear();
     m_isEvaluating = true;
@@ -931,13 +932,13 @@ std::optional<std::string> CConfigManager::eval(const std::string& code, bool re
         return out;
     }
 
-    if (!m_errors.empty() || !m_evalIssues.empty()) {
+    if (!m_evalErrors.empty() || !m_evalIssues.empty()) {
         std::string out;
         out.reserve(256);
 
-        for (size_t i = 0; i < m_errors.size(); ++i) {
+        for (size_t i = 0; i < m_evalErrors.size(); ++i) {
             out += "error: ";
-            out += m_errors.at(i);
+            out += m_evalErrors.at(i);
             out += "\n";
         }
 
@@ -951,7 +952,7 @@ std::optional<std::string> CConfigManager::eval(const std::string& code, bool re
         return out;
     }
 
-    m_errors.clear();
+    m_evalErrors.clear();
     m_evalIssues.clear();
     m_prints.clear();
 
@@ -1110,7 +1111,7 @@ std::expected<void, std::string> CConfigManager::generateDefaultConfig(const std
         ofs << EXAMPLE_CONFIG_LUA;
     } else {
         std::string n = std::string{EXAMPLE_CONFIG_LUA};
-        replaceInString(n, "\nlocal menu        = \"hyprlauncher\"\n", "\nlocal menu        = \"hyprland-run\"\n");
+        replaceInString(n, std::string{SAFE_MODE_MENU_FROM}, std::string{SAFE_MODE_MENU_TO});
         ofs << n;
     }
 
@@ -1123,11 +1124,11 @@ std::expected<void, std::string> CConfigManager::generateDefaultConfig(const std
 }
 
 void CConfigManager::handlePluginLoads() {
-    if (!g_pPluginSystem)
+    if (!Plugins::system())
         return;
 
     bool pluginsChanged = false;
-    g_pPluginSystem->updateConfigPlugins(m_registeredPlugins, pluginsChanged);
+    Plugins::system()->updateConfigPlugins(m_registeredPlugins, pluginsChanged);
 
     if (pluginsChanged) {
         ErrorOverlay::overlay()->destroy();

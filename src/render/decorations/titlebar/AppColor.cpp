@@ -354,8 +354,8 @@ void TitleBarDecor::AppColor::cleanup() {
         g_scratchW = 0;
         return;
     }
-    if (Render::GL::g_pHyprOpenGL)
-        Render::GL::g_pHyprOpenGL->makeEGLCurrent();
+    if (Render::GL::gl())
+        Render::GL::gl()->makeEGLCurrent();
     if (g_readFB != 0) {
         glDeleteFramebuffers(1, &g_readFB);
         g_readFB = 0;

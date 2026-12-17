@@ -2,7 +2,7 @@
 
 #include "../Renderer.hpp"
 #include "../../event/EventBus.hpp"
-#include "../../managers/overview/MissionControl.hpp"
+#include "../../overview/MissionControl.hpp"
 #include "../../output/Monitor.hpp"
 
 using namespace Render;
@@ -17,9 +17,9 @@ void CMonitorScene::draw(CRenderContext& ctx, const Time::steady_tp& now) {
         return;
 
     if (MONITOR->isMirror()) {
-        g_pHyprRenderer->blend(false);
-        g_pHyprRenderer->renderMirrored(ctx);
-        g_pHyprRenderer->blend(true);
+        Render::renderer()->blend(false);
+        Render::renderer()->renderMirrored(ctx);
+        Render::renderer()->blend(true);
         Event::bus()->m_events.render.stage.emit({RENDER_POST_MIRROR, MONITOR, ctx});
         return;
     }
@@ -30,10 +30,10 @@ void CMonitorScene::draw(CRenderContext& ctx, const Time::steady_tp& now) {
     else {
         if (g_pMissionControl)
             g_pMissionControl->clearRenderedFrame(MONITOR);
-        g_pHyprRenderer->renderWorkspace(ctx, MONITOR, MONITOR->m_activeWorkspace, now, GEOMETRY);
+        Render::renderer()->renderWorkspace(ctx, MONITOR, MONITOR->m_activeWorkspace, now, GEOMETRY);
     }
-    g_pHyprRenderer->renderLockscreen(ctx, MONITOR, now, GEOMETRY);
+    Render::renderer()->renderLockscreen(ctx, MONITOR, now, GEOMETRY);
 
     // Render IME above the lockscreen so it can be used to unlock the session.
-    g_pHyprRenderer->renderIME(ctx, MONITOR, now, GEOMETRY);
+    Render::renderer()->renderIME(ctx, MONITOR, now, GEOMETRY);
 }

@@ -16,10 +16,10 @@
 using namespace Render::GL;
 
 CGLRenderbuffer::~CGLRenderbuffer() {
-    if (!g_pCompositor || g_pCompositor->m_isShuttingDown || !g_pHyprRenderer || !g_pHyprOpenGL)
+    if (!Core::compositor() || Core::compositor()->m_isShuttingDown || !Render::renderer() || !Render::GL::gl())
         return;
 
-    g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
 
     if (m_framebuffer)
         m_framebuffer->release();
@@ -28,15 +28,15 @@ CGLRenderbuffer::~CGLRenderbuffer() {
         glDeleteRenderbuffers(1, &m_rbo);
 
     if (m_image != EGL_NO_IMAGE_KHR)
-        g_pHyprOpenGL->m_proc.eglDestroyImageKHR(g_pHyprOpenGL->m_eglDisplay, m_image);
+        Render::GL::gl()->m_proc.eglDestroyImageKHR(Render::GL::gl()->m_eglDisplay, m_image);
 }
 
 CGLRenderbuffer::CGLRenderbuffer(SP<Aquamarine::IBuffer> buffer, uint32_t format) : IRenderbuffer(buffer, format) {
-    g_pHyprOpenGL->makeEGLCurrent();
-    CFramebufferBindingGuard bindings{g_pHyprOpenGL};
+    Render::GL::gl()->makeEGLCurrent();
+    CFramebufferBindingGuard bindings{Render::GL::gl()};
     auto                     dma = buffer->dmabuf();
 
-    m_image = g_pHyprOpenGL->createEGLImage(dma);
+    m_image = Render::GL::gl()->createEGLImage(dma);
     if (m_image == EGL_NO_IMAGE_KHR) {
         LOG(Log::ERR, "rb: createEGLImage failed");
         return;
@@ -44,7 +44,7 @@ CGLRenderbuffer::CGLRenderbuffer(SP<Aquamarine::IBuffer> buffer, uint32_t format
 
     // Prefer importing the scanout dmabuf as a sampleable GL_TEXTURE_2D so normal SDR frames
     // (including live blur) can composite directly into the scanout buffer without a workBuffer copy.
-    if (g_pHyprOpenGL->m_proc.glEGLImageTargetTexture2DOES && !NFormatUtils::isFormatYUV(dma.format)) {
+    if (Render::GL::gl()->m_proc.glEGLImageTargetTexture2DOES && !NFormatUtils::isFormatYUV(dma.format)) {
         auto tex = makeShared<CGLTexture>(dma, m_image);
         m_image  = EGL_NO_IMAGE_KHR; // ownership transferred to tex
         if (tex->ok()) {
@@ -64,7 +64,7 @@ CGLRenderbuffer::CGLRenderbuffer(SP<Aquamarine::IBuffer> buffer, uint32_t format
             if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
                 GLFB(m_framebuffer)->m_tex     = tex;
                 GLFB(m_framebuffer)->m_tempBuf = false;
-                m_listeners.destroyBuffer      = buffer->events.destroy.listen([this] { g_pHyprRenderer->onRenderbufferDestroy(this); });
+                m_listeners.destroyBuffer      = buffer->events.destroy.listen([this] { Render::renderer()->onRenderbufferDestroy(this); });
                 m_good                         = true;
                 return;
             }
@@ -74,7 +74,7 @@ CGLRenderbuffer::CGLRenderbuffer(SP<Aquamarine::IBuffer> buffer, uint32_t format
         }
         tex.reset();
 
-        m_image = g_pHyprOpenGL->createEGLImage(dma);
+        m_image = Render::GL::gl()->createEGLImage(dma);
         if (m_image == EGL_NO_IMAGE_KHR) {
             LOG(Log::ERR, "rb: createEGLImage fallback failed");
             return;
@@ -83,7 +83,7 @@ CGLRenderbuffer::CGLRenderbuffer(SP<Aquamarine::IBuffer> buffer, uint32_t format
 
     glGenRenderbuffers(1, &m_rbo);
     glBindRenderbuffer(GL_RENDERBUFFER, m_rbo);
-    g_pHyprOpenGL->m_proc.glEGLImageTargetRenderbufferStorageOES(GL_RENDERBUFFER, m_image);
+    Render::GL::gl()->m_proc.glEGLImageTargetRenderbufferStorageOES(GL_RENDERBUFFER, m_image);
     glBindRenderbuffer(GL_RENDERBUFFER, 0);
 
     m_framebuffer = makeShared<CGLFramebuffer>();
@@ -99,13 +99,13 @@ CGLRenderbuffer::CGLRenderbuffer(SP<Aquamarine::IBuffer> buffer, uint32_t format
         return;
     }
 
-    m_listeners.destroyBuffer = buffer->events.destroy.listen([this] { g_pHyprRenderer->onRenderbufferDestroy(this); });
+    m_listeners.destroyBuffer = buffer->events.destroy.listen([this] { Render::renderer()->onRenderbufferDestroy(this); });
 
     m_good = true;
 }
 
 void CGLRenderbuffer::bind() {
-    g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
     m_framebuffer->bind();
 }
 

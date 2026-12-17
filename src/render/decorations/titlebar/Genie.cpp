@@ -136,7 +136,7 @@ namespace {
         }
 
         std::vector<UP<IPassElement>> draw(Render::CRenderContext& ctx) override {
-            const auto GL      = g_pHyprRenderer->glBackend();
+            const auto GL      = Render::renderer()->glBackend();
             const auto MONITOR = ctx.m_data.pMonitor.lock();
             if (!GL || !MONITOR || m_bounds.empty() || m_vertices.empty() || !ctx.shouldRenderContent(m_private))
                 return {};
@@ -180,7 +180,7 @@ UP<CGenie> CGenie::capture(PHLWINDOW window, const CBox& target, float from, SP<
     const auto  MONITOR = window ? window->m_monitor.lock() : nullptr;
     const char* WHY     = !MONITOR                          ? "window has no monitor" :
         !Style::motionEnabled()                             ? "window motion is off" :
-        !g_pHyprRenderer->glBackend()                       ? "no GL backend" :
+        !Render::renderer()->glBackend()                       ? "no GL backend" :
         window->m_ruleApplicator->noAnim().valueOrDefault() ? "noanim rule" :
                                                               nullptr;
     if (WHY) {
@@ -192,7 +192,7 @@ UP<CGenie> CGenie::capture(PHLWINDOW window, const CBox& target, float from, SP<
         LOG(Log::DEBUG, "[titlebar] genie capture refused: target box {}x{}+{}+{} is outside the monitor", target.w, target.h, target.x, target.y);
         return nullptr;
     }
-    const auto SNAPSHOT = provided ? provided : g_pHyprRenderer->makeSnapshotFB(window);
+    const auto SNAPSHOT = provided ? provided : Render::renderer()->makeSnapshotFB(window);
     if (!SNAPSHOT || !SNAPSHOT->isAllocated()) {
         LOG(Log::DEBUG, "[titlebar] genie capture refused: snapshot not allocated");
         return nullptr;
@@ -334,9 +334,9 @@ void CGenie::damage() {
 }
 
 void CGenie::clearPass() {
-    if (!g_pHyprRenderer)
+    if (!Render::renderer())
         return;
-    auto& ctx = g_pHyprRenderer->context();
+    auto& ctx = Render::renderer()->context();
     ctx.m_pass.removeAllOfType("CGeniePass");
     if (ctx.m_currentPass && ctx.m_currentPass != &ctx.m_pass)
         ctx.m_currentPass->removeAllOfType("CGeniePass");

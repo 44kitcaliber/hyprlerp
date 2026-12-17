@@ -1,14 +1,16 @@
 #pragma once
 
 #include "../target/Target.hpp"
-#include "../../managers/input/InputManager.hpp"
+#include "../../input/InputManager.hpp"
 #include "../../helpers/signal/Signal.hpp"
 #include "../../helpers/time/Time.hpp"
 
 #include <optional>
 
-class CEventLoopTimer;
-struct SEventLoopDoLaterLock;
+namespace EventLoop {
+    class CEventLoopTimer;
+    struct SEventLoopDoLaterLock;
+}
 class CMonitorWindowTransactionTest;
 
 namespace Layout {
@@ -80,7 +82,7 @@ namespace Layout::Supplementary {
         std::optional<Vector2D>            m_pendingResizePos;
         std::optional<Time::steady_tp>     m_lastResizeTime;
         std::optional<Time::steady_tp>     m_lastGeomEvent;
-        UP<SEventLoopDoLaterLock>          m_resizeReplayLock;
-        SP<CEventLoopTimer>                m_resizeTimeoutTimer;
+        UP<EventLoop::SEventLoopDoLaterLock> m_resizeReplayLock;
+        SP<EventLoop::CEventLoopTimer>       m_resizeTimeoutTimer;
     };
 };

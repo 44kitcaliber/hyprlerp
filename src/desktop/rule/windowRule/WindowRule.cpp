@@ -4,8 +4,8 @@
 #include "../../../output/Monitor.hpp"
 #include "../../../helpers/MiscFunctions.hpp"
 #include "../../../Compositor.hpp"
-#include "../../../managers/TokenManager.hpp"
-#include "../../../managers/fullscreen/FullscreenController.hpp"
+#include "../../../token/TokenManager.hpp"
+#include "../../../fullscreen/FullscreenController.hpp"
 #include "../../../desktop/state/FocusState.hpp"
 #include "../../../protocols/types/ContentType.hpp"
 #include "../../../config/shared/parserUtils/ParserUtils.hpp"
@@ -256,6 +256,7 @@ static std::expected<WindowRuleEffectValue, std::string> parseWindowRuleEffect(C
         case WINDOW_RULE_EFFECT_NO_GLOW:
         case WINDOW_RULE_EFFECT_NO_WOBBLE:
         case WINDOW_RULE_EFFECT_NO_SHORTCUTS_INHIBIT:
+        case WINDOW_RULE_EFFECT_SHORTCUTS_INHIBIT:
         case WINDOW_RULE_EFFECT_OPAQUE:
         case WINDOW_RULE_EFFECT_FORCE_RGBX:
         case WINDOW_RULE_EFFECT_SYNC_FULLSCREEN:

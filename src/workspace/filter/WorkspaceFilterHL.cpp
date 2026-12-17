@@ -4,7 +4,7 @@
 #include "../../desktop/state/FocusState.hpp"
 #include "../../desktop/state/WindowState.hpp"
 #include "../../desktop/view/window/Window.hpp"
-#include "../../managers/fullscreen/FullscreenController.hpp"
+#include "../../fullscreen/FullscreenController.hpp"
 #include "../../output/Monitor.hpp"
 #include "../../state/MonitorState.hpp"
 

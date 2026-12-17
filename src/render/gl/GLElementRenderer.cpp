@@ -11,11 +11,11 @@ using namespace Render::GL;
 void CGLElementRenderer::draw(CRenderContext& ctx, WP<CBorderPassElement> element, const CRegion& damage) {
     const auto& m_data = element->m_data;
     if (m_data.hasGrad2)
-        g_pHyprOpenGL->renderBorder(
+        Render::GL::gl()->renderBorder(
             ctx, m_data.box, m_data.grad1, m_data.grad2, m_data.lerp,
             {.round = m_data.round, .roundingPower = m_data.roundingPower, .borderSize = m_data.borderSize, .a = m_data.a, .outerRound = m_data.outerRound});
     else
-        g_pHyprOpenGL->renderBorder(
+        Render::GL::gl()->renderBorder(
             ctx, m_data.box, m_data.grad1,
             {.round = m_data.round, .roundingPower = m_data.roundingPower, .borderSize = m_data.borderSize, .a = m_data.a, .outerRound = m_data.outerRound});
 };
@@ -29,11 +29,11 @@ void CGLElementRenderer::draw(CRenderContext& ctx, WP<CClearPassElement> element
 
     if (!ctx.m_data.damage.empty()) {
         ctx.m_data.damage.forEachRect([&ctx, &c](const auto& RECT) {
-            g_pHyprOpenGL->scissor(ctx, &RECT, ctx.m_data.transformDamage);
+            Render::GL::gl()->scissor(ctx, &RECT, ctx.m_data.transformDamage);
             glClearBufferfv(GL_COLOR, 0, c.data());
         });
 
-        g_pHyprOpenGL->disableScissor();
+        Render::GL::gl()->disableScissor();
     } else
         glClearBufferfv(GL_COLOR, 0, c.data());
 };
@@ -44,25 +44,25 @@ void CGLElementRenderer::draw(CRenderContext& ctx, WP<CFramebufferElement> eleme
 
 void CGLElementRenderer::draw(CRenderContext& ctx, WP<CPreBlurElement> element, const CRegion& damage) {
     auto dmg = damage;
-    g_pHyprRenderer->preBlurForCurrentMonitor(ctx, dmg);
+    Render::renderer()->preBlurForCurrentMonitor(ctx, dmg);
 };
 
 void CGLElementRenderer::draw(CRenderContext& ctx, WP<CRectPassElement> element, const CRegion& damage) {
     const auto& m_data = element->m_data;
 
     if (m_data.color.a == 1.F || !m_data.blur)
-        g_pHyprOpenGL->renderRect(ctx, m_data.box, m_data.color,
-                                  {.damage = &damage, .round = m_data.round, .roundingPower = m_data.roundingPower, .workspacePresentation = m_data.workspacePresentation});
+        Render::GL::gl()->renderRect(ctx, m_data.box, m_data.color,
+                                     {.damage = &damage, .round = m_data.round, .roundingPower = m_data.roundingPower, .workspacePresentation = m_data.workspacePresentation});
     else
-        g_pHyprOpenGL->renderRect(ctx, m_data.box, m_data.color,
-                                  {.round                 = m_data.round,
-                                   .roundingPower         = m_data.roundingPower,
-                                   .blur                  = true,
-                                   .blurA                 = m_data.blurA,
-                                   .xray                  = m_data.xray,
-                                   .blurPatternBox        = m_data.blurPatternBox,
-                                   .blurOwner             = m_data.blurOwner,
-                                   .workspacePresentation = m_data.workspacePresentation});
+        Render::GL::gl()->renderRect(ctx, m_data.box, m_data.color,
+                                     {.round                 = m_data.round,
+                                      .roundingPower         = m_data.roundingPower,
+                                      .blur                  = true,
+                                      .blurA                 = m_data.blurA,
+                                      .xray                  = m_data.xray,
+                                      .blurPatternBox        = m_data.blurPatternBox,
+                                      .blurOwner             = m_data.blurOwner,
+                                      .workspacePresentation = m_data.workspacePresentation});
 };
 
 void CGLElementRenderer::draw(CRenderContext& ctx, WP<CShadowPassElement> element, const CRegion& damage) {
@@ -91,7 +91,7 @@ void CGLElementRenderer::draw(CRenderContext& ctx, WP<CTexPassElement> element, 
     const bool  FORCE_BLUR_BLEND      = m_data.forceBlurBlend || LIQUID_ACTIVE || BLUR_MASK_ACTIVE || BLUR_SHAPES_ACTIVE;
     const bool  BYPASSES_BLUR_WRAPPER = m_data.blur && FORCE_BLUR_BLEND;
 
-    g_pHyprOpenGL->renderTexture(
+    Render::GL::gl()->renderTexture(
         ctx, //
         m_data.tex, m_data.box,
         {
@@ -138,5 +138,5 @@ void CGLElementRenderer::draw(CRenderContext& ctx, WP<CTexPassElement> element, 
 void CGLElementRenderer::draw(CRenderContext& ctx, WP<CTextureMatteElement> element, const CRegion& damage) {
     const auto& m_data = element->m_data;
 
-    g_pHyprOpenGL->renderTextureMatte(ctx, m_data.tex, m_data.box, m_data.fb);
+    Render::GL::gl()->renderTextureMatte(ctx, m_data.tex, m_data.box, m_data.fb);
 };

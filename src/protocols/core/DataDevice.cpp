@@ -2,16 +2,16 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include "../../managers/SeatManager.hpp"
+#include "../../seat/SeatManager.hpp"
 #include "../../pointer/PointerManager.hpp"
-#include "../../managers/eventLoop/EventLoopManager.hpp"
+#include "../../eventLoop/EventLoopManager.hpp"
 #include "../../Compositor.hpp"
 #include "../../render/pass/TexPassElement.hpp"
 #include "Seat.hpp"
 #include "Compositor.hpp"
 #include "../../xwayland/XWayland.hpp"
 #include "../../xwayland/Server.hpp"
-#include "../../managers/input/InputManager.hpp"
+#include "../../input/InputManager.hpp"
 #include "../../pointer/cursor/CursorShapeOverrideController.hpp"
 #include "../../output/Monitor.hpp"
 #include "../../render/Renderer.hpp"
@@ -184,7 +184,7 @@ SP<CWLDataOfferResource> CWLDataOfferResource::getWayland() {
     return m_self.lock();
 }
 
-SP<CX11DataOffer> CWLDataOfferResource::getX11() {
+SP<XWayland::CX11DataOffer> CWLDataOfferResource::getX11() {
     return nullptr;
 }
 
@@ -316,18 +316,18 @@ CWLDataDeviceResource::CWLDataDeviceResource(SP<CWlDataDevice> resource_) : m_re
 
     m_resource->setSetSelection([](CWlDataDevice* r, wl_resource* sourceR, uint32_t serial) {
         auto       source  = sourceR ? CWLDataSourceResource::fromResource(sourceR) : CSharedPointer<CWLDataSourceResource>{};
-        const auto SEATRES = g_pSeatManager->seatResourceForClient(r->client());
+        const auto SEATRES = Seat::mgr()->seatResourceForClient(r->client());
 
-        if (!SEATRES || !g_pSeatManager->serialValid(SEATRES, serial, false)) {
+        if (!SEATRES || !Seat::mgr()->serialValid(SEATRES, serial, false)) {
             LOG(Log::DEBUG, "Rejecting wl_data_device.set_selection with invalid serial {}", serial);
             if (source)
                 source->cancelled();
             return;
         }
 
-        if (!g_pSeatManager->m_selection.currentSelection.expired() && g_pSeatManager->m_selection.selectionSerial.has_value() &&
-            sc<uint32_t>(serial - *g_pSeatManager->m_selection.selectionSerial) > UINT32_MAX / 2) {
-            LOG(Log::DEBUG, "Rejecting wl_data_device.set_selection with superseded serial {} < {}", serial, *g_pSeatManager->m_selection.selectionSerial);
+        if (!Seat::mgr()->m_selection.currentSelection.expired() && Seat::mgr()->m_selection.selectionSerial.has_value() &&
+            sc<uint32_t>(serial - *Seat::mgr()->m_selection.selectionSerial) > UINT32_MAX / 2) {
+            LOG(Log::DEBUG, "Rejecting wl_data_device.set_selection with superseded serial {} < {}", serial, *Seat::mgr()->m_selection.selectionSerial);
             if (source)
                 source->cancelled();
             return;
@@ -335,7 +335,7 @@ CWLDataDeviceResource::CWLDataDeviceResource(SP<CWlDataDevice> resource_) : m_re
 
         if (!source) {
             LOG(Log::DEBUG, "Reset selection received");
-            g_pSeatManager->setCurrentSelection(nullptr);
+            Seat::mgr()->setCurrentSelection(nullptr);
             return;
         }
 
@@ -344,8 +344,8 @@ CWLDataDeviceResource::CWLDataDeviceResource(SP<CWlDataDevice> resource_) : m_re
 
         source->markUsed();
 
-        g_pSeatManager->setCurrentSelection(source);
-        g_pSeatManager->m_selection.selectionSerial = serial;
+        Seat::mgr()->setCurrentSelection(source);
+        Seat::mgr()->m_selection.selectionSerial = serial;
     });
 
     m_resource->setStartDrag([](CWlDataDevice* r, wl_resource* sourceR, wl_resource* origin, wl_resource* icon, uint32_t serial) {
@@ -355,12 +355,12 @@ CWLDataDeviceResource::CWLDataDeviceResource(SP<CWlDataDevice> resource_) : m_re
             return;
         }
 
-        const auto SEATRES = g_pSeatManager->seatResourceForClient(r->client());
+        const auto SEATRES = Seat::mgr()->seatResourceForClient(r->client());
         const auto ORIGIN  = origin ? CWLSurfaceResource::fromResource(origin) : nullptr;
-        const bool FOCUSED = (g_pSeatManager->m_state.pointerFocusResource && g_pSeatManager->m_state.pointerFocusResource->client() == r->client()) ||
-            (g_pSeatManager->m_state.touchFocusResource && g_pSeatManager->m_state.touchFocusResource->client() == r->client());
+        const bool FOCUSED = (Seat::mgr()->m_state.pointerFocusResource && Seat::mgr()->m_state.pointerFocusResource->client() == r->client()) ||
+            (Seat::mgr()->m_state.touchFocusResource && Seat::mgr()->m_state.touchFocusResource->client() == r->client());
 
-        if (!SEATRES || !g_pSeatManager->serialValid(SEATRES, serial, false) || !ORIGIN || ORIGIN->client() != r->client() || !FOCUSED) {
+        if (!SEATRES || !Seat::mgr()->serialValid(SEATRES, serial, false) || !ORIGIN || ORIGIN->client() != r->client() || !FOCUSED) {
             LOG(Log::DEBUG, "Rejecting wl_data_device.start_drag with invalid serial {}, origin, or focus", serial);
             source->cancelled();
             return;
@@ -433,7 +433,7 @@ SP<CWLDataDeviceResource> CWLDataDeviceResource::getWayland() {
     return m_self.lock();
 }
 
-SP<CX11DataDevice> CWLDataDeviceResource::getX11() {
+SP<XWayland::CX11DataDevice> CWLDataDeviceResource::getX11() {
     return nullptr;
 }
 
@@ -490,9 +490,9 @@ bool CWLDataDeviceManagerResource::good() {
 }
 
 CWLDataDeviceProtocol::CWLDataDeviceProtocol(const wl_interface* iface, const int& ver, const std::string& name) : IWaylandProtocol(iface, ver, name) {
-    g_pEventLoopManager->doLater([this]() {
-        m_listeners.onKeyboardFocusChange   = g_pSeatManager->m_events.keyboardFocusChange.listen([this] { onKeyboardFocus(); });
-        m_listeners.onDndPointerFocusChange = g_pSeatManager->m_events.dndPointerFocusChange.listen([this] { onDndPointerFocus(); });
+    EventLoop::mgr()->doLater([this]() {
+        m_listeners.onKeyboardFocusChange   = Seat::mgr()->m_events.keyboardFocusChange.listen([this] { onKeyboardFocus(); });
+        m_listeners.onDndPointerFocusChange = Seat::mgr()->m_events.dndPointerFocusChange.listen([this] { onDndPointerFocus(); });
     });
 }
 
@@ -540,8 +540,8 @@ void CWLDataDeviceProtocol::destroyResource(CWLDataOfferResource* resource) {
 
 SP<IDataDevice> CWLDataDeviceProtocol::dataDeviceForClient(wl_client* c) {
 #ifndef NO_XWAYLAND
-    if (g_pXWayland && g_pXWayland->m_server && c == g_pXWayland->m_server->m_xwaylandClient)
-        return g_pXWayland->m_wm->getDataDevice();
+    if (XWayland::xwayland() && XWayland::xwayland()->m_server && c == XWayland::xwayland()->m_server->m_xwaylandClient)
+        return XWayland::xwayland()->m_wm->getDataDevice();
 #endif
 
     auto it = std::ranges::find_if(m_devices, [c](const auto& e) { return e->client() == c; });
@@ -571,7 +571,7 @@ void CWLDataDeviceProtocol::sendSelectionToDevice(SP<IDataDevice> dev, SP<IDataS
     }
 #ifndef NO_XWAYLAND
     else if (const auto X11 = dev->getX11(); X11)
-        offer = g_pXWayland->m_wm->createX11DataOffer(g_pSeatManager->m_state.keyboardFocus.lock(), sel);
+        offer = XWayland::xwayland()->m_wm->createX11DataOffer(Seat::mgr()->m_state.keyboardFocus.lock(), sel);
 #endif
 
     if UNLIKELY (!offer) {
@@ -602,10 +602,10 @@ void CWLDataDeviceProtocol::setSelection(SP<IDataSource> source) {
     if (!source) {
         LOG(Log::DEBUG, "resetting selection");
 
-        if (!g_pSeatManager->m_state.keyboardFocusResource)
+        if (!Seat::mgr()->m_state.keyboardFocusResource)
             return;
 
-        auto DESTDEVICE = dataDeviceForClient(g_pSeatManager->m_state.keyboardFocusResource->client());
+        auto DESTDEVICE = dataDeviceForClient(Seat::mgr()->m_state.keyboardFocusResource->client());
         if (DESTDEVICE && DESTDEVICE->type() == DATA_SOURCE_TYPE_WAYLAND)
             sendSelectionToDevice(DESTDEVICE, nullptr);
 
@@ -614,10 +614,10 @@ void CWLDataDeviceProtocol::setSelection(SP<IDataSource> source) {
 
     LOG(Log::DEBUG, "New selection for data source {:x}", (uintptr_t)source.get());
 
-    if (!g_pSeatManager->m_state.keyboardFocusResource)
+    if (!Seat::mgr()->m_state.keyboardFocusResource)
         return;
 
-    auto DESTDEVICE = dataDeviceForClient(g_pSeatManager->m_state.keyboardFocusResource->client());
+    auto DESTDEVICE = dataDeviceForClient(Seat::mgr()->m_state.keyboardFocusResource->client());
 
     if (!DESTDEVICE) {
         LOG(Log::DEBUG, "CWLDataDeviceProtocol::setSelection: cannot send selection to a client without a data_device");
@@ -633,17 +633,17 @@ void CWLDataDeviceProtocol::setSelection(SP<IDataSource> source) {
 }
 
 void CWLDataDeviceProtocol::updateSelection() {
-    if (!g_pSeatManager->m_state.keyboardFocusResource)
+    if (!Seat::mgr()->m_state.keyboardFocusResource)
         return;
 
-    auto DESTDEVICE = dataDeviceForClient(g_pSeatManager->m_state.keyboardFocusResource->client());
+    auto DESTDEVICE = dataDeviceForClient(Seat::mgr()->m_state.keyboardFocusResource->client());
 
     if (!DESTDEVICE) {
         LOG(Log::DEBUG, "CWLDataDeviceProtocol::onKeyboardFocus: cannot send selection to a client without a data_device");
         return;
     }
 
-    sendSelectionToDevice(DESTDEVICE, g_pSeatManager->m_selection.currentSelection.lock());
+    sendSelectionToDevice(DESTDEVICE, Seat::mgr()->m_selection.currentSelection.lock());
 }
 
 void CWLDataDeviceProtocol::onKeyboardFocus() {
@@ -667,14 +667,14 @@ void CWLDataDeviceProtocol::initiateDrag(WP<CWLDataSourceResource> currentSource
         abortDrag();
     }
 
-    Pointer::Cursor::overrideController->setOverride("grabbing", Pointer::Cursor::CURSOR_OVERRIDE_DND);
+    Pointer::Cursor::overrideController()->setOverride("grabbing", Pointer::Cursor::CURSOR_OVERRIDE_DND);
     m_dnd.overriddenCursor = true;
 
     // For touch-initiated drags, anchor the drag icon to the touch point
     // right away. Until the first touch motion arrives it would otherwise
     // be rendered at the (possibly far away) mouse cursor position.
-    if (g_pInputManager->m_lastInputTouch)
-        m_dnd.touchPos = g_pInputManager->m_touchData.lastTouchPos;
+    if (Input::mgr()->m_lastInputTouch)
+        m_dnd.touchPos = Input::mgr()->m_touchData.lastTouchPos;
 
     LOG(Log::DEBUG, "initiateDrag: source {:x}, surface: {:x}, origin: {:x}", (uintptr_t)currentSource.get(), (uintptr_t)dragSurface.get(), (uintptr_t)origin.get());
 
@@ -719,8 +719,8 @@ void CWLDataDeviceProtocol::initiateDrag(WP<CWLDataSourceResource> currentSource
     });
 
     m_dnd.mouseMove = Event::bus()->m_events.input.mouse.move.listen([this](Vector2D pos, Event::SCallbackInfo&) {
-        if (m_dnd.focusedDevice && g_pSeatManager->m_state.dndPointerFocus) {
-            const auto origin = dndSurfaceOrigin(g_pSeatManager->m_state.dndPointerFocus.lock());
+        if (m_dnd.focusedDevice && Seat::mgr()->m_state.dndPointerFocus) {
+            const auto origin = dndSurfaceOrigin(Seat::mgr()->m_state.dndPointerFocus.lock());
             if (!origin.has_value())
                 return;
 
@@ -733,12 +733,12 @@ void CWLDataDeviceProtocol::initiateDrag(WP<CWLDataSourceResource> currentSource
         // Mirror the mouse drag path: the input layer (CInputManager::onTouchMove)
         // refocuses dndPointerFocus from the global touch position; here we just
         // send surface-local motion against the currently focused dnd surface.
-        if (m_dnd.focusedDevice && g_pSeatManager->m_state.dndPointerFocus) {
-            const auto origin = dndSurfaceOrigin(g_pSeatManager->m_state.dndPointerFocus.lock());
+        if (m_dnd.focusedDevice && Seat::mgr()->m_state.dndPointerFocus) {
+            const auto origin = dndSurfaceOrigin(Seat::mgr()->m_state.dndPointerFocus.lock());
             if (!origin.has_value())
                 return;
 
-            const auto POS = g_pInputManager->m_touchData.lastTouchPos;
+            const auto POS = Input::mgr()->m_touchData.lastTouchPos;
 
             m_dnd.touchPos = POS;
 
@@ -750,9 +750,9 @@ void CWLDataDeviceProtocol::initiateDrag(WP<CWLDataSourceResource> currentSource
     // unfocus the pointer from the surface, this is part of """standard""" wayland procedure and gtk will freak out if this isn't happening.
     // BTW, the spec does NOT require this explicitly...
     // Fuck you gtk.
-    const auto LASTDNDFOCUS = g_pSeatManager->m_state.dndPointerFocus;
-    g_pSeatManager->setPointerFocus(nullptr, {});
-    g_pSeatManager->m_state.dndPointerFocus = LASTDNDFOCUS;
+    const auto LASTDNDFOCUS = Seat::mgr()->m_state.dndPointerFocus;
+    Seat::mgr()->setPointerFocus(nullptr, {});
+    Seat::mgr()->m_state.dndPointerFocus = LASTDNDFOCUS;
 
     // make a new offer, etc
     updateDrag();
@@ -773,7 +773,7 @@ void CWLDataDeviceProtocol::updateDrag() {
         m_dnd.currentOffer.reset();
     }
 
-    auto surface = g_pSeatManager->m_state.dndPointerFocus.lock();
+    auto surface = Seat::mgr()->m_state.dndPointerFocus.lock();
     if (!surface)
         return;
 
@@ -798,7 +798,7 @@ void CWLDataDeviceProtocol::updateDrag() {
     }
 #ifndef NO_XWAYLAND
     else if (const auto X11 = m_dnd.focusedDevice->getX11(); X11)
-        offer = g_pXWayland->m_wm->createX11DataOffer(g_pSeatManager->m_state.keyboardFocus.lock(), m_dnd.currentSource.lock());
+        offer = XWayland::xwayland()->m_wm->createX11DataOffer(Seat::mgr()->m_state.keyboardFocus.lock(), m_dnd.currentSource.lock());
 #endif
 
     if (!offer) {
@@ -812,23 +812,22 @@ void CWLDataDeviceProtocol::updateDrag() {
     m_dnd.focusedDevice->sendDataOffer(offer);
     if (const auto WL = offer->getWayland(); WL)
         WL->sendData();
-
     Vector2D enterLocal = surface->m_current.size / 2.F;
     if (const auto ORIGIN = dndSurfaceOrigin(surface); ORIGIN.has_value()) {
-        const auto POS = m_dnd.touchPos.value_or(g_pInputManager->getMouseCoordsInternal());
+        const auto POS = m_dnd.touchPos.value_or(Input::mgr()->getMouseCoordsInternal());
         enterLocal     = POS - *ORIGIN;
     }
-    m_dnd.focusedDevice->sendEnter(wl_display_next_serial(g_pCompositor->m_wlDisplay), surface, enterLocal, offer);
+    m_dnd.focusedDevice->sendEnter(wl_display_next_serial(Core::compositor()->m_wlDisplay), surface, enterLocal, offer);
 }
 
 void CWLDataDeviceProtocol::cleanupDndState() {
     if (m_dnd.overriddenCursor)
-        Pointer::Cursor::overrideController->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_DND);
+        Pointer::Cursor::overrideController()->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_DND);
 
     m_dnd = {};
 
-    g_pInputManager->simulateMouseMovement();
-    g_pSeatManager->resendEnterEvents();
+    Input::mgr()->simulateMouseMovement();
+    Seat::mgr()->resendEnterEvents();
 }
 
 void CWLDataDeviceProtocol::dropDrag() {
@@ -895,7 +894,7 @@ void CWLDataDeviceProtocol::renderDND(Render::CRenderContext& ctx, PHLMONITOR pM
     if (!m_dnd.dndSurface || !m_dnd.dndSurface->m_current.texture)
         return;
 
-    const auto POS = m_dnd.touchPos.value_or(g_pInputManager->getMouseCoordsInternal());
+    const auto POS = m_dnd.touchPos.value_or(Input::mgr()->getMouseCoordsInternal());
 
     Vector2D   surfacePos = POS;
 
@@ -909,7 +908,7 @@ void CWLDataDeviceProtocol::renderDND(Render::CRenderContext& ctx, PHLMONITOR pM
     Render::IHyprRenderer::addPassElement(ctx, makeUnique<CTexPassElement>(std::move(data)));
 
     CBox damageBox = CBox{surfacePos, m_dnd.dndSurface->m_current.size}.expand(5);
-    g_pHyprRenderer->damageBox(damageBox);
+    Render::renderer()->damageBox(damageBox);
 
     m_dnd.dndSurface->frame(when);
 }

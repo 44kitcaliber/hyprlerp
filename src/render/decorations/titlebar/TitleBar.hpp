@@ -6,7 +6,7 @@
 #include "../../../event/EventBus.hpp"
 #include "../../../helpers/AnimatedVariable.hpp"
 #include "../../../helpers/signal/Signal.hpp"
-#include "../../../managers/eventLoop/EventLoopTimer.hpp"
+#include "../../../eventLoop/EventLoopTimer.hpp"
 
 #include <array>
 #include <chrono>
@@ -101,7 +101,7 @@ namespace TitleBarDecor {
         PHLWINDOWREF                                         active;
         std::vector<uint32_t>                                held;
 
-        SP<CEventLoopTimer>                                  dwell, linger, resample;
+        SP<EventLoop::CEventLoopTimer>                                  dwell, linger, resample;
         std::optional<std::chrono::steady_clock::time_point> resampleDeadline;
 
         // Track every decorated window, including closing ones still fading out.

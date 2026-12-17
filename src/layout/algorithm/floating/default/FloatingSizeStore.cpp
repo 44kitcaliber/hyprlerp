@@ -1,7 +1,7 @@
 #include "FloatingInternal.hpp"
 
-#include "../../../../managers/eventLoop/EventLoopManager.hpp"
-#include "../../../../managers/eventLoop/EventLoopTimer.hpp"
+#include "../../../../eventLoop/EventLoopManager.hpp"
+#include "../../../../eventLoop/EventLoopTimer.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -65,15 +65,15 @@ struct SRememberedSizeStore {
 
         pending[app] = size;
 
-        if (!g_pEventLoopManager) {
+        if (!EventLoop::mgr()) {
             flush();
             return;
         }
 
-        if (!flushTimer || timerManager != g_pEventLoopManager.get() || flushTimer.strongRef() <= 1) {
-            timerManager = g_pEventLoopManager.get();
-            flushTimer   = makeShared<CEventLoopTimer>(std::nullopt, [this](SP<CEventLoopTimer>, void*) { flush(); }, nullptr);
-            g_pEventLoopManager->addTimer(flushTimer);
+        if (!flushTimer || timerManager != EventLoop::mgr().get() || flushTimer.strongRef() <= 1) {
+            timerManager = EventLoop::mgr().get();
+            flushTimer   = makeShared<EventLoop::CEventLoopTimer>(std::nullopt, [this](SP<EventLoop::CEventLoopTimer>, void*) { flush(); }, nullptr);
+            EventLoop::mgr()->addTimer(flushTimer);
         }
 
         flushTimer->updateTimeout(std::chrono::milliseconds(REMEMBER_DEBOUNCE_MS));
@@ -108,8 +108,8 @@ struct SRememberedSizeStore {
     }
 
     std::unordered_map<std::string, Vector2D> pending;
-    SP<CEventLoopTimer>                       flushTimer;
-    CEventLoopManager*                        timerManager = nullptr;
+    SP<EventLoop::CEventLoopTimer>                       flushTimer;
+    EventLoop::CEventLoopManager*                        timerManager = nullptr;
 };
 
 static SRememberedSizeStore& rememberedSizeStore() {

@@ -9,8 +9,8 @@
 #include "../../../desktop/state/FocusState.hpp"
 #include "../../../desktop/view/window/Window.hpp"
 #include "../../../desktop/view/window/WindowPresentation.hpp"
-#include "../../../managers/SessionLockManager.hpp"
-#include "../../../managers/fullscreen/FullscreenController.hpp"
+#include "../../../sessionLock/SessionLockManager.hpp"
+#include "../../../fullscreen/FullscreenController.hpp"
 #include "../../../output/Monitor.hpp"
 #include "../../../protocols/core/Compositor.hpp"
 #include "../../../workspace/HLWorkspace.hpp"
@@ -135,7 +135,7 @@ namespace {
             cairo_set_source_rgba(cr, active ? tint.r * 0.52 : 0.57, active ? tint.g * 0.52 : 0.57, active ? tint.b * 0.52 : 0.60, active ? 0.49 : 0.26);
             cairo_stroke(cr);
             cairo_surface_flush(surface);
-            texture = g_pHyprRenderer->createTexture(surface);
+            texture = Render::renderer()->createTexture(surface);
             cairo_destroy(cr);
             cairo_surface_destroy(surface);
         }
@@ -146,7 +146,7 @@ namespace {
         disc.box     = centeredSquare(box, dim);
         disc.clipBox = clip;
         disc.a       = alpha;
-        g_pHyprRenderer->addPassElement(ctx, clippedPass(ctx, disc));
+        Render::renderer()->addPassElement(ctx, clippedPass(ctx, disc));
     }
 
     void liquidButton(Render::CRenderContext& ctx, const CBox& box, const CBox& clip, const CHyprColor& bar, const CHyprColor& button, float scale, float alpha, float lit) {
@@ -162,7 +162,7 @@ namespace {
         data.clipBox = clip;
         data.color   = withAlpha(mix(withAlpha(ink, 0.2F), button, lit), alpha);
         data.round   = std::round(size / 2.0);
-        g_pHyprRenderer->addPassElement(ctx, clippedPass(ctx, data));
+        Render::renderer()->addPassElement(ctx, clippedPass(ctx, data));
     }
 }
 
@@ -291,7 +291,7 @@ void CTitleBar::draw(Render::CRenderContext& ctx, PHLMONITOR monitor, float cons
 }
 
 bool CTitleBar::overFullscreen(PHLMONITOR monitor) const {
-    if (!Style::bars() || CSessionLockManager::locked())
+    if (!Style::bars() || SessionLock::CSessionLockManager::locked())
         return false;
     const auto w = m_window.lock();
     return validMapped(w) && Fullscreen::controller()->getFullscreenModes(w).internal == Fullscreen::FSMODE_FULLSCREEN && w->m_monitor == monitor && w->m_workspace &&
@@ -345,7 +345,7 @@ void CTitleBar::paint(Render::CRenderContext& ctx, PHLMONITOR monitor, float a, 
             0.F,
         };
         data.roundingPower = w->presentation().roundingPower();
-        g_pHyprRenderer->addPassElement(ctx, clippedPass(ctx, data));
+        Render::renderer()->addPassElement(ctx, clippedPass(ctx, data));
     };
     addRect(clip);
     if (above()) {
@@ -380,7 +380,7 @@ void CTitleBar::paint(Render::CRenderContext& ctx, PHLMONITOR monitor, float a, 
         }
     }
     if (!titleTex) {
-        titleTex = g_pHyprRenderer->renderText(w->metadata().title(), ink.text, sc<int>(std::round(font.points * scale)), false, font.family, room, font.weight);
+        titleTex = Render::renderer()->renderText(w->metadata().title(), ink.text, sc<int>(std::round(font.points * scale)), false, font.family, room, font.weight);
         if (titleTex) {
             m_titleCache[m_titleCacheNext] = {.tex = titleTex, .key = k};
             m_titleCacheNext               = (m_titleCacheNext + 1) % m_titleCache.size();
@@ -394,7 +394,7 @@ void CTitleBar::paint(Render::CRenderContext& ctx, PHLMONITOR monitor, float a, 
     title.box     = CBox{local.middle() - titleTex->m_size / 2, titleTex->m_size}.round();
     title.clipBox = clip;
     title.a       = alpha * (0.5F + 0.5F * m_focus->value());
-    g_pHyprRenderer->addPassElement(ctx, clippedPass(ctx, title));
+    Render::renderer()->addPassElement(ctx, clippedPass(ctx, title));
 }
 
 void CTitleBar::drawGlyph(Render::CRenderContext& ctx, int button, const CBox& box, const CBox& clip, const CHyprColor& color, float scale, float alpha) {
@@ -420,7 +420,7 @@ void CTitleBar::drawGlyph(Render::CRenderContext& ctx, int button, const CBox& b
         const auto status = cairo_status(cr);
         cairo_surface_flush(surface);
         if (status == CAIRO_STATUS_SUCCESS)
-            tex = g_pHyprRenderer->createTexture(surface);
+            tex = Render::renderer()->createTexture(surface);
         else
             LOG(Log::ERR, "[titlebar] Could not tint Hugeicons glyph {}: {}", button, cairo_status_to_string(status));
         cairo_destroy(cr);
@@ -433,5 +433,5 @@ void CTitleBar::drawGlyph(Render::CRenderContext& ctx, int button, const CBox& b
     data.box     = centeredSquare(box, size);
     data.clipBox = clip;
     data.a       = alpha;
-    g_pHyprRenderer->addPassElement(ctx, clippedPass(ctx, data));
+    Render::renderer()->addPassElement(ctx, clippedPass(ctx, data));
 }

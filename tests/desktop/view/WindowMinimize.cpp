@@ -22,10 +22,11 @@
 #include <event/EventBus.hpp>
 #include <layout/LayoutManager.hpp>
 #include <layout/target/Target.hpp>
-#include <managers/SeatManager.hpp>
-#include <managers/SessionLockManager.hpp>
-#include <managers/eventLoop/EventLoopManager.hpp>
-#include <managers/input/InputManager.hpp>
+#include <seat/SeatManager.hpp>
+#include <sessionLock/SessionLockManager.hpp>
+#include <eventLoop/EventLoopManager.hpp>
+#include <ipc/s2/S2.hpp>
+#include <input/InputManager.hpp>
 #include <output/Monitor.hpp>
 #include <pointer/PointerManager.hpp>
 #include <protocols/CursorShape.hpp>
@@ -123,10 +124,11 @@ namespace {
             ASSERT_NE(m_client, nullptr);
             server.take();
 
-            m_previousCompositor      = std::move(g_pCompositor);
-            m_previousEventLoop       = std::move(g_pEventLoopManager);
-            m_previousRenderer        = std::move(g_pHyprRenderer);
-            m_previousDecoPositioner  = std::move(g_pDecorationPositioner);
+            m_previousCompositor      = std::move(Core::compositor());
+            m_previousEventLoop       = std::move(EventLoop::mgr());
+            m_previousSocket2         = std::move(IPC::Socket2::sock());
+            m_previousRenderer        = std::move(Render::renderer());
+            m_previousDecoPositioner  = std::move(Render::decorationPositioner());
             m_previousWindows         = std::move(Desktop::windowState());
             m_previousEventBus        = std::move(Event::bus());
             m_previousWatcher         = std::move(Config::watcher());
@@ -134,10 +136,10 @@ namespace {
             m_previousAnimations      = std::move(Animation::mgr());
             m_previousTree            = std::move(Config::animationTree());
             m_previousWorkspaceRules  = std::move(Config::workspaceRuleMgr());
-            m_previousLayout          = std::move(g_layoutManager);
-            m_previousSeatMgr         = std::move(g_pSeatManager);
-            m_previousInputMgr        = std::move(g_pInputManager);
-            m_previousSessionLockMgr  = std::move(g_pSessionLockManager);
+            m_previousLayout          = std::move(Layout::mgr());
+            m_previousSeatMgr         = std::move(Seat::mgr());
+            m_previousInputMgr        = std::move(Input::mgr());
+            m_previousSessionLockMgr  = std::move(SessionLock::mgr());
             m_previousSeat            = std::move(PROTO::seat);
             m_previousCursorShape     = std::move(PROTO::cursorShape);
             m_previousIdleInhibit     = std::move(PROTO::idleInhibit);
@@ -153,31 +155,32 @@ namespace {
             m_previousXdgShell        = std::move(PROTO::xdgShell);
             m_installedGlobals        = true;
 
-            Event::bus()                      = makeUnique<Event::CEventBus>();
-            m_previousPointerMgr              = std::move(Pointer::mgr());
-            Desktop::windowState()            = makeUnique<Desktop::CWindowState>();
-            g_pCompositor                     = makeUnique<CCompositor>(true);
-            g_pCompositor->m_wlDisplay        = m_display.get();
-            g_pCompositor->m_wlEventLoop      = wl_display_get_event_loop(m_display.get());
-            g_pCompositor->m_drm.fd           = -1;
-            g_pCompositor->m_drmRenderNode.fd = -1;
-            g_pCompositor->m_instancePath     = std::string(128, 'x');
+            Event::bus()                           = makeUnique<Event::CEventBus>();
+            m_previousPointerMgr                   = std::move(Pointer::mgr());
+            Desktop::windowState()                 = makeUnique<Desktop::CWindowState>();
+            Core::compositor()                     = makeUnique<Core::CCompositor>(true);
+            Core::compositor()->m_wlDisplay        = m_display.get();
+            Core::compositor()->m_wlEventLoop      = wl_display_get_event_loop(m_display.get());
+            Core::compositor()->m_drm.fd           = -1;
+            Core::compositor()->m_drmRenderNode.fd = -1;
+            Core::compositor()->m_instancePath     = std::string(128, 'x');
             Aquamarine::SBackendImplementationOptions backendOpts;
-            backendOpts.backendType    = Aquamarine::AQ_BACKEND_NULL;
-            g_pCompositor->m_aqBackend = Aquamarine::CBackend::create({backendOpts}, Aquamarine::SBackendOptions{});
-            ASSERT_TRUE(g_pCompositor->m_aqBackend);
-            g_pEventLoopManager = makeUnique<CEventLoopManager>(m_display.get(), g_pCompositor->m_wlEventLoop);
-            Config::watcher()   = makeUnique<Config::CConfigWatcher>();
-            Config::mgr()       = makeUnique<Config::Lua::CConfigManager>();
+            backendOpts.backendType         = Aquamarine::AQ_BACKEND_NULL;
+            Core::compositor()->m_aqBackend = Aquamarine::CBackend::create({backendOpts}, Aquamarine::SBackendOptions{});
+            ASSERT_TRUE(Core::compositor()->m_aqBackend);
+            EventLoop::mgr()     = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
+            IPC::Socket2::sock() = makeUnique<IPC::Socket2::CSocket2>();
+            Config::watcher()    = makeUnique<Config::CConfigWatcher>();
+            Config::mgr()        = makeUnique<Config::Lua::CConfigManager>();
             CConfigValueBase::flushCaches();
-            Animation::mgr()           = makeUnique<Animation::CHyprAnimationManager>();
-            Config::animationTree()    = makeUnique<Config::CAnimationTreeController>();
-            Config::workspaceRuleMgr() = makeUnique<Config::CWorkspaceRuleManager>();
-            g_layoutManager            = makeUnique<Layout::CLayoutManager>();
-            g_pDecorationPositioner    = makeUnique<CDecorationPositioner>();
-            g_pHyprRenderer            = makeUnique<CMinimizeTestRenderer>();
-            if (g_pHyprRenderer->m_cursorTicker)
-                wl_event_source_timer_update(g_pHyprRenderer->m_cursorTicker, 0);
+            Animation::mgr()               = makeUnique<Animation::CHyprAnimationManager>();
+            Config::animationTree()        = makeUnique<Config::CAnimationTreeController>();
+            Config::workspaceRuleMgr()     = makeUnique<Config::CWorkspaceRuleManager>();
+            Layout::mgr()                  = makeUnique<Layout::CLayoutManager>();
+            Render::decorationPositioner() = makeUnique<Render::CDecorationPositioner>();
+            Render::renderer()             = makeUnique<CMinimizeTestRenderer>();
+            if (Render::renderer()->m_cursorTicker)
+                wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
 
             PROTO::presentation    = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "win-min-presentation");
             PROTO::compositor      = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "win-min-compositor");
@@ -193,10 +196,10 @@ namespace {
             PROTO::textInputV3     = makeUnique<CTextInputV3Protocol>(&zwp_text_input_manager_v3_interface, 1, "win-min-ti3");
             PROTO::ime             = makeUnique<CInputMethodV2Protocol>(&zwp_input_method_manager_v2_interface, 1, "win-min-ime");
 
-            g_pSeatManager        = makeUnique<CSeatManager>();
-            g_pInputManager       = makeUnique<CInputManager>();
-            g_pSessionLockManager = makeUnique<CSessionLockManager>();
-            Pointer::mgr()        = makeUnique<Pointer::CPointerManager>();
+            Seat::mgr()        = makeUnique<Seat::CSeatManager>();
+            Input::mgr()       = makeUnique<Input::CInputManager>();
+            SessionLock::mgr() = makeUnique<SessionLock::CSessionLockManager>();
+            Pointer::mgr()     = makeUnique<Pointer::CPointerManager>();
 
             auto output            = makeShared<CMinimizeTestOutput>();
             output->name           = "min-test-mon";
@@ -221,35 +224,36 @@ namespace {
             if (!m_installedGlobals)
                 return;
 
-            Pointer::mgr()             = std::move(m_previousPointerMgr);
-            g_pSessionLockManager      = std::move(m_previousSessionLockMgr);
-            g_pInputManager            = std::move(m_previousInputMgr);
-            g_pSeatManager             = std::move(m_previousSeatMgr);
-            PROTO::ime                 = std::move(m_previousIme);
-            PROTO::textInputV3         = std::move(m_previousTextInputV3);
-            PROTO::textInputV1         = std::move(m_previousTextInputV1);
-            PROTO::virtualPointer      = std::move(m_previousVirtualPointer);
-            PROTO::virtualKeyboard     = std::move(m_previousVirtualKeyboard);
-            PROTO::sessionLock         = std::move(m_previousSessionLock);
-            PROTO::idle                = std::move(m_previousIdle);
-            PROTO::idleInhibit         = std::move(m_previousIdleInhibit);
-            PROTO::cursorShape         = std::move(m_previousCursorShape);
-            PROTO::seat                = std::move(m_previousSeat);
-            PROTO::xdgShell            = std::move(m_previousXdgShell);
-            PROTO::compositor          = std::move(m_previousCoreCompositor);
-            PROTO::presentation        = std::move(m_previousPresentation);
-            g_layoutManager            = std::move(m_previousLayout);
-            Config::workspaceRuleMgr() = std::move(m_previousWorkspaceRules);
-            g_pDecorationPositioner    = std::move(m_previousDecoPositioner);
-            g_pHyprRenderer            = std::move(m_previousRenderer);
-            Animation::mgr()           = std::move(m_previousAnimations);
-            Config::animationTree()    = std::move(m_previousTree);
-            Config::mgr()              = std::move(m_previousConfig);
-            Config::watcher()          = std::move(m_previousWatcher);
+            Pointer::mgr()                 = std::move(m_previousPointerMgr);
+            SessionLock::mgr()             = std::move(m_previousSessionLockMgr);
+            Input::mgr()                   = std::move(m_previousInputMgr);
+            Seat::mgr()                    = std::move(m_previousSeatMgr);
+            PROTO::ime                     = std::move(m_previousIme);
+            PROTO::textInputV3             = std::move(m_previousTextInputV3);
+            PROTO::textInputV1             = std::move(m_previousTextInputV1);
+            PROTO::virtualPointer          = std::move(m_previousVirtualPointer);
+            PROTO::virtualKeyboard         = std::move(m_previousVirtualKeyboard);
+            PROTO::sessionLock             = std::move(m_previousSessionLock);
+            PROTO::idle                    = std::move(m_previousIdle);
+            PROTO::idleInhibit             = std::move(m_previousIdleInhibit);
+            PROTO::cursorShape             = std::move(m_previousCursorShape);
+            PROTO::seat                    = std::move(m_previousSeat);
+            PROTO::xdgShell                = std::move(m_previousXdgShell);
+            PROTO::compositor              = std::move(m_previousCoreCompositor);
+            PROTO::presentation            = std::move(m_previousPresentation);
+            Layout::mgr()                  = std::move(m_previousLayout);
+            Config::workspaceRuleMgr()     = std::move(m_previousWorkspaceRules);
+            Render::decorationPositioner() = std::move(m_previousDecoPositioner);
+            Render::renderer()             = std::move(m_previousRenderer);
+            Animation::mgr()               = std::move(m_previousAnimations);
+            Config::animationTree()        = std::move(m_previousTree);
+            Config::mgr()                  = std::move(m_previousConfig);
+            Config::watcher()              = std::move(m_previousWatcher);
             if (Config::mgr())
                 CConfigValueBase::flushCaches();
-            g_pEventLoopManager    = std::move(m_previousEventLoop);
-            g_pCompositor          = std::move(m_previousCompositor);
+            IPC::Socket2::sock()   = std::move(m_previousSocket2);
+            EventLoop::mgr()       = std::move(m_previousEventLoop);
+            Core::compositor()     = std::move(m_previousCompositor);
             Desktop::windowState() = std::move(m_previousWindows);
             Event::bus()           = std::move(m_previousEventBus);
         }
@@ -283,10 +287,11 @@ namespace {
         std::vector<PHLWINDOW>                                     m_windows;
 
         bool                                                       m_installedGlobals = false;
-        UP<CCompositor>                                            m_previousCompositor;
-        UP<CEventLoopManager>                                      m_previousEventLoop;
+        UP<Core::CCompositor>                                      m_previousCompositor;
+        UP<EventLoop::CEventLoopManager>                           m_previousEventLoop;
+        UP<IPC::Socket2::CSocket2>                                 m_previousSocket2;
         UP<IHyprRenderer>                                          m_previousRenderer;
-        UP<CDecorationPositioner>                                  m_previousDecoPositioner;
+        UP<Render::CDecorationPositioner>                          m_previousDecoPositioner;
         UP<Desktop::CWindowState>                                  m_previousWindows;
         UP<Event::CEventBus>                                       m_previousEventBus;
         UP<Config::CConfigWatcher>                                 m_previousWatcher;
@@ -295,9 +300,9 @@ namespace {
         UP<Config::CAnimationTreeController>                       m_previousTree;
         UP<Config::CWorkspaceRuleManager>                          m_previousWorkspaceRules;
         UP<Layout::CLayoutManager>                                 m_previousLayout;
-        UP<CSeatManager>                                           m_previousSeatMgr;
-        UP<CInputManager>                                          m_previousInputMgr;
-        UP<CSessionLockManager>                                    m_previousSessionLockMgr;
+        UP<Seat::CSeatManager>                                     m_previousSeatMgr;
+        UP<Input::CInputManager>                                   m_previousInputMgr;
+        UP<SessionLock::CSessionLockManager>                       m_previousSessionLockMgr;
         UP<Pointer::CPointerManager>                               m_previousPointerMgr;
         UP<CWLSeatProtocol>                                        m_previousSeat;
         UP<CCursorShapeProtocol>                                   m_previousCursorShape;

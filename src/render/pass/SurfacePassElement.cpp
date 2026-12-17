@@ -7,7 +7,7 @@
 #include "../../desktop/view/window/Window.hpp"
 #include "../../protocols/core/Compositor.hpp"
 #include "../../protocols/DRMSyncobj.hpp"
-#include "../../managers/input/InputManager.hpp"
+#include "../../input/InputManager.hpp"
 #include "../../layout/LayoutManager.hpp"
 #include "../Renderer.hpp"
 #include "../SurfaceGeometry.hpp"
@@ -19,11 +19,11 @@
 using namespace Hyprutils::Utils;
 
 static bool isInteractiveResize(const PHLWINDOW& window) {
-    if (!window || !g_layoutManager || !g_layoutManager->dragController())
+    if (!window || !Layout::mgr() || !Layout::mgr()->dragController())
         return false;
 
-    const auto TARGET = g_layoutManager->dragController()->target();
-    return TARGET && TARGET->window() == window && g_layoutManager->dragController()->mode() == MBIND_RESIZE;
+    const auto TARGET = Layout::mgr()->dragController()->target();
+    return TARGET && TARGET->window() == window && Layout::mgr()->dragController()->mode() == MBIND_RESIZE;
 }
 
 static std::optional<CBox> activeStretchCrop(const CSurfacePassElement::SRenderData& data) {
@@ -147,7 +147,7 @@ bool CSurfacePassElement::needsLiveBlur(Render::CRenderContext& ctx) {
     if (m_data.useBlurShapes && m_data.blurShapes.empty())
         return false;
 
-    const bool NEWOPTIM = g_pHyprRenderer->shouldUseNewBlurOptimizations(ctx, m_data.pLS, m_data.pWindow);
+    const bool NEWOPTIM = Render::renderer()->shouldUseNewBlurOptimizations(ctx, m_data.pLS, m_data.pWindow);
     const bool FORCE_LIVE =
         m_data.blockBlurOptimization || m_data.liquid || m_data.useBlurShapes || m_data.blurMask > 0.F || m_data.blurVariant.has_value() || m_data.blurStrength < 0.999F;
 
@@ -172,7 +172,7 @@ bool CSurfacePassElement::needsPrecomputeBlur(Render::CRenderContext& ctx) {
     if (m_data.popup)
         return false;
 
-    const bool NEWOPTIM = g_pHyprRenderer->shouldUseNewBlurOptimizations(ctx, m_data.pLS, m_data.pWindow);
+    const bool NEWOPTIM = Render::renderer()->shouldUseNewBlurOptimizations(ctx, m_data.pLS, m_data.pWindow);
     const bool FORCE_LIVE =
         m_data.blockBlurOptimization || m_data.liquid || m_data.useBlurShapes || m_data.blurMask > 0.F || m_data.blurVariant.has_value() || m_data.blurStrength < 0.999F;
 

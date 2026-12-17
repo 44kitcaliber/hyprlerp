@@ -95,7 +95,7 @@ namespace Layout::Floating::Detail {
     }
 
     inline void postWindowGeom(const SP<ITarget>& target) {
-        if (g_pCompositor && target && target->window() && IPC::Socket2::sock())
+        if (Core::compositor() && target && target->window() && IPC::Socket2::sock())
             IPC::Socket2::sock()->postEvent({"windowgeom", std::format("{:x}", rc<uintptr_t>(target->window().get()))});
     }
 

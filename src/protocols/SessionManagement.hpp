@@ -16,8 +16,10 @@
 #include "../desktop/DesktopTypes.hpp"
 
 class CXDGToplevelResource;
-class CEventLoopTimer;
-class CEventLoopManager;
+namespace EventLoop {
+    class CEventLoopTimer;
+    class CEventLoopManager;
+}
 class CXDGSessionV1Resource;
 class CXDGToplevelSessionV1Resource;
 class CXDGSessionManagementProtocol;
@@ -143,8 +145,8 @@ class CXDGSessionManagementProtocol : public IWaylandProtocol {
     std::unordered_map<std::string, SPersistedSession>         m_store;
 
     CSessionStore                                              m_diskStore;
-    SP<CEventLoopTimer>                                        m_flushTimer;
-    CEventLoopManager*                                         m_timerManager = nullptr;
+    SP<EventLoop::CEventLoopTimer>                             m_flushTimer;
+    EventLoop::CEventLoopManager*                              m_timerManager = nullptr;
 
     struct {
         CHyprSignalListener windowClose;

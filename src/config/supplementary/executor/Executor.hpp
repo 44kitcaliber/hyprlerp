@@ -9,6 +9,11 @@
 #include "../../../helpers/memory/Memory.hpp"
 #include "../../../desktop/DesktopTypes.hpp"
 #include "../../../desktop/rule/windowRule/WindowRule.hpp"
+#include "../../../helpers/memory/ManagerRegistry.hpp"
+
+namespace Event {
+    class CEventBus;
+}
 
 namespace Config::Supplementary {
     struct SExecRequest {
@@ -21,13 +26,14 @@ namespace Config::Supplementary {
         SP<Desktop::Rule::CWindowRule> rule;
     };
 
-    class CExecutor {
+    class CExecutor : public Core::Manager<Event::CEventBus> {
       public:
         CExecutor();
         ~CExecutor() = default;
 
         void                    addExecOnce(SExecRequest&& cmd);
         void                    addExecShutdown(SExecRequest&& cmd);
+        void                    setStartup(bool starting);
 
         std::optional<uint64_t> spawn(const std::string& args);
         std::optional<uint64_t> spawn(const SExecRequest& args);
@@ -50,7 +56,7 @@ namespace Config::Supplementary {
         } m_listeners;
 
         bool m_firstExecDispatched = false;
-        bool m_isLaunchingExecOnce = false;
+        bool m_isStartup           = false;
     };
 
     UP<CExecutor>& executor();

@@ -31,11 +31,12 @@
 #include <layout/LayoutManager.hpp>
 #include <layout/algorithm/TiledAlgorithm.hpp>
 #include <layout/target/WindowTarget.hpp>
-#include <managers/SessionLockManager.hpp>
-#include <managers/SeatManager.hpp>
-#include <managers/eventLoop/EventLoopManager.hpp>
-#include <managers/fullscreen/FullscreenController.hpp>
-#include <managers/input/InputManager.hpp>
+#include <sessionLock/SessionLockManager.hpp>
+#include <seat/SeatManager.hpp>
+#include <eventLoop/EventLoopManager.hpp>
+#include <ipc/s2/S2.hpp>
+#include <fullscreen/FullscreenController.hpp>
+#include <input/InputManager.hpp>
 #include <pointer/PointerManager.hpp>
 #include <protocols/CursorShape.hpp>
 #include <protocols/IdleInhibit.hpp>
@@ -125,10 +126,11 @@ namespace {
             m_display.reset(wl_display_create());
             ASSERT_TRUE(m_display);
 
-            m_previousCompositor      = std::move(g_pCompositor);
-            m_previousEventLoop       = std::move(g_pEventLoopManager);
-            m_previousRenderer        = std::move(g_pHyprRenderer);
-            m_previousDecoPositioner  = std::move(g_pDecorationPositioner);
+            m_previousCompositor      = std::move(Core::compositor());
+            m_previousEventLoop       = std::move(EventLoop::mgr());
+            m_previousSocket2         = std::move(IPC::Socket2::sock());
+            m_previousRenderer        = std::move(Render::renderer());
+            m_previousDecoPositioner  = std::move(Render::decorationPositioner());
             m_previousWindows         = std::move(Desktop::windowState());
             m_previousFocus           = std::move(Desktop::focusState());
             m_previousFullscreen      = std::move(Fullscreen::controller());
@@ -141,10 +143,10 @@ namespace {
             m_previousTree            = std::move(Config::animationTree());
             m_previousMonitorRules    = std::move(Config::monitorRuleMgr());
             m_previousWorkspaceRules  = std::move(Config::workspaceRuleMgr());
-            m_previousLayout          = std::move(g_layoutManager);
-            m_previousSeatMgr         = std::move(g_pSeatManager);
-            m_previousInputMgr        = std::move(g_pInputManager);
-            m_previousSessionLockMgr  = std::move(g_pSessionLockManager);
+            m_previousLayout          = std::move(Layout::mgr());
+            m_previousSeatMgr         = std::move(Seat::mgr());
+            m_previousInputMgr        = std::move(Input::mgr());
+            m_previousSessionLockMgr  = std::move(SessionLock::mgr());
             m_previousPointerMgr      = std::move(Pointer::mgr());
             m_previousSeat            = std::move(PROTO::seat);
             m_previousCursorShape     = std::move(PROTO::cursorShape);
@@ -165,17 +167,18 @@ namespace {
             Desktop::focusState()             = makeShared<Desktop::CFocusState>();
             Fullscreen::controller()          = makeUnique<Fullscreen::CFullscreenController>();
             State::monitorState()             = makeUnique<State::CMonitorStateTracker>();
-            g_pCompositor                     = makeUnique<CCompositor>(true);
-            g_pCompositor->m_wlDisplay        = m_display.get();
-            g_pCompositor->m_wlEventLoop      = wl_display_get_event_loop(m_display.get());
-            g_pCompositor->m_drm.fd           = -1;
-            g_pCompositor->m_drmRenderNode.fd = -1;
-            g_pCompositor->m_instancePath     = std::string(128, 'x');
+            Core::compositor()                     = makeUnique<Core::CCompositor>(true);
+            Core::compositor()->m_wlDisplay        = m_display.get();
+            Core::compositor()->m_wlEventLoop      = wl_display_get_event_loop(m_display.get());
+            Core::compositor()->m_drm.fd           = -1;
+            Core::compositor()->m_drmRenderNode.fd = -1;
+            Core::compositor()->m_instancePath     = std::string(128, 'x');
             Aquamarine::SBackendImplementationOptions backendOpts;
             backendOpts.backendType    = Aquamarine::AQ_BACKEND_NULL;
-            g_pCompositor->m_aqBackend = Aquamarine::CBackend::create({backendOpts}, Aquamarine::SBackendOptions{});
-            ASSERT_TRUE(g_pCompositor->m_aqBackend);
-            g_pEventLoopManager = makeUnique<CEventLoopManager>(m_display.get(), g_pCompositor->m_wlEventLoop);
+            Core::compositor()->m_aqBackend = Aquamarine::CBackend::create({backendOpts}, Aquamarine::SBackendOptions{});
+            ASSERT_TRUE(Core::compositor()->m_aqBackend);
+            EventLoop::mgr() = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
+            IPC::Socket2::sock() = makeUnique<IPC::Socket2::CSocket2>();
             Config::watcher()   = makeUnique<Config::CConfigWatcher>();
             Config::mgr()       = makeUnique<Config::Lua::CConfigManager>();
             CConfigValueBase::flushCaches();
@@ -183,11 +186,11 @@ namespace {
             Config::animationTree()    = makeUnique<Config::CAnimationTreeController>();
             Config::monitorRuleMgr()   = makeUnique<Config::CMonitorRuleManager>();
             Config::workspaceRuleMgr() = makeUnique<Config::CWorkspaceRuleManager>();
-            g_layoutManager            = makeUnique<Layout::CLayoutManager>();
-            g_pDecorationPositioner    = makeUnique<CDecorationPositioner>();
-            g_pHyprRenderer            = makeUnique<CNullRenderer>();
-            if (g_pHyprRenderer->m_cursorTicker)
-                wl_event_source_timer_update(g_pHyprRenderer->m_cursorTicker, 0);
+            Layout::mgr()            = makeUnique<Layout::CLayoutManager>();
+            Render::decorationPositioner()    = makeUnique<Render::CDecorationPositioner>();
+            Render::renderer()            = makeUnique<CNullRenderer>();
+            if (Render::renderer()->m_cursorTicker)
+                wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
 
             PROTO::presentation    = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "edge-tile-test-presentation");
             PROTO::compositor      = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "edge-tile-test-compositor");
@@ -203,9 +206,9 @@ namespace {
             PROTO::textInputV3     = makeUnique<CTextInputV3Protocol>(&zwp_text_input_manager_v3_interface, 1, "edge-tile-test-ti3");
             PROTO::ime             = makeUnique<CInputMethodV2Protocol>(&zwp_input_method_manager_v2_interface, 1, "edge-tile-test-ime");
 
-            g_pSeatManager        = makeUnique<CSeatManager>();
-            g_pInputManager       = makeUnique<CInputManager>();
-            g_pSessionLockManager = makeUnique<CSessionLockManager>();
+            Seat::mgr()        = makeUnique<Seat::CSeatManager>();
+            Input::mgr()       = makeUnique<Input::CInputManager>();
+            SessionLock::mgr() = makeUnique<SessionLock::CSessionLockManager>();
             Pointer::mgr()        = makeUnique<Pointer::CPointerManager>();
 
             m_monitor = makeMonitor("edge-mon-1", {0, 0}, {1920, 1080});
@@ -231,9 +234,9 @@ namespace {
         }
 
         void TearDown() override {
-            if (g_layoutManager && g_layoutManager->dragController()) {
-                g_layoutManager->dragController()->m_target.reset();
-                g_layoutManager->dragController()->m_dragMode = MBIND_INVALID;
+            if (Layout::mgr() && Layout::mgr()->dragController()) {
+                Layout::mgr()->dragController()->m_target.reset();
+                Layout::mgr()->dragController()->m_dragMode = MBIND_INVALID;
             }
             if (Desktop::windowState())
                 Desktop::windowState()->clear();
@@ -246,9 +249,9 @@ namespace {
                 return;
 
             Pointer::mgr()             = std::move(m_previousPointerMgr);
-            g_pSessionLockManager      = std::move(m_previousSessionLockMgr);
-            g_pInputManager            = std::move(m_previousInputMgr);
-            g_pSeatManager             = std::move(m_previousSeatMgr);
+            SessionLock::mgr()      = std::move(m_previousSessionLockMgr);
+            Input::mgr()            = std::move(m_previousInputMgr);
+            Seat::mgr()             = std::move(m_previousSeatMgr);
             PROTO::ime                 = std::move(m_previousIme);
             PROTO::textInputV3         = std::move(m_previousTextInputV3);
             PROTO::textInputV1         = std::move(m_previousTextInputV1);
@@ -262,19 +265,20 @@ namespace {
             PROTO::xdgShell            = std::move(m_previousXdgShell);
             PROTO::compositor          = std::move(m_previousCoreCompositor);
             PROTO::presentation        = std::move(m_previousPresentation);
-            g_layoutManager            = std::move(m_previousLayout);
+            Layout::mgr()            = std::move(m_previousLayout);
             Config::workspaceRuleMgr() = std::move(m_previousWorkspaceRules);
             Config::monitorRuleMgr()   = std::move(m_previousMonitorRules);
-            g_pDecorationPositioner    = std::move(m_previousDecoPositioner);
-            g_pHyprRenderer            = std::move(m_previousRenderer);
+            Render::decorationPositioner()    = std::move(m_previousDecoPositioner);
+            Render::renderer()            = std::move(m_previousRenderer);
             Animation::mgr()           = std::move(m_previousAnimations);
             Config::animationTree()    = std::move(m_previousTree);
             Config::mgr()              = std::move(m_previousConfig);
             Config::watcher()          = std::move(m_previousWatcher);
             if (Config::mgr())
                 CConfigValueBase::flushCaches();
-            g_pEventLoopManager      = std::move(m_previousEventLoop);
-            g_pCompositor            = std::move(m_previousCompositor);
+            IPC::Socket2::sock()      = std::move(m_previousSocket2);
+            EventLoop::mgr()      = std::move(m_previousEventLoop);
+            Core::compositor()            = std::move(m_previousCompositor);
             Event::bus()             = std::move(m_previousEventBus);
             State::monitorState()    = std::move(m_previousMonitorState);
             Fullscreen::controller() = std::move(m_previousFullscreen);
@@ -344,10 +348,11 @@ namespace {
         std::vector<PHLWINDOW>                                     m_windows;
 
         bool                                                       m_installedGlobals = false;
-        UP<CCompositor>                                            m_previousCompositor;
-        UP<CEventLoopManager>                                      m_previousEventLoop;
+        UP<Core::CCompositor>                                            m_previousCompositor;
+        UP<EventLoop::CEventLoopManager>                                      m_previousEventLoop;
+        UP<IPC::Socket2::CSocket2>         m_previousSocket2;
         UP<IHyprRenderer>                                          m_previousRenderer;
-        UP<CDecorationPositioner>                                  m_previousDecoPositioner;
+        UP<Render::CDecorationPositioner>                                  m_previousDecoPositioner;
         UP<Desktop::CWindowState>                                  m_previousWindows;
         SP<Desktop::CFocusState>                                   m_previousFocus;
         UP<Fullscreen::CFullscreenController>                      m_previousFullscreen;
@@ -360,9 +365,9 @@ namespace {
         UP<Config::CMonitorRuleManager>                            m_previousMonitorRules;
         UP<Config::CWorkspaceRuleManager>                          m_previousWorkspaceRules;
         UP<Layout::CLayoutManager>                                 m_previousLayout;
-        UP<CSeatManager>                                           m_previousSeatMgr;
-        UP<CInputManager>                                          m_previousInputMgr;
-        UP<CSessionLockManager>                                    m_previousSessionLockMgr;
+        UP<Seat::CSeatManager>                                           m_previousSeatMgr;
+        UP<Input::CInputManager>                                          m_previousInputMgr;
+        UP<SessionLock::CSessionLockManager>                                    m_previousSessionLockMgr;
         UP<Pointer::CPointerManager>                               m_previousPointerMgr;
         UP<CWLSeatProtocol>                                        m_previousSeat;
         UP<CCursorShapeProtocol>                                   m_previousCursorShape;
@@ -578,7 +583,7 @@ TEST_F(FloatingEdgeTilingUnit, RecalculateRefitsEdgeTiledAndDropsStale) {
     wPinned->m_state |= WINDOW_STATE_PINNED;
     wHidden->setHidden(true);
     Fullscreen::controller()->setFullscreenMode(wMax, FSMODE_MAXIMIZED);
-    g_layoutManager->dragController()->m_target = wDrag->layoutTarget();
+    Layout::mgr()->dragController()->m_target = wDrag->layoutTarget();
 
     const CBox PINNED_POS = wPinned->layoutTarget()->position();
     const CBox HIDDEN_POS = wHidden->layoutTarget()->position();
@@ -714,8 +719,8 @@ TEST_F(FloatingEdgeTilingUnit, ReservedDecorationExtentsAvoidWorkAreaOverlap) {
     constexpr double BAR_H = 32.0;
     auto             deco  = makeShared<CReservedTopDecoStub>(w, BAR_H);
     w->presentation().addDecoration(deco);
-    g_pDecorationPositioner->onWindowMap(w);
-    g_pDecorationPositioner->onWindowUpdate(w);
+    Render::decorationPositioner()->onWindowMap(w);
+    Render::decorationPositioner()->onWindowUpdate(w);
 
     const auto RESERVED = w->getFullWindowReservedArea();
     ASSERT_GE(RESERVED.topLeft.y, BAR_H);
@@ -768,8 +773,8 @@ TEST_F(FloatingEdgeTilingUnit, ReservedDecorationExtentsAvoidWorkAreaOverlap) {
     auto wFloat = makeWindow({200, 50, 500, 400});
     auto deco2  = makeShared<CReservedTopDecoStub>(wFloat, BAR_H);
     wFloat->presentation().addDecoration(deco2);
-    g_pDecorationPositioner->onWindowMap(wFloat);
-    g_pDecorationPositioner->onWindowUpdate(wFloat);
+    Render::decorationPositioner()->onWindowMap(wFloat);
+    Render::decorationPositioner()->onWindowUpdate(wFloat);
     m_space->m_floatingWorkArea = {0, 60, 1920, 1020};
     m_floating->recalculate();
     EXPECT_GE(wFloat->layoutTarget()->position().y, 60.0 + TOP);
@@ -791,10 +796,10 @@ TEST_F(FloatingEdgeTilingUnit, PairedSplitResizeBetweenSnappedWindows) {
     auto             decoR = makeShared<CReservedTopDecoStub>(wRight, BAR_H);
     wLeft->presentation().addDecoration(decoL);
     wRight->presentation().addDecoration(decoR);
-    g_pDecorationPositioner->onWindowMap(wLeft);
-    g_pDecorationPositioner->onWindowUpdate(wLeft);
-    g_pDecorationPositioner->onWindowMap(wRight);
-    g_pDecorationPositioner->onWindowUpdate(wRight);
+    Render::decorationPositioner()->onWindowMap(wLeft);
+    Render::decorationPositioner()->onWindowUpdate(wLeft);
+    Render::decorationPositioner()->onWindowMap(wRight);
+    Render::decorationPositioner()->onWindowUpdate(wRight);
 
     const auto   RES_L = wLeft->getFullWindowReservedArea();
     const auto   RES_R = wRight->getFullWindowReservedArea();
@@ -933,8 +938,8 @@ TEST_F(FloatingEdgeTilingUnit, ManualDropClampsTitlebarBelowTopBar) {
     constexpr double BAR_H = 32.0;
     auto             deco  = makeShared<CReservedTopDecoStub>(w, BAR_H);
     w->presentation().addDecoration(deco);
-    g_pDecorationPositioner->onWindowMap(w);
-    g_pDecorationPositioner->onWindowUpdate(w);
+    Render::decorationPositioner()->onWindowMap(w);
+    Render::decorationPositioner()->onWindowUpdate(w);
     const auto RES = w->getFullWindowReservedArea();
 
     // Pushing window upward during drag clamps live so the 32px titlebar never overlaps the 36px top bar.

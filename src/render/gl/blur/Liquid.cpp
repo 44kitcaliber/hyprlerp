@@ -9,7 +9,7 @@
 #include "../../../config/ConfigValue.hpp"
 #include "../../../event/EventBus.hpp"
 #include "../../../helpers/Color.hpp"
-#include "../../../managers/input/InputManager.hpp"
+#include "../../../input/InputManager.hpp"
 #include "../../../output/Monitor.hpp"
 
 #include <algorithm>
@@ -321,7 +321,7 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
             }
         }
         if (!cache.finalFB)
-            cache.finalFB = g_pHyprRenderer->createFB("liquid-sdf");
+            cache.finalFB = Render::renderer()->createFB("liquid-sdf");
     }
     if (!cache.finalFB) {
         cache.valid = false;
@@ -357,7 +357,7 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
     const auto&              seedFBs  = impl.m_liquidScratchFBs;
     const auto&              smoothFB = impl.m_liquidScratchFBs[2];
 
-    CFramebufferBindingGuard bindings{g_pHyprOpenGL};
+    CFramebufferBindingGuard bindings{Render::GL::gl()};
     const bool               blendBefore = impl.blendEnabled();
     const CScopeGuard        restoreState([&] {
         glBindSampler(0, 0);
@@ -841,9 +841,9 @@ void Render::GL::bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP
 
     Vector2D pointerPx  = {};
     bool     hasPointer = false;
-    if (g_pInputManager && ctx.m_data.pMonitor) {
+    if (Input::mgr() && ctx.m_data.pMonitor) {
         const auto& mon   = ctx.m_data.pMonitor;
-        const auto  local = (g_pInputManager->getMouseCoordsInternal() - mon->m_position) * mon->m_scale;
+        const auto  local = (Input::mgr()->getMouseCoordsInternal() - mon->m_position) * mon->m_scale;
         if (local.x >= -200.0 && local.y >= -200.0 && local.x <= mon->m_transformedSize.x + 200.0 && local.y <= mon->m_transformedSize.y + 200.0) {
             pointerPx  = local;
             hasPointer = true;

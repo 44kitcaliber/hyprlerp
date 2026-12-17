@@ -2,7 +2,7 @@
 #include "../config/ConfigValue.hpp"
 #include "../Compositor.hpp"
 #include "../render/Renderer.hpp"
-#include "../managers/eventLoop/EventLoopManager.hpp"
+#include "../eventLoop/EventLoopManager.hpp"
 #include "OutputCommitCoordinator.hpp"
 
 using namespace Render::GL;
@@ -19,7 +19,7 @@ CMonitorFrameScheduler::CMonitorFrameScheduler(PHLMONITOR m) : m_monitor(m) {
 bool CMonitorFrameScheduler::newSchedulingEnabled() {
     static auto PENABLENEW = CConfigValue<Config::BOOL>("render:new_render_scheduling");
 
-    return *PENABLENEW && g_pHyprRenderer->explicitSyncSupported() && m_monitor && !m_monitor->m_directScanoutIsActive && (!m_monitor->m_commitCoordinator->asyncEnabled());
+    return *PENABLENEW && Render::renderer()->explicitSyncSupported() && m_monitor && !m_monitor->m_directScanoutIsActive && (!m_monitor->m_commitCoordinator->asyncEnabled());
 }
 
 void CMonitorFrameScheduler::onSyncFired() {
@@ -66,7 +66,7 @@ void CMonitorFrameScheduler::onSyncFired() {
     // get a ref to ourselves. renderMonitor can destroy this scheduler if it decides to perform a monitor reload
     auto self = m_self;
 
-    g_pHyprRenderer->renderMonitor(PMONITOR, false);
+    Render::renderer()->renderMonitor(PMONITOR, false);
 
     if (!self)
         return;
@@ -95,13 +95,13 @@ void CMonitorFrameScheduler::onPresented() {
 
     m_pendingThird = false;
 
-    g_pEventLoopManager->doLater([m = PHLMONITORREF{PMONITOR}, self = m_self] {
+    EventLoop::mgr()->doLater([m = PHLMONITORREF{PMONITOR}, self = m_self] {
         if (!m || !m->m_output)
             return;
 
         auto ml = m.lock();
 
-        g_pHyprRenderer->commitPendingAndDoExplicitSync(ml);
+        Render::renderer()->commitPendingAndDoExplicitSync(ml);
 
         if (self)
             self->m_renderAtFrame = true;
@@ -132,7 +132,7 @@ void CMonitorFrameScheduler::onFrame() {
     if (!newSchedulingEnabled()) {
         PMONITOR->m_lastPresentationTimer.reset();
 
-        g_pHyprRenderer->renderMonitor(PMONITOR);
+        Render::renderer()->renderMonitor(PMONITOR);
         return;
     }
 
@@ -149,7 +149,7 @@ void CMonitorFrameScheduler::onFrame() {
     // FIXME: this is horrible. "renderMonitor" should not be able to do that.
     auto self = m_self;
 
-    g_pHyprRenderer->renderMonitor(PMONITOR);
+    Render::renderer()->renderMonitor(PMONITOR);
 
     if (!self)
         return;
@@ -158,7 +158,7 @@ void CMonitorFrameScheduler::onFrame() {
 }
 
 void CMonitorFrameScheduler::onFinishRender() {
-    m_sync = g_pHyprRenderer->createSyncFDManager(); // this destroys the old sync
+    m_sync = Render::renderer()->createSyncFDManager(); // this destroys the old sync
     if (!m_sync || !m_sync->isValid()) {
         LOG(Log::ERR, "CMonitorFrameScheduler: explicit sync failed, falling back to frame events");
         m_sync.reset();
@@ -166,7 +166,7 @@ void CMonitorFrameScheduler::onFinishRender() {
         return;
     }
 
-    g_pEventLoopManager->doOnReadable(m_sync->fd().duplicate(), [this, self = m_self] {
+    EventLoop::mgr()->doOnReadable(m_sync->fd().duplicate(), [this, self = m_self] {
         if (!self) // might've gotten destroyed
             return;
         onSyncFired();
@@ -174,7 +174,7 @@ void CMonitorFrameScheduler::onFinishRender() {
 }
 
 bool CMonitorFrameScheduler::canRender() {
-    if ((g_pCompositor->m_aqBackend->hasSession() && !g_pCompositor->m_aqBackend->session->active) || !g_pCompositor->m_sessionActive) {
+    if ((Core::compositor()->m_aqBackend->hasSession() && !Core::compositor()->m_aqBackend->session->active) || !Core::compositor()->m_sessionActive) {
         LOG(Log::WARN, "Attempted to render frame on inactive session!");
         return false; // cannot draw on session inactive (different tty)
     }

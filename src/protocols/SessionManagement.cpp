@@ -8,8 +8,8 @@
 #include "../Compositor.hpp"
 #include "../desktop/view/window/Window.hpp"
 #include "../event/EventBus.hpp"
-#include "../managers/eventLoop/EventLoopManager.hpp"
-#include "../managers/fullscreen/FullscreenController.hpp"
+#include "../eventLoop/EventLoopManager.hpp"
+#include "../fullscreen/FullscreenController.hpp"
 #include "../output/Monitor.hpp"
 #include "../workspace/HLWorkspace.hpp"
 
@@ -378,8 +378,8 @@ CXDGSessionManagementProtocol::~CXDGSessionManagementProtocol() {
         captureAllActiveWindows();
         flush();
     } catch (...) { ; }
-    if (m_flushTimer && m_timerManager && g_pEventLoopManager && m_timerManager == g_pEventLoopManager.get())
-        g_pEventLoopManager->removeTimer(m_flushTimer);
+    if (m_flushTimer && m_timerManager && EventLoop::mgr() && m_timerManager == EventLoop::mgr().get())
+        EventLoop::mgr()->removeTimer(m_flushTimer);
     m_flushTimer.reset();
     m_timerManager = nullptr;
 }
@@ -735,15 +735,15 @@ void CXDGSessionManagementProtocol::scheduleFlush(const std::string& sessionId) 
     if (const auto IT = m_store.find(sessionId); IT != m_store.end())
         IT->second.dirty = true;
 
-    if (!g_pEventLoopManager) {
+    if (!EventLoop::mgr()) {
         flush();
         return;
     }
 
-    if (!m_flushTimer || m_timerManager != g_pEventLoopManager.get()) {
-        m_timerManager = g_pEventLoopManager.get();
-        m_flushTimer   = makeShared<CEventLoopTimer>(std::nullopt, [this](SP<CEventLoopTimer>, void*) { flush(); }, nullptr);
-        g_pEventLoopManager->addTimer(m_flushTimer);
+    if (!m_flushTimer || m_timerManager != EventLoop::mgr().get()) {
+        m_timerManager = EventLoop::mgr().get();
+        m_flushTimer   = makeShared<EventLoop::CEventLoopTimer>(std::nullopt, [this](SP<EventLoop::CEventLoopTimer>, void*) { flush(); }, nullptr);
+        EventLoop::mgr()->addTimer(m_flushTimer);
     }
 
     m_flushTimer->updateTimeout(std::chrono::milliseconds(FLUSH_DEBOUNCE_MS));

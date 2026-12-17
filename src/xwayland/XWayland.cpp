@@ -7,6 +7,13 @@
 #include "../state/MonitorState.hpp"
 #include <cmath>
 
+using namespace XWayland;
+
+UP<CXWayland>& XWayland::xwayland() {
+    static UP<CXWayland> p;
+    return p;
+}
+
 CXWayland::CXWayland(const bool wantsEnabled) {
 #ifndef NO_XWAYLAND
     // Disable Xwayland and clean up if the user disabled it.

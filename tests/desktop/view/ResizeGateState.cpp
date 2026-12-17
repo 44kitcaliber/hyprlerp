@@ -10,7 +10,7 @@
 #include <desktop/view/window/WindowBackend.hpp>
 #include <event/EventBus.hpp>
 #include <layout/LayoutManager.hpp>
-#include <managers/eventLoop/EventLoopManager.hpp>
+#include <eventLoop/EventLoopManager.hpp>
 #include <protocols/PresentationTime.hpp>
 #include <protocols/XDGShell.hpp>
 #include <protocols/core/Compositor.hpp>
@@ -39,15 +39,15 @@ namespace {
             ASSERT_NE(m_client, nullptr);
             server.take();
 
-            m_previousCompositor     = std::move(g_pCompositor);
-            m_previousEventLoop      = std::move(g_pEventLoopManager);
+            m_previousCompositor     = std::move(Core::compositor());
+            m_previousEventLoop      = std::move(EventLoop::mgr());
             m_previousWindows        = std::move(Desktop::windowState());
             m_previousEventBus       = std::move(Event::bus());
             m_previousWatcher        = std::move(Config::watcher());
             m_previousConfig         = std::move(Config::mgr());
             m_previousAnimations     = std::move(Animation::mgr());
             m_previousTree           = std::move(Config::animationTree());
-            m_previousLayout         = std::move(g_layoutManager);
+            m_previousLayout         = std::move(Layout::mgr());
             m_previousPresentation   = std::move(PROTO::presentation);
             m_previousCoreCompositor = std::move(PROTO::compositor);
             m_previousXdgShell       = std::move(PROTO::xdgShell);
@@ -55,19 +55,19 @@ namespace {
 
             Event::bus()                      = makeUnique<Event::CEventBus>();
             Desktop::windowState()            = makeUnique<Desktop::CWindowState>();
-            g_pCompositor                     = makeUnique<CCompositor>(true);
-            g_pCompositor->m_wlDisplay        = m_display.get();
-            g_pCompositor->m_wlEventLoop      = wl_display_get_event_loop(m_display.get());
-            g_pCompositor->m_drm.fd           = -1;
-            g_pCompositor->m_drmRenderNode.fd = -1;
-            g_pCompositor->m_instancePath     = std::string(128, 'x');
-            g_pEventLoopManager               = makeUnique<CEventLoopManager>(m_display.get(), g_pCompositor->m_wlEventLoop);
+            Core::compositor()                     = makeUnique<Core::CCompositor>(true);
+            Core::compositor()->m_wlDisplay        = m_display.get();
+            Core::compositor()->m_wlEventLoop      = wl_display_get_event_loop(m_display.get());
+            Core::compositor()->m_drm.fd           = -1;
+            Core::compositor()->m_drmRenderNode.fd = -1;
+            Core::compositor()->m_instancePath     = std::string(128, 'x');
+            EventLoop::mgr()               = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
             Config::watcher()                 = makeUnique<Config::CConfigWatcher>();
             Config::mgr()                     = makeUnique<Config::Lua::CConfigManager>();
             CConfigValueBase::flushCaches();
             Animation::mgr()        = makeUnique<Animation::CHyprAnimationManager>();
             Config::animationTree() = makeUnique<Config::CAnimationTreeController>();
-            g_layoutManager         = makeUnique<Layout::CLayoutManager>();
+            Layout::mgr()         = makeUnique<Layout::CLayoutManager>();
             PROTO::presentation     = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "resize-gate-presentation");
             PROTO::compositor       = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "resize-gate-compositor");
             PROTO::xdgShell         = makeUnique<CXDGShellProtocol>(&xdg_wm_base_interface, 6, "resize-gate-xdg-shell");
@@ -100,15 +100,15 @@ namespace {
             PROTO::xdgShell         = std::move(m_previousXdgShell);
             PROTO::compositor       = std::move(m_previousCoreCompositor);
             PROTO::presentation     = std::move(m_previousPresentation);
-            g_layoutManager         = std::move(m_previousLayout);
+            Layout::mgr()         = std::move(m_previousLayout);
             Animation::mgr()        = std::move(m_previousAnimations);
             Config::animationTree() = std::move(m_previousTree);
             Config::mgr()           = std::move(m_previousConfig);
             Config::watcher()       = std::move(m_previousWatcher);
             if (Config::mgr())
                 CConfigValueBase::flushCaches();
-            g_pEventLoopManager    = std::move(m_previousEventLoop);
-            g_pCompositor          = std::move(m_previousCompositor);
+            EventLoop::mgr()    = std::move(m_previousEventLoop);
+            Core::compositor()          = std::move(m_previousCompositor);
             Desktop::windowState() = std::move(m_previousWindows);
             Event::bus()           = std::move(m_previousEventBus);
         }
@@ -125,8 +125,8 @@ namespace {
 
       private:
         bool                                 m_installedGlobals = false;
-        UP<CCompositor>                      m_previousCompositor;
-        UP<CEventLoopManager>                m_previousEventLoop;
+        UP<Core::CCompositor>                      m_previousCompositor;
+        UP<EventLoop::CEventLoopManager>                m_previousEventLoop;
         UP<Desktop::CWindowState>            m_previousWindows;
         UP<Event::CEventBus>                 m_previousEventBus;
         UP<Config::CConfigWatcher>           m_previousWatcher;

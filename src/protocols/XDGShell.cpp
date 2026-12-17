@@ -4,8 +4,8 @@
 #include <array>
 #include "../Compositor.hpp"
 #include "../helpers/string/StringUtils.hpp"
-#include "../managers/SeatManager.hpp"
-#include "../managers/eventLoop/EventLoopManager.hpp"
+#include "../seat/SeatManager.hpp"
+#include "../eventLoop/EventLoopManager.hpp"
 #include "../output/Monitor.hpp"
 #include "core/Seat.hpp"
 #include "core/Compositor.hpp"
@@ -195,7 +195,7 @@ CXDGToplevelResource::CXDGToplevelResource(SP<CXdgToplevel> resource_, SP<CXDGSu
 
         const auto OWNER = m_owner.lock();
         const auto SURF  = OWNER ? OWNER->m_surface.lock() : nullptr;
-        if (!g_pSeatManager->pointerButtonSerialValid(SEAT, serial, SURF)) {
+        if (!Seat::mgr()->pointerButtonSerialValid(SEAT, serial, SURF)) {
             LOG(Log::DEBUG, "Ignoring xdg_toplevel.move with an invalid serial");
             return;
         }
@@ -220,7 +220,7 @@ CXDGToplevelResource::CXDGToplevelResource(SP<CXdgToplevel> resource_, SP<CXDGSu
 
         const auto OWNER = m_owner.lock();
         const auto SURF  = OWNER ? OWNER->m_surface.lock() : nullptr;
-        if (!g_pSeatManager->pointerButtonSerialValid(SEAT, serial, SURF)) {
+        if (!Seat::mgr()->pointerButtonSerialValid(SEAT, serial, SURF)) {
             LOG(Log::DEBUG, "Ignoring xdg_toplevel.resize with an invalid serial");
             return;
         }
@@ -489,7 +489,7 @@ void CXDGToplevelResource::scheduleStateApplication() {
     if (m_stateUpdate)
         return;
 
-    m_stateUpdate = g_pEventLoopManager->doLaterLock([this] { applyPendingState(); });
+    m_stateUpdate = EventLoop::mgr()->doLaterLock([this] { applyPendingState(); });
 }
 
 void CXDGToplevelResource::configureIfMapped() {
@@ -668,9 +668,9 @@ uint32_t CXDGSurfaceResource::scheduleConfigure() {
     if (m_stateUpdate)
         return m_scheduledSerial;
 
-    m_stateUpdate = g_pEventLoopManager->doLaterLock([this] { configure(); });
+    m_stateUpdate = EventLoop::mgr()->doLaterLock([this] { configure(); });
 
-    m_scheduledSerial = wl_display_next_serial(g_pCompositor->m_wlDisplay);
+    m_scheduledSerial = wl_display_next_serial(Core::compositor()->m_wlDisplay);
 
     return m_scheduledSerial;
 }
@@ -939,7 +939,7 @@ void CXDGWMBase::ping() {
 }
 
 CXDGShellProtocol::CXDGShellProtocol(const wl_interface* iface, const int& ver, const std::string& name) : IWaylandProtocol(iface, ver, name) {
-    m_grab                       = makeShared<CSeatGrab>();
+    m_grab                       = makeShared<Seat::CSeatGrab>();
     m_grab->m_keyboard           = true;
     m_grab->m_pointer            = true;
     m_grab->m_includeSubsurfaces = true;
@@ -993,7 +993,7 @@ void CXDGShellProtocol::addOrStartGrab(SP<CXDGPopupResource> popup) {
         m_grab->add(popup->m_surface->m_surface.lock());
         if (popup->m_parent)
             m_grab->add(popup->m_parent->m_surface.lock());
-        g_pSeatManager->setGrab(m_grab);
+        Seat::mgr()->setGrab(m_grab);
         m_grabbed.emplace_back(popup);
         return;
     }
@@ -1008,7 +1008,9 @@ void CXDGShellProtocol::addOrStartGrab(SP<CXDGPopupResource> popup) {
 
 void CXDGShellProtocol::onPopupDestroy(WP<CXDGPopupResource> popup) {
     if (popup == m_grabOwner) {
-        g_pSeatManager->setGrab(nullptr);
+        if (Seat::mgr()->m_seatGrab == m_grab)
+            Seat::mgr()->setGrab(nullptr);
+
         for (auto const& g : m_grabbed) {
             g->done();
         }

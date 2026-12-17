@@ -9,9 +9,9 @@
 #include <protocols/InputMethodV2.hpp>
 #include <Compositor.hpp>
 #include <event/EventBus.hpp>
-#include <managers/SeatManager.hpp>
-#include <managers/eventLoop/EventLoopManager.hpp>
-#include <managers/input/InputManager.hpp>
+#include <seat/SeatManager.hpp>
+#include <eventLoop/EventLoopManager.hpp>
+#include <input/InputManager.hpp>
 
 #include <config/ConfigManager.hpp>
 #include <config/ConfigValue.hpp>
@@ -399,39 +399,39 @@ class CDataDeviceDragTest : public CDataDeviceTest {
   protected:
     void SetUp() override {
         ASSERT_NO_FATAL_FAILURE(CDataDeviceTest::SetUp());
-        m_previousCompositor            = std::move(g_pCompositor);
-        m_previousEventLoop             = std::move(g_pEventLoopManager);
-        m_previousEventBus              = std::move(Event::bus());
-        m_previousSeat                  = std::move(PROTO::seat);
-        m_previousSeatManager           = std::move(g_pSeatManager);
-        m_previousCursorShape           = std::move(PROTO::cursorShape);
-        m_previousIdleInhibit           = std::move(PROTO::idleInhibit);
-        m_previousVirtualKeyboard       = std::move(PROTO::virtualKeyboard);
-        m_previousVirtualPointer        = std::move(PROTO::virtualPointer);
-        m_previousTextInputV1           = std::move(PROTO::textInputV1);
-        m_previousTextInputV3           = std::move(PROTO::textInputV3);
-        m_previousIME                   = std::move(PROTO::ime);
-        m_previousInput                 = std::move(g_pInputManager);
-        m_previousData                  = std::move(PROTO::data);
-        m_installedGlobals              = true;
-        Event::bus()                    = makeUnique<Event::CEventBus>();
-        g_pCompositor                   = makeUnique<CCompositor>(true);
-        g_pCompositor->m_wlDisplay      = display();
-        g_pCompositor->m_isShuttingDown = true; // skip input hit testing
-        g_pEventLoopManager             = makeUnique<CEventLoopManager>(display(), wl_display_get_event_loop(display()));
-        PROTO::seat                     = makeUnique<CWLSeatProtocol>(&wl_seat_interface, 9, "dnd-test-seat");
-        g_pSeatManager                  = makeUnique<CSeatManager>();
-        PROTO::cursorShape              = makeUnique<CCursorShapeProtocol>(&wp_cursor_shape_manager_v1_interface, 1, "dnd-test-cursor");
-        PROTO::idleInhibit              = makeUnique<CIdleInhibitProtocol>(&zwp_idle_inhibit_manager_v1_interface, 1, "dnd-test-idle");
-        PROTO::virtualKeyboard          = makeUnique<CVirtualKeyboardProtocol>(&zwp_virtual_keyboard_manager_v1_interface, 1, "dnd-test-keyboard");
-        PROTO::virtualPointer           = makeUnique<CVirtualPointerProtocol>(&zwlr_virtual_pointer_manager_v1_interface, 1, "dnd-test-pointer");
-        PROTO::textInputV1              = makeUnique<CTextInputV1Protocol>(&zwp_text_input_manager_v1_interface, 1, "dnd-test-text-v1");
-        PROTO::textInputV3              = makeUnique<CTextInputV3Protocol>(&zwp_text_input_manager_v3_interface, 1, "dnd-test-text-v3");
-        PROTO::ime                      = makeUnique<CInputMethodV2Protocol>(&zwp_input_method_manager_v2_interface, 1, "dnd-test-ime");
-        g_pInputManager                 = makeUnique<CInputManager>();
-        PROTO::data                     = makeUnique<CWLDataDeviceProtocol>(&wl_data_device_manager_interface, 3, "dnd-test-data");
-        m_deviceWire                    = makeShared<CWlDataDevice>(m_client, 3, 0);
-        m_device                        = makeShared<CWLDataDeviceResource>(m_deviceWire);
+        m_previousCompositor                 = std::move(Core::compositor());
+        m_previousEventLoop                  = std::move(EventLoop::mgr());
+        m_previousEventBus                   = std::move(Event::bus());
+        m_previousSeat                       = std::move(PROTO::seat);
+        m_previousSeatManager                = std::move(Seat::mgr());
+        m_previousCursorShape                = std::move(PROTO::cursorShape);
+        m_previousIdleInhibit                = std::move(PROTO::idleInhibit);
+        m_previousVirtualKeyboard            = std::move(PROTO::virtualKeyboard);
+        m_previousVirtualPointer             = std::move(PROTO::virtualPointer);
+        m_previousTextInputV1                = std::move(PROTO::textInputV1);
+        m_previousTextInputV3                = std::move(PROTO::textInputV3);
+        m_previousIME                        = std::move(PROTO::ime);
+        m_previousInput                      = std::move(Input::mgr());
+        m_previousData                       = std::move(PROTO::data);
+        m_installedGlobals                   = true;
+        Event::bus()                         = makeUnique<Event::CEventBus>();
+        Core::compositor()                   = makeUnique<Core::CCompositor>(true);
+        Core::compositor()->m_wlDisplay      = display();
+        Core::compositor()->m_isShuttingDown = true; // skip input hit testing
+        EventLoop::mgr()                     = makeUnique<EventLoop::CEventLoopManager>(display(), wl_display_get_event_loop(display()));
+        PROTO::seat                          = makeUnique<CWLSeatProtocol>(&wl_seat_interface, 9, "dnd-test-seat");
+        Seat::mgr()                          = makeUnique<Seat::CSeatManager>();
+        PROTO::cursorShape                   = makeUnique<CCursorShapeProtocol>(&wp_cursor_shape_manager_v1_interface, 1, "dnd-test-cursor");
+        PROTO::idleInhibit                   = makeUnique<CIdleInhibitProtocol>(&zwp_idle_inhibit_manager_v1_interface, 1, "dnd-test-idle");
+        PROTO::virtualKeyboard               = makeUnique<CVirtualKeyboardProtocol>(&zwp_virtual_keyboard_manager_v1_interface, 1, "dnd-test-keyboard");
+        PROTO::virtualPointer                = makeUnique<CVirtualPointerProtocol>(&zwlr_virtual_pointer_manager_v1_interface, 1, "dnd-test-pointer");
+        PROTO::textInputV1                   = makeUnique<CTextInputV1Protocol>(&zwp_text_input_manager_v1_interface, 1, "dnd-test-text-v1");
+        PROTO::textInputV3                   = makeUnique<CTextInputV3Protocol>(&zwp_text_input_manager_v3_interface, 1, "dnd-test-text-v3");
+        PROTO::ime                           = makeUnique<CInputMethodV2Protocol>(&zwp_input_method_manager_v2_interface, 1, "dnd-test-ime");
+        Input::mgr()                         = makeUnique<Input::CInputManager>();
+        PROTO::data                          = makeUnique<CWLDataDeviceProtocol>(&wl_data_device_manager_interface, 3, "dnd-test-data");
+        m_deviceWire                         = makeShared<CWlDataDevice>(m_client, 3, 0);
+        m_device                             = makeShared<CWLDataDeviceResource>(m_deviceWire);
         ASSERT_TRUE(m_device->good());
         m_deviceWire->setOnDestroy([](CWlDataDevice*) { ; });
     }
@@ -446,7 +446,7 @@ class CDataDeviceDragTest : public CDataDeviceTest {
             return;
 
         PROTO::data            = std::move(m_previousData);
-        g_pInputManager        = std::move(m_previousInput);
+        Input::mgr()           = std::move(m_previousInput);
         PROTO::ime             = std::move(m_previousIME);
         PROTO::textInputV3     = std::move(m_previousTextInputV3);
         PROTO::textInputV1     = std::move(m_previousTextInputV1);
@@ -454,10 +454,10 @@ class CDataDeviceDragTest : public CDataDeviceTest {
         PROTO::virtualKeyboard = std::move(m_previousVirtualKeyboard);
         PROTO::idleInhibit     = std::move(m_previousIdleInhibit);
         PROTO::cursorShape     = std::move(m_previousCursorShape);
-        g_pSeatManager         = std::move(m_previousSeatManager);
+        Seat::mgr()            = std::move(m_previousSeatManager);
         PROTO::seat            = std::move(m_previousSeat);
-        g_pEventLoopManager    = std::move(m_previousEventLoop);
-        g_pCompositor          = std::move(m_previousCompositor);
+        EventLoop::mgr()       = std::move(m_previousEventLoop);
+        Core::compositor()     = std::move(m_previousCompositor);
         Event::bus()           = std::move(m_previousEventBus);
     }
 
@@ -583,23 +583,23 @@ class CDataDeviceDragTest : public CDataDeviceTest {
     SP<CTestDataSource>       m_nextSource;
 
   private:
-    bool                         m_installedGlobals = false;
-    SP<CWlDataDevice>            m_deviceWire;
-    SP<CWLDataDeviceResource>    m_device;
-    UP<CCompositor>              m_previousCompositor;
-    UP<CEventLoopManager>        m_previousEventLoop;
-    UP<Event::CEventBus>         m_previousEventBus;
-    UP<CWLSeatProtocol>          m_previousSeat;
-    UP<CSeatManager>             m_previousSeatManager;
-    UP<CCursorShapeProtocol>     m_previousCursorShape;
-    UP<CIdleInhibitProtocol>     m_previousIdleInhibit;
-    UP<CVirtualKeyboardProtocol> m_previousVirtualKeyboard;
-    UP<CVirtualPointerProtocol>  m_previousVirtualPointer;
-    UP<CTextInputV1Protocol>     m_previousTextInputV1;
-    UP<CTextInputV3Protocol>     m_previousTextInputV3;
-    UP<CInputMethodV2Protocol>   m_previousIME;
-    UP<CInputManager>            m_previousInput;
-    UP<CWLDataDeviceProtocol>    m_previousData;
+    bool                             m_installedGlobals = false;
+    SP<CWlDataDevice>                m_deviceWire;
+    SP<CWLDataDeviceResource>        m_device;
+    UP<Core::CCompositor>            m_previousCompositor;
+    UP<EventLoop::CEventLoopManager> m_previousEventLoop;
+    UP<Event::CEventBus>             m_previousEventBus;
+    UP<CWLSeatProtocol>              m_previousSeat;
+    UP<Seat::CSeatManager>           m_previousSeatManager;
+    UP<CCursorShapeProtocol>         m_previousCursorShape;
+    UP<CIdleInhibitProtocol>         m_previousIdleInhibit;
+    UP<CVirtualKeyboardProtocol>     m_previousVirtualKeyboard;
+    UP<CVirtualPointerProtocol>      m_previousVirtualPointer;
+    UP<CTextInputV1Protocol>         m_previousTextInputV1;
+    UP<CTextInputV3Protocol>         m_previousTextInputV3;
+    UP<CInputMethodV2Protocol>       m_previousIME;
+    UP<Input::CInputManager>         m_previousInput;
+    UP<CWLDataDeviceProtocol>        m_previousData;
 };
 
 TEST_F(CDataDeviceDragTest, MoveFinishesOnlyAfterDestinationFinish) {
@@ -1058,9 +1058,9 @@ namespace {
             m_prevEventBus   = std::move(Event::bus());
             m_prevWatcher    = std::move(Config::watcher());
             m_prevConfig     = std::move(Config::mgr());
-            m_prevCompositor = std::move(g_pCompositor);
-            m_prevEventLoop  = std::move(g_pEventLoopManager);
-            m_prevSeatMgr    = std::move(g_pSeatManager);
+            m_prevCompositor = std::move(Core::compositor());
+            m_prevEventLoop  = std::move(EventLoop::mgr());
+            m_prevSeatMgr    = std::move(Seat::mgr());
             m_prevSeat       = std::move(PROTO::seat);
             m_prevData       = std::move(PROTO::data);
             m_prevDataWlr    = std::move(PROTO::dataWlr);
@@ -1068,15 +1068,15 @@ namespace {
             m_prevPrimary    = std::move(PROTO::primarySelection);
 
             Event::bus()                 = makeUnique<Event::CEventBus>();
-            g_pCompositor                = makeUnique<CCompositor>(true);
-            g_pCompositor->m_wlDisplay   = m_display.get();
-            g_pCompositor->m_wlEventLoop = wl_display_get_event_loop(m_display.get());
-            g_pEventLoopManager          = makeUnique<CEventLoopManager>(m_display.get(), g_pCompositor->m_wlEventLoop);
+            Core::compositor()                = makeUnique<Core::CCompositor>(true);
+            Core::compositor()->m_wlDisplay   = m_display.get();
+            Core::compositor()->m_wlEventLoop = wl_display_get_event_loop(m_display.get());
+            EventLoop::mgr()          = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
             Config::watcher()            = makeUnique<Config::CConfigWatcher>();
             Config::mgr()                = makeUnique<Config::Lua::CConfigManager>();
             CConfigValueBase::flushCaches();
             PROTO::seat             = makeUnique<CWLSeatProtocol>(&wl_seat_interface, 9, "seat-data-test");
-            g_pSeatManager          = makeUnique<CSeatManager>();
+            Seat::mgr()          = makeUnique<Seat::CSeatManager>();
             PROTO::data             = makeUnique<CWLDataDeviceProtocol>(&wl_data_device_manager_interface, 3, "data-device-test");
             PROTO::dataWlr          = makeUnique<CDataDeviceWLRProtocol>(&zwlr_data_control_manager_v1_interface, 2, "data-wlr-test");
             PROTO::extDataDevice    = makeUnique<CExtDataDeviceProtocol>(&ext_data_control_manager_v1_interface, 1, "ext-data-test");
@@ -1093,10 +1093,10 @@ namespace {
             PROTO::extDataDevice.reset();
             PROTO::dataWlr.reset();
             PROTO::data.reset();
-            g_pSeatManager.reset();
+            Seat::mgr().reset();
             PROTO::seat.reset();
-            g_pEventLoopManager.reset();
-            g_pCompositor.reset();
+            EventLoop::mgr().reset();
+            Core::compositor().reset();
             Config::mgr().reset();
             Config::watcher().reset();
             Event::bus().reset();
@@ -1107,9 +1107,9 @@ namespace {
             PROTO::dataWlr          = std::move(m_prevDataWlr);
             PROTO::data             = std::move(m_prevData);
             PROTO::seat             = std::move(m_prevSeat);
-            g_pSeatManager          = std::move(m_prevSeatMgr);
-            g_pEventLoopManager     = std::move(m_prevEventLoop);
-            g_pCompositor           = std::move(m_prevCompositor);
+            Seat::mgr()          = std::move(m_prevSeatMgr);
+            EventLoop::mgr()     = std::move(m_prevEventLoop);
+            Core::compositor()           = std::move(m_prevCompositor);
             Config::mgr()           = std::move(m_prevConfig);
             Config::watcher()       = std::move(m_prevWatcher);
             Event::bus()            = std::move(m_prevEventBus);
@@ -1126,9 +1126,9 @@ namespace {
         UP<Event::CEventBus>                                       m_prevEventBus;
         UP<Config::CConfigWatcher>                                 m_prevWatcher;
         UP<Config::IConfigManager>                                 m_prevConfig;
-        UP<CCompositor>                                            m_prevCompositor;
-        UP<CEventLoopManager>                                      m_prevEventLoop;
-        UP<CSeatManager>                                           m_prevSeatMgr;
+        UP<Core::CCompositor>                                            m_prevCompositor;
+        UP<EventLoop::CEventLoopManager>                                      m_prevEventLoop;
+        UP<Seat::CSeatManager>                                           m_prevSeatMgr;
         UP<CWLSeatProtocol>                                        m_prevSeat;
         UP<CWLDataDeviceProtocol>                                  m_prevData;
         UP<CDataDeviceWLRProtocol>                                 m_prevDataWlr;
@@ -1150,28 +1150,28 @@ namespace {
         ASSERT_NO_FATAL_FAILURE(sendWire(client.sock.get(), 5, 1, {4, 99999})); // set_selection(4, invalid)
         dispatch();
 
-        EXPECT_TRUE(g_pSeatManager->m_selection.currentSelection.expired());
+        EXPECT_TRUE(Seat::mgr()->m_selection.currentSelection.expired());
         EXPECT_TRUE(hasEvent(readWire(client.sock.get()), 4, 2)); // wl_data_source.cancelled
 
-        const auto seatRes = g_pSeatManager->seatResourceForClient(client.client);
+        const auto seatRes = Seat::mgr()->seatResourceForClient(client.client);
         ASSERT_NE(seatRes, nullptr);
-        const uint32_t olderSerial = g_pSeatManager->nextSerial(seatRes);
-        const uint32_t newerSerial = g_pSeatManager->nextSerial(seatRes);
+        const uint32_t olderSerial = Seat::mgr()->nextSerial(seatRes);
+        const uint32_t newerSerial = Seat::mgr()->nextSerial(seatRes);
 
         ASSERT_NO_FATAL_FAILURE(sendWire(client.sock.get(), 3, 0, {6}));
         ASSERT_NO_FATAL_FAILURE(sendWire(client.sock.get(), 5, 1, {6, newerSerial}));
         dispatch();
 
-        EXPECT_FALSE(g_pSeatManager->m_selection.currentSelection.expired());
+        EXPECT_FALSE(Seat::mgr()->m_selection.currentSelection.expired());
         EXPECT_FALSE(hasEvent(readWire(client.sock.get()), 6, 2));
 
         // Reusing an older (superseded) serial must not overwrite the newer selection
-        const auto currentSrc = g_pSeatManager->m_selection.currentSelection.lock();
+        const auto currentSrc = Seat::mgr()->m_selection.currentSelection.lock();
         ASSERT_NO_FATAL_FAILURE(sendWire(client.sock.get(), 3, 0, {7}));
         ASSERT_NO_FATAL_FAILURE(sendWire(client.sock.get(), 5, 1, {7, olderSerial}));
         dispatch();
 
-        EXPECT_EQ(g_pSeatManager->m_selection.currentSelection.lock(), currentSrc);
+        EXPECT_EQ(Seat::mgr()->m_selection.currentSelection.lock(), currentSrc);
         EXPECT_TRUE(hasEvent(readWire(client.sock.get()), 7, 2)); // wl_data_source.cancelled
     }
 
@@ -1189,28 +1189,28 @@ namespace {
         ASSERT_NO_FATAL_FAILURE(sendWire(client.sock.get(), 5, 0, {4, 12345})); // set_selection(4, invalid)
         dispatch();
 
-        EXPECT_TRUE(g_pSeatManager->m_selection.currentPrimarySelection.expired());
+        EXPECT_TRUE(Seat::mgr()->m_selection.currentPrimarySelection.expired());
         EXPECT_TRUE(hasEvent(readWire(client.sock.get()), 4, 1)); // zwp_primary_selection_source_v1.cancelled
 
-        const auto seatRes = g_pSeatManager->seatResourceForClient(client.client);
+        const auto seatRes = Seat::mgr()->seatResourceForClient(client.client);
         ASSERT_NE(seatRes, nullptr);
-        const uint32_t olderSerial = g_pSeatManager->nextSerial(seatRes);
-        const uint32_t newerSerial = g_pSeatManager->nextSerial(seatRes);
+        const uint32_t olderSerial = Seat::mgr()->nextSerial(seatRes);
+        const uint32_t newerSerial = Seat::mgr()->nextSerial(seatRes);
 
         ASSERT_NO_FATAL_FAILURE(sendWire(client.sock.get(), 3, 0, {6}));
         ASSERT_NO_FATAL_FAILURE(sendWire(client.sock.get(), 5, 0, {6, newerSerial}));
         dispatch();
 
-        EXPECT_FALSE(g_pSeatManager->m_selection.currentPrimarySelection.expired());
+        EXPECT_FALSE(Seat::mgr()->m_selection.currentPrimarySelection.expired());
         EXPECT_FALSE(hasEvent(readWire(client.sock.get()), 6, 1));
 
         // Reusing an older (superseded) serial must not overwrite the newer primary selection
-        const auto currentSrc = g_pSeatManager->m_selection.currentPrimarySelection.lock();
+        const auto currentSrc = Seat::mgr()->m_selection.currentPrimarySelection.lock();
         ASSERT_NO_FATAL_FAILURE(sendWire(client.sock.get(), 3, 0, {7}));
         ASSERT_NO_FATAL_FAILURE(sendWire(client.sock.get(), 5, 0, {7, olderSerial}));
         dispatch();
 
-        EXPECT_EQ(g_pSeatManager->m_selection.currentPrimarySelection.lock(), currentSrc);
+        EXPECT_EQ(Seat::mgr()->m_selection.currentPrimarySelection.lock(), currentSrc);
         EXPECT_TRUE(hasEvent(readWire(client.sock.get()), 7, 1)); // zwp_primary_selection_source_v1.cancelled
     }
 }

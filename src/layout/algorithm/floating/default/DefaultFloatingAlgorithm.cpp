@@ -15,8 +15,8 @@
 #include "../../../../desktop/state/WindowState.hpp"
 #include "../../../../desktop/view/window/Window.hpp"
 #include "../../../../event/EventBus.hpp"
-#include "../../../../managers/fullscreen/FullscreenController.hpp"
-#include "../../../../managers/fullscreen/handler/FullscreenHandler.hpp"
+#include "../../../../fullscreen/FullscreenController.hpp"
+#include "../../../../fullscreen/handler/FullscreenHandler.hpp"
 #include "../../../../output/Monitor.hpp"
 #include "../../../../protocols/SessionManagement.hpp"
 #include "../../../../render/Renderer.hpp"
@@ -53,9 +53,9 @@ CDefaultFloatingAlgorithm::CDefaultFloatingAlgorithm() {
 
 CDefaultFloatingAlgorithm::~CDefaultFloatingAlgorithm() {
     try {
-        if (!m_previewDamagedBox.empty() && g_pHyprRenderer && (!g_pCompositor || !g_pCompositor->m_isShuttingDown))
-            g_pHyprRenderer->damageBox(m_previewDamagedBox);
-        if (g_pCompositor && g_pCompositor->m_isShuttingDown) {
+        if (!m_previewDamagedBox.empty() && Render::renderer() && (!Core::compositor() || !Core::compositor()->m_isShuttingDown))
+            Render::renderer()->damageBox(m_previewDamagedBox);
+        if (Core::compositor() && Core::compositor()->m_isShuttingDown) {
             flushSpaceTargets();
             flushRememberedSizes();
         }
@@ -247,7 +247,7 @@ void CDefaultFloatingAlgorithm::movedTarget(SP<ITarget> target, std::optional<Ve
     const auto CURRENT_SIZE = target->position().size();
 
     // ignore positioning a dragged target
-    if (g_layoutManager->dragController()->target() == target)
+    if (Layout::mgr()->dragController()->target() == target)
         return;
 
     if (LAST_SIZE.x < 5 || LAST_SIZE.y < 5) {
@@ -337,7 +337,7 @@ void CDefaultFloatingAlgorithm::resizeTarget(const Vector2D& Δ, SP<ITarget> tar
     }
     setPositionGlobal(target, pos);
 
-    if (g_layoutManager->dragController()->target() == target)
+    if (Layout::mgr()->dragController()->target() == target)
         target->warpPositionSize();
 }
 
@@ -350,7 +350,7 @@ void CDefaultFloatingAlgorithm::moveTarget(const Vector2D& Δ, SP<ITarget> targe
     }
     setPositionGlobal(target, pos);
 
-    if (g_layoutManager->dragController()->target() == target)
+    if (Layout::mgr()->dragController()->target() == target)
         target->warpPositionSize();
 }
 
@@ -425,7 +425,7 @@ void CDefaultFloatingAlgorithm::recalculate(eRecalculateReason reason) {
 
     for (const auto& weakTarget : SPACE->targets()) {
         const auto TARGET = weakTarget.lock();
-        if (!TARGET || !TARGET->floating() || g_layoutManager->dragController()->target() == TARGET)
+        if (!TARGET || !TARGET->floating() || Layout::mgr()->dragController()->target() == TARGET)
             continue;
 
         const auto WINDOW = TARGET->window();
@@ -483,7 +483,7 @@ void CDefaultFloatingAlgorithm::setTargetGeom(const CBox& geom, SP<ITarget> targ
     }
     setPositionGlobal(target, geom);
 
-    if (target && target->position() != PREV && !g_layoutManager->dragController()->target())
+    if (target && target->position() != PREV && !Layout::mgr()->dragController()->target())
         postWindowGeom(target);
 }
 
@@ -527,7 +527,7 @@ CBox CDefaultFloatingAlgorithm::setPositionGlobal(SP<ITarget> t, const CBox& box
 
     CBox       adjustedBox;
 
-    const bool DRAGGING      = g_layoutManager && g_layoutManager->dragController() && g_layoutManager->dragController()->target() == t;
+    const bool DRAGGING      = Layout::mgr() && Layout::mgr()->dragController() && Layout::mgr()->dragController()->target() == t;
     int        forceOnScreen = 0;
     if (!DRAGGING && Config::mgr()) {
         static auto PFORCEONSCREEN = CConfigValue<Config::INTEGER>("misc:float_force_onscreen");

@@ -20,7 +20,7 @@ namespace TitleBarDecor {
             auto data = m_data;
             if (!data.clipBox.empty() && ctx.m_data.renderingTransformedSource)
                 ctx.m_data.renderModif.applyToBox(data.clipBox);
-            g_pHyprRenderer->draw(ctx, data, ctx.m_data.damage);
+            Render::renderer()->draw(ctx, data, ctx.m_data.damage);
             return {};
         }
 

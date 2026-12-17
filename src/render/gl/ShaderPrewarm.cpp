@@ -3,8 +3,8 @@
 #include "../OpenGL.hpp"
 #include "../../config/ConfigValue.hpp"
 #include "../../debug/log/Logger.hpp"
-#include "../../managers/eventLoop/EventLoopManager.hpp"
-#include "../../managers/eventLoop/EventLoopTimer.hpp"
+#include "../../eventLoop/EventLoopManager.hpp"
+#include "../../eventLoop/EventLoopTimer.hpp"
 
 #include <EGL/egl.h>
 #include <GLES3/gl32.h>
@@ -67,7 +67,7 @@ void CShaderPrewarmer::buildQueue() {
 }
 
 void CShaderPrewarmer::schedule(CHyprOpenGLImpl& impl) {
-    if (!g_pEventLoopManager)
+    if (!EventLoop::mgr())
         return;
 
     buildQueue();
@@ -75,8 +75,8 @@ void CShaderPrewarmer::schedule(CHyprOpenGLImpl& impl) {
         return;
 
     if (!m_timer) {
-        m_timer = makeShared<CEventLoopTimer>(std::nullopt, [this, &impl](SP<CEventLoopTimer>, void*) { step(impl); }, nullptr);
-        g_pEventLoopManager->addTimer(m_timer);
+        m_timer = makeShared<EventLoop::CEventLoopTimer>(std::nullopt, [this, &impl](SP<EventLoop::CEventLoopTimer>, void*) { step(impl); }, nullptr);
+        EventLoop::mgr()->addTimer(m_timer);
     }
 
     m_timer->updateTimeout(INITIAL_DELAY);
@@ -104,8 +104,8 @@ void CShaderPrewarmer::step(CHyprOpenGLImpl& impl) {
 }
 
 void CShaderPrewarmer::shutdown() {
-    if (m_timer && g_pEventLoopManager)
-        g_pEventLoopManager->removeTimer(m_timer);
+    if (m_timer && EventLoop::mgr())
+        EventLoop::mgr()->removeTimer(m_timer);
     m_timer.reset();
     m_queue.clear();
     m_nextIndex = 0;

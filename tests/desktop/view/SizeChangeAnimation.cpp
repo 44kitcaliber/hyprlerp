@@ -36,12 +36,13 @@
 #include <layout/algorithm/TiledAlgorithm.hpp>
 #include <layout/algorithm/floating/default/DefaultFloatingAlgorithm.hpp>
 #include <layout/space/Space.hpp>
-#include <managers/ANRManager.hpp>
-#include <managers/SeatManager.hpp>
-#include <managers/SessionLockManager.hpp>
-#include <managers/eventLoop/EventLoopManager.hpp>
-#include <managers/fullscreen/FullscreenController.hpp>
-#include <managers/input/InputManager.hpp>
+#include <anr/ANRManager.hpp>
+#include <seat/SeatManager.hpp>
+#include <sessionLock/SessionLockManager.hpp>
+#include <eventLoop/EventLoopManager.hpp>
+#include <ipc/s2/S2.hpp>
+#include <fullscreen/FullscreenController.hpp>
+#include <input/InputManager.hpp>
 #include <output/Monitor.hpp>
 #include <pointer/PointerManager.hpp>
 #include <protocols/CursorShape.hpp>
@@ -203,21 +204,22 @@ namespace {
             Event::bus()              = makeUnique<Event::CEventBus>();
             m_previousMonitors        = std::move(State::monitorState());
             State::monitorState()     = makeUnique<State::CMonitorStateTracker>();
-            m_previousCompositor      = std::move(g_pCompositor);
-            m_previousEventLoop       = std::move(g_pEventLoopManager);
-            m_previousRenderer        = std::move(g_pHyprRenderer);
-            m_previousDecoPositioner  = std::move(g_pDecorationPositioner);
+            m_previousCompositor      = std::move(Core::compositor());
+            m_previousEventLoop       = std::move(EventLoop::mgr());
+            m_previousSocket2         = std::move(IPC::Socket2::sock());
+            m_previousRenderer        = std::move(Render::renderer());
+            m_previousDecoPositioner  = std::move(Render::decorationPositioner());
             m_previousWatcher         = std::move(Config::watcher());
             m_previousConfig          = std::move(Config::mgr());
             m_previousAnimations      = std::move(Animation::mgr());
             m_previousTree            = std::move(Config::animationTree());
             m_previousMonitorRules    = std::move(Config::monitorRuleMgr());
             m_previousWorkspaceRules  = std::move(Config::workspaceRuleMgr());
-            m_previousLayout          = std::move(g_layoutManager);
-            m_previousSeatMgr         = std::move(g_pSeatManager);
-            m_previousInputMgr        = std::move(g_pInputManager);
-            m_previousSessionLockMgr  = std::move(g_pSessionLockManager);
-            m_previousANR             = std::move(g_pANRManager);
+            m_previousLayout          = std::move(Layout::mgr());
+            m_previousSeatMgr         = std::move(Seat::mgr());
+            m_previousInputMgr        = std::move(Input::mgr());
+            m_previousSessionLockMgr  = std::move(SessionLock::mgr());
+            m_previousANR             = std::move(ANR::mgr());
             m_previousPointerMgr      = std::move(Pointer::mgr());
             m_previousSeat            = std::move(PROTO::seat);
             m_previousCursorShape     = std::move(PROTO::cursorShape);
@@ -238,17 +240,18 @@ namespace {
             Desktop::fadingOutState()         = makeUnique<Desktop::CFadingOutState>();
             Desktop::focusState()             = makeShared<Desktop::CFocusState>();
             Fullscreen::controller()          = makeUnique<Fullscreen::CFullscreenController>();
-            g_pCompositor                     = makeUnique<CCompositor>(true);
-            g_pCompositor->m_wlDisplay        = m_display.get();
-            g_pCompositor->m_wlEventLoop      = wl_display_get_event_loop(m_display.get());
-            g_pCompositor->m_drm.fd           = -1;
-            g_pCompositor->m_drmRenderNode.fd = -1;
-            g_pCompositor->m_instancePath     = std::string(128, 'x');
+            Core::compositor()                     = makeUnique<Core::CCompositor>(true);
+            Core::compositor()->m_wlDisplay        = m_display.get();
+            Core::compositor()->m_wlEventLoop      = wl_display_get_event_loop(m_display.get());
+            Core::compositor()->m_drm.fd           = -1;
+            Core::compositor()->m_drmRenderNode.fd = -1;
+            Core::compositor()->m_instancePath     = std::string(128, 'x');
             Aquamarine::SBackendImplementationOptions backendOpts;
             backendOpts.backendType    = Aquamarine::AQ_BACKEND_NULL;
-            g_pCompositor->m_aqBackend = Aquamarine::CBackend::create({backendOpts}, Aquamarine::SBackendOptions{});
-            ASSERT_TRUE(g_pCompositor->m_aqBackend);
-            g_pEventLoopManager = makeUnique<CEventLoopManager>(m_display.get(), g_pCompositor->m_wlEventLoop);
+            Core::compositor()->m_aqBackend = Aquamarine::CBackend::create({backendOpts}, Aquamarine::SBackendOptions{});
+            ASSERT_TRUE(Core::compositor()->m_aqBackend);
+            EventLoop::mgr() = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
+            IPC::Socket2::sock() = makeUnique<IPC::Socket2::CSocket2>();
             Config::watcher()   = makeUnique<Config::CConfigWatcher>();
             Config::mgr()       = makeUnique<Config::Lua::CConfigManager>();
             CConfigValueBase::flushCaches();
@@ -256,12 +259,12 @@ namespace {
             Config::animationTree()    = makeUnique<Config::CAnimationTreeController>();
             Config::monitorRuleMgr()   = makeUnique<Config::CMonitorRuleManager>();
             Config::workspaceRuleMgr() = makeUnique<Config::CWorkspaceRuleManager>();
-            g_layoutManager            = makeUnique<Layout::CLayoutManager>();
-            g_pDecorationPositioner    = makeUnique<CDecorationPositioner>();
+            Layout::mgr()            = makeUnique<Layout::CLayoutManager>();
+            Render::decorationPositioner()    = makeUnique<Render::CDecorationPositioner>();
             m_renderer                 = new CSizeChangeTestRenderer();
-            g_pHyprRenderer            = UP<IHyprRenderer>(m_renderer);
-            if (g_pHyprRenderer->m_cursorTicker)
-                wl_event_source_timer_update(g_pHyprRenderer->m_cursorTicker, 0);
+            Render::renderer()            = UP<IHyprRenderer>(m_renderer);
+            if (Render::renderer()->m_cursorTicker)
+                wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
 
             PROTO::presentation    = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "sc-anim-pres");
             PROTO::compositor      = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "sc-anim-comp");
@@ -277,10 +280,10 @@ namespace {
             PROTO::textInputV3     = makeUnique<CTextInputV3Protocol>(&zwp_text_input_manager_v3_interface, 1, "sc-anim-ti3");
             PROTO::ime             = makeUnique<CInputMethodV2Protocol>(&zwp_input_method_manager_v2_interface, 1, "sc-anim-ime");
 
-            g_pSeatManager        = makeUnique<CSeatManager>();
-            g_pInputManager       = makeUnique<CInputManager>();
-            g_pSessionLockManager = makeUnique<CSessionLockManager>();
-            g_pANRManager         = makeUnique<CANRManager>();
+            Seat::mgr()        = makeUnique<Seat::CSeatManager>();
+            Input::mgr()       = makeUnique<Input::CInputManager>();
+            SessionLock::mgr() = makeUnique<SessionLock::CSessionLockManager>();
+            ANR::mgr()         = makeUnique<ANR::CANRManager>();
             Pointer::mgr()        = makeUnique<Pointer::CPointerManager>();
 
             auto output            = makeShared<CSizeChangeTestOutput>();
@@ -312,9 +315,9 @@ namespace {
         }
 
         void TearDown() override {
-            if (g_layoutManager && g_layoutManager->dragController()) {
-                g_layoutManager->dragController()->m_target.reset();
-                g_layoutManager->dragController()->m_dragMode = MBIND_INVALID;
+            if (Layout::mgr() && Layout::mgr()->dragController()) {
+                Layout::mgr()->dragController()->m_target.reset();
+                Layout::mgr()->dragController()->m_dragMode = MBIND_INVALID;
             }
             if (Desktop::fadingOutState())
                 Desktop::fadingOutState()->clear();
@@ -334,10 +337,10 @@ namespace {
                 return;
 
             Pointer::mgr()             = std::move(m_previousPointerMgr);
-            g_pANRManager              = std::move(m_previousANR);
-            g_pSessionLockManager      = std::move(m_previousSessionLockMgr);
-            g_pInputManager            = std::move(m_previousInputMgr);
-            g_pSeatManager             = std::move(m_previousSeatMgr);
+            ANR::mgr()              = std::move(m_previousANR);
+            SessionLock::mgr()      = std::move(m_previousSessionLockMgr);
+            Input::mgr()            = std::move(m_previousInputMgr);
+            Seat::mgr()             = std::move(m_previousSeatMgr);
             PROTO::ime                 = std::move(m_previousIme);
             PROTO::textInputV3         = std::move(m_previousTextInputV3);
             PROTO::textInputV1         = std::move(m_previousTextInputV1);
@@ -351,19 +354,20 @@ namespace {
             PROTO::xdgShell            = std::move(m_previousXdgShell);
             PROTO::compositor          = std::move(m_previousCoreCompositor);
             PROTO::presentation        = std::move(m_previousPresentation);
-            g_layoutManager            = std::move(m_previousLayout);
+            Layout::mgr()            = std::move(m_previousLayout);
             Config::workspaceRuleMgr() = std::move(m_previousWorkspaceRules);
             Config::monitorRuleMgr()   = std::move(m_previousMonitorRules);
-            g_pDecorationPositioner    = std::move(m_previousDecoPositioner);
-            g_pHyprRenderer            = std::move(m_previousRenderer);
+            Render::decorationPositioner()    = std::move(m_previousDecoPositioner);
+            Render::renderer()            = std::move(m_previousRenderer);
             Animation::mgr()           = std::move(m_previousAnimations);
             Config::animationTree()    = std::move(m_previousTree);
             Config::mgr()              = std::move(m_previousConfig);
             Config::watcher()          = std::move(m_previousWatcher);
             if (Config::mgr())
                 CConfigValueBase::flushCaches();
-            g_pEventLoopManager       = std::move(m_previousEventLoop);
-            g_pCompositor             = std::move(m_previousCompositor);
+            IPC::Socket2::sock()      = std::move(m_previousSocket2);
+            EventLoop::mgr()       = std::move(m_previousEventLoop);
+            Core::compositor()             = std::move(m_previousCompositor);
             State::monitorState()     = std::move(m_previousMonitors);
             Fullscreen::controller()  = std::move(m_previousFullscreen);
             Desktop::focusState()     = std::move(m_previousFocus);
@@ -449,10 +453,11 @@ namespace {
         std::vector<PHLWINDOW>                                     m_windows;
 
         bool                                                       m_installedGlobals = false;
-        UP<CCompositor>                                            m_previousCompositor;
-        UP<CEventLoopManager>                                      m_previousEventLoop;
+        UP<Core::CCompositor>                                            m_previousCompositor;
+        UP<EventLoop::CEventLoopManager>                                      m_previousEventLoop;
+        UP<IPC::Socket2::CSocket2>         m_previousSocket2;
         UP<IHyprRenderer>                                          m_previousRenderer;
-        UP<CDecorationPositioner>                                  m_previousDecoPositioner;
+        UP<Render::CDecorationPositioner>                                  m_previousDecoPositioner;
         UP<Desktop::CWindowState>                                  m_previousWindows;
         UP<Desktop::CFadingOutState>                               m_previousFadingOut;
         SP<Desktop::CFocusState>                                   m_previousFocus;
@@ -466,10 +471,10 @@ namespace {
         UP<Config::CMonitorRuleManager>                            m_previousMonitorRules;
         UP<Config::CWorkspaceRuleManager>                          m_previousWorkspaceRules;
         UP<Layout::CLayoutManager>                                 m_previousLayout;
-        UP<CSeatManager>                                           m_previousSeatMgr;
-        UP<CInputManager>                                          m_previousInputMgr;
-        UP<CSessionLockManager>                                    m_previousSessionLockMgr;
-        UP<CANRManager>                                            m_previousANR;
+        UP<Seat::CSeatManager>                                           m_previousSeatMgr;
+        UP<Input::CInputManager>                                          m_previousInputMgr;
+        UP<SessionLock::CSessionLockManager>                                    m_previousSessionLockMgr;
+        UP<ANR::CANRManager>                                            m_previousANR;
         UP<Pointer::CPointerManager>                               m_previousPointerMgr;
         UP<CWLSeatProtocol>                                        m_previousSeat;
         UP<CCursorShapeProtocol>                                   m_previousCursorShape;
@@ -519,11 +524,11 @@ TEST_F(SizeChangeAnimationUnit, EligibilityGuardsAndNullSnapshot) {
     EXPECT_TRUE(win->canAnimateSizeChange());
 
     // active drag exclusion
-    g_layoutManager->dragController()->m_target   = win->layoutTarget();
-    g_layoutManager->dragController()->m_dragMode = MBIND_MOVE;
+    Layout::mgr()->dragController()->m_target   = win->layoutTarget();
+    Layout::mgr()->dragController()->m_dragMode = MBIND_MOVE;
     EXPECT_FALSE(win->canAnimateSizeChange());
-    g_layoutManager->dragController()->m_target.reset();
-    g_layoutManager->dragController()->m_dragMode = MBIND_INVALID;
+    Layout::mgr()->dragController()->m_target.reset();
+    Layout::mgr()->dragController()->m_dragMode = MBIND_INVALID;
     EXPECT_TRUE(win->canAnimateSizeChange());
 
     // mapped / isHidden / unmapping / overrideRedirect / shouldRenderWindow / null monitor
@@ -691,7 +696,7 @@ TEST_F(SizeChangeAnimationUnit, SettleTimeout250msFallbackStartsCrossFadeWithout
 
     // Expire the 250ms safety timer without any client commit.
     win->m_sizeChangeTimer->updateTimeout(std::chrono::milliseconds(0));
-    g_pEventLoopManager->onTimerFire();
+    EventLoop::mgr()->onTimerFire();
 
     EXPECT_FALSE(win->isSizeChangePending());
     EXPECT_EQ(win->m_sizeChangeTimer, nullptr);

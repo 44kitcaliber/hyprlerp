@@ -51,7 +51,7 @@ void CBackgroundEffect::setResource(SP<CExtBackgroundEffectSurfaceV1> resource) 
             hlSurface->m_blurRegion.clear();
             auto box = hlSurface->getSurfaceBoxGlobal();
             if (box.has_value())
-                g_pHyprRenderer->damageBox(*box);
+                Render::renderer()->damageBox(*box);
             PROTO::backgroundEffect->destroyEffect(this);
             return;
         }
@@ -65,7 +65,7 @@ void CBackgroundEffect::setResource(SP<CExtBackgroundEffectSurfaceV1> resource) 
         auto box                         = hlSurface->getSurfaceBoxGlobal();
 
         if (box.has_value())
-            g_pHyprRenderer->damageBox(*box);
+            Render::renderer()->damageBox(*box);
     });
 
     m_listeners.surfaceDestroyed = m_surface->m_events.destroy.listen([this] {

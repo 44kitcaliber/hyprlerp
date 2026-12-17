@@ -23,7 +23,9 @@
 #include "../surfaceTree/SubsurfaceOwner.hpp"
 #include "WindowBackend.hpp"
 
-class CEventLoopTimer;
+namespace EventLoop {
+    class CEventLoopTimer;
+}
 class CMonitorWindowTransactionTest;
 
 namespace Config {
@@ -238,6 +240,8 @@ namespace Desktop::View {
         Vector2D                   middle();
         bool                       canBeTorn();
         void                       setSuspended(bool suspend);
+        void                       updateSuspended();
+        bool                       isSuspended() const;
         MONITORID                  monitorID();
         bool                       onSpecialWorkspace();
         const std::string&         workspaceAddress() const;
@@ -372,7 +376,7 @@ namespace Desktop::View {
         WP<Desktop::CWindowFadeout> m_minimizeGhost;
         CBox                        m_sizeChangeOldBox;
         WP<Desktop::CWindowFadeout> m_sizeChangeGhost;
-        SP<CEventLoopTimer>         m_sizeChangeTimer;
+        SP<EventLoop::CEventLoopTimer> m_sizeChangeTimer;
 
         struct SMinimizeRectangle {
             WP<CWLSurfaceResource> surface;

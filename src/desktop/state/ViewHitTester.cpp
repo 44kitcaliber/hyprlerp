@@ -6,13 +6,14 @@
 #include "../view/WLSurface.hpp"
 #include "../view/window/Window.hpp"
 #include "../../config/ConfigValue.hpp"
+#include "../../helpers/math/Direction.hpp"
 #include "../../layout/space/Space.hpp"
 #include "../../macros.hpp"
 #include "../../protocols/LayerShell.hpp"
 #include "../../protocols/core/Compositor.hpp"
 #include "../../state/MonitorState.hpp"
-#include "../../state/WorkspaceState.hpp"
-#include "../../managers/fullscreen/FullscreenController.hpp"
+#include "../../state/workspace/State.hpp"
+#include "../../fullscreen/FullscreenController.hpp"
 #include "../../workspace/HLWorkspace.hpp"
 #include "workspace/AbstractWorkspace.hpp"
 
@@ -28,48 +29,20 @@ CViewHitTester::CViewHitTester(const IViewStateTracker& tracker) : m_tracker(tra
 }
 
 static void expandTiledBoxToWorkAreaEdges(CBox& box, const CBox& WORKAREA, int BORDER_GRAB_AREA) {
-    auto isWindowCloseToWorkAreaEdge = [&](const Math::eDirection dir) -> bool {
-        constexpr double STICK_THRESHOLD = 2.0; // This constant is taken from isAdjacent in CWindowQuery::inDirection
-        double           aEdge           = -1;
-        double           bEdge           = -1;
-
-        switch (dir) {
-            case Math::DIRECTION_LEFT:
-                aEdge = WORKAREA.x;
-                bEdge = box.x;
-                break;
-            case Math::DIRECTION_RIGHT:
-                aEdge = WORKAREA.x + WORKAREA.width;
-                bEdge = box.x + box.width;
-                break;
-            case Math::DIRECTION_UP:
-                aEdge = WORKAREA.y;
-                bEdge = box.y;
-                break;
-            case Math::DIRECTION_DOWN:
-                aEdge = WORKAREA.y + WORKAREA.height;
-                bEdge = box.y + box.height;
-                break;
-            default: break;
-        }
-        const double delta = aEdge - bEdge;
-        return std::abs(delta) < STICK_THRESHOLD;
-    };
-
-    if (isWindowCloseToWorkAreaEdge(Math::eDirection::DIRECTION_LEFT)) {
+    if (Math::edgesStick(WORKAREA.x, box.x)) {
         box.x -= BORDER_GRAB_AREA;
         box.width += BORDER_GRAB_AREA;
     }
 
-    if (isWindowCloseToWorkAreaEdge(Math::eDirection::DIRECTION_RIGHT))
+    if (Math::edgesStick(WORKAREA.x + WORKAREA.width, box.x + box.width))
         box.width += BORDER_GRAB_AREA;
 
-    if (isWindowCloseToWorkAreaEdge(Math::eDirection::DIRECTION_UP)) {
+    if (Math::edgesStick(WORKAREA.y, box.y)) {
         box.y -= BORDER_GRAB_AREA;
         box.height += BORDER_GRAB_AREA;
     }
 
-    if (isWindowCloseToWorkAreaEdge(Math::eDirection::DIRECTION_DOWN))
+    if (Math::edgesStick(WORKAREA.y + WORKAREA.height, box.y + box.height))
         box.height += BORDER_GRAB_AREA;
 }
 

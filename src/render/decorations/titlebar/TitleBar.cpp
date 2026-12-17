@@ -10,7 +10,7 @@
 #include "../../../layout/LayoutManager.hpp"
 #include "../../../layout/space/Space.hpp"
 #include "../../../layout/target/Target.hpp"
-#include "../../../managers/fullscreen/FullscreenController.hpp"
+#include "../../../fullscreen/FullscreenController.hpp"
 #include "../../Renderer.hpp"
 #include "../DecorationPositioner.hpp"
 
@@ -121,8 +121,8 @@ SDecorationPositioningInfo CTitleBar::getPositioningInfo() {
 void CTitleBar::onPositioningReply(const SDecorationPositioningReply&) {}
 
 void CTitleBar::reposition() {
-    if (g_pDecorationPositioner)
-        g_pDecorationPositioner->repositionDeco(this);
+    if (Render::decorationPositioner())
+        Render::decorationPositioner()->repositionDeco(this);
     damageEntire();
     const auto w = m_window.lock();
     if (isMaximized(w) && w->layoutTarget() && w->layoutTarget()->space())
@@ -139,14 +139,14 @@ void CTitleBar::placeUnderGrab(const Vector2D& pointer) {
     if (size.x <= 0 || size.y <= 0)
         return;
     const auto grab = state().grab;
-    g_layoutManager->setTargetGeom({pointer.x - grab.x * size.x, pointer.y - grab.y + Style::height(), size.x, size.y}, target);
+    Layout::mgr()->setTargetGeom({pointer.x - grab.x * size.x, pointer.y - grab.y + Style::height(), size.x, size.y}, target);
     target->warpPositionSize();
 }
 
 void CTitleBar::keepOnScreen() {
     const auto w      = m_window.lock();
     const auto target = w ? w->layoutTarget() : nullptr;
-    if (!m_above || !target || !target->space() || Fullscreen::controller()->isFullscreen(w) || g_layoutManager->dragController()->target() == target)
+    if (!m_above || !target || !target->space() || Fullscreen::controller()->isFullscreen(w) || Layout::mgr()->dragController()->target() == target)
         return;
 
     const auto area = target->space()->workArea(true);
@@ -156,7 +156,7 @@ void CTitleBar::keepOnScreen() {
         return;
     box.h = std::min(box.h, area.y + area.h - top);
     box.y = top;
-    g_layoutManager->setTargetGeom(box, target);
+    Layout::mgr()->setTargetGeom(box, target);
 }
 
 CBox CTitleBar::windowBox() const {
@@ -237,14 +237,14 @@ void CTitleBar::updateWindow(PHLWINDOW) {
 
 void CTitleBar::damageEntire() {
     const auto w = m_window.lock();
-    if (!validMapped(w) || !g_pHyprRenderer)
+    if (!validMapped(w) || !Render::renderer())
         return;
     auto win = windowBox();
     win.translate(w->presentation().floatingOffset());
     const auto  radii    = w->presentation().rounding();
     const float topRound = std::max(radii.topLeft, radii.topRight);
     CBox        dmg      = {win.x, win.y - Style::height(), win.w, 2 * Style::height() + topRound};
-    g_pHyprRenderer->damageBox(dmg.expand(1.0));
+    Render::renderer()->damageBox(dmg.expand(1.0));
 }
 
 eDecorationLayer CTitleBar::getDecorationLayer() {

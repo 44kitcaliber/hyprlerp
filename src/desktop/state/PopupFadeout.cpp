@@ -24,7 +24,7 @@ static bool shouldBlurPopup() {
 
 static void damageFadeoutMonitor(PHLMONITORREF monitor) {
     if (const auto MONITOR = monitor.lock(); MONITOR)
-        g_pHyprRenderer->damageMonitor(MONITOR);
+        Render::renderer()->damageMonitor(MONITOR);
 }
 
 template <typename T>
@@ -91,7 +91,7 @@ SP<CPopupFadeout> CPopupFadeout::create(SP<CPopup> popup, SP<Render::IFramebuffe
     fadeout->m_alpha->setUpdateCallback([WEAK](auto) {
         if (const auto FADEOUT = WEAK.lock()) {
             if (FADEOUT->m_boundsGlobal.w >= 1.0 && FADEOUT->m_boundsGlobal.h >= 1.0)
-                g_pHyprRenderer->damageBox(FADEOUT->m_boundsGlobal);
+                Render::renderer()->damageBox(FADEOUT->m_boundsGlobal);
             else
                 damageFadeoutMonitor(FADEOUT->monitor());
         }

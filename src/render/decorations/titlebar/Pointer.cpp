@@ -8,9 +8,9 @@
 #include "../../../desktop/state/WindowState.hpp"
 #include "../../../desktop/view/window/Window.hpp"
 #include "../../../layout/LayoutManager.hpp"
-#include "../../../managers/SessionLockManager.hpp"
-#include "../../../managers/eventLoop/EventLoopManager.hpp"
-#include "../../../managers/fullscreen/FullscreenController.hpp"
+#include "../../../sessionLock/SessionLockManager.hpp"
+#include "../../../eventLoop/EventLoopManager.hpp"
+#include "../../../fullscreen/FullscreenController.hpp"
 #include "../../../output/Monitor.hpp"
 #include "../../../protocols/LayerShell.hpp"
 #include "../../../state/MonitorState.hpp"
@@ -91,7 +91,7 @@ namespace {
     void onDwell() {
         if (!hasState())
             return;
-        if (CSessionLockManager::locked()) {
+        if (SessionLock::CSessionLockManager::locked()) {
             TitleBarDecor::Pointer::resetOnLock();
             return;
         }
@@ -114,10 +114,10 @@ namespace {
             st.reveal(nullptr);
     }
 
-    SP<CEventLoopTimer> makeTimer(void (*fire)()) {
-        auto t = makeShared<CEventLoopTimer>(std::nullopt, [fire](SP<CEventLoopTimer>, void*) { fire(); }, nullptr);
-        if (g_pEventLoopManager)
-            g_pEventLoopManager->addTimer(t);
+    SP<EventLoop::CEventLoopTimer> makeTimer(void (*fire)()) {
+        auto t = makeShared<EventLoop::CEventLoopTimer>(std::nullopt, [fire](SP<EventLoop::CEventLoopTimer>, void*) { fire(); }, nullptr);
+        if (EventLoop::mgr())
+            EventLoop::mgr()->addTimer(t);
         return t;
     }
 }
@@ -167,12 +167,12 @@ void TitleBarDecor::Pointer::init() {
 }
 
 void TitleBarDecor::Pointer::exit() {
-    if (!hasState() || !g_pEventLoopManager)
+    if (!hasState() || !EventLoop::mgr())
         return;
     auto& st = state();
     for (auto* t : {&st.dwell, &st.linger}) {
         if (*t) {
-            g_pEventLoopManager->removeTimer(*t);
+            EventLoop::mgr()->removeTimer(*t);
             t->reset();
         }
     }
@@ -197,7 +197,7 @@ void TitleBarDecor::Pointer::resetOnLock() {
 void TitleBarDecor::Pointer::move(const Vector2D& pos, Event::SCallbackInfo& info) {
     if (!hasState())
         return;
-    if (CSessionLockManager::locked()) {
+    if (SessionLock::CSessionLockManager::locked()) {
         resetOnLock();
         return;
     }
@@ -217,7 +217,7 @@ void TitleBarDecor::Pointer::move(const Vector2D& pos, Event::SCallbackInfo& inf
             if (!Fullscreen::controller()->isFullscreen(w) || w->isFloating()) {
                 if (const auto bar = CTitleBar::of(w))
                     bar->placeUnderGrab(pos);
-                g_layoutManager->beginDragTarget(w->layoutTarget(), MBIND_MOVE);
+                Layout::mgr()->beginDragTarget(w->layoutTarget(), MBIND_MOVE);
             }
             st.dragging.reset();
         }
@@ -241,7 +241,7 @@ void TitleBarDecor::Pointer::move(const Vector2D& pos, Event::SCallbackInfo& inf
 void TitleBarDecor::Pointer::button(const IPointer::SButtonEvent& e, const Event::SCallbackInfo& info) {
     if (!hasState())
         return;
-    if (CSessionLockManager::locked()) {
+    if (SessionLock::CSessionLockManager::locked()) {
         resetOnLock();
         return;
     }
@@ -264,8 +264,8 @@ void TitleBarDecor::Pointer::button(const IPointer::SButtonEvent& e, const Event
             const bool willClick = !info.cancelled && visible && bar->onBar(st.pointer) && bar->buttonAt(st.pointer) == st.armed;
             if (!willClick)
                 st.armed = -1;
-            else if (g_pEventLoopManager) {
-                g_pEventLoopManager->doLater([] {
+            else if (EventLoop::mgr()) {
+                EventLoop::mgr()->doLater([] {
                     if (hasState() && !std::ranges::contains(state().held, BTN_LEFT))
                         state().armed = -1;
                 });
@@ -292,7 +292,7 @@ void TitleBarDecor::Pointer::modeChanged(PHLWINDOW window, bool floated) {
 }
 
 bool CTitleBar::onInputOnDeco(const eInputType type, const Vector2D& pos, std::any data) {
-    if (CSessionLockManager::locked() || type != INPUT_TYPE_BUTTON || !shown() || !barBox().containsPoint(pos) || !hasState())
+    if (SessionLock::CSessionLockManager::locked() || type != INPUT_TYPE_BUTTON || !shown() || !barBox().containsPoint(pos) || !hasState())
         return false;
 
     auto&       st = state();

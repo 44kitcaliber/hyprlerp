@@ -27,7 +27,7 @@ static int layerZIndex(PHLLS layer) {
 
 static void damageFadeoutMonitor(PHLMONITORREF monitor) {
     if (const auto MONITOR = monitor.lock(); MONITOR)
-        g_pHyprRenderer->damageMonitor(MONITOR);
+        Render::renderer()->damageMonitor(MONITOR);
 }
 
 CBox CLayerFadeout::currentVisibleBox() const {
@@ -49,7 +49,7 @@ void CLayerFadeout::damageFadeoutBox() {
     const CBox curr = currentVisibleBox().expand(64.0);
     const CBox box  = m_lastDamageBox ? unionBoxes(*m_lastDamageBox, curr) : curr;
     m_lastDamageBox = curr;
-    g_pHyprRenderer->damageBox(box);
+    Render::renderer()->damageBox(box);
 }
 
 SP<CLayerFadeout> CLayerFadeout::create(PHLLS layer, SP<Render::IFramebuffer> snapshot, float sourceAlpha) {

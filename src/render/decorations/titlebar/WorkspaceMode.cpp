@@ -8,8 +8,8 @@
 #include "../../../desktop/state/WindowState.hpp"
 #include "../../../desktop/view/window/Window.hpp"
 #include "../../../layout/target/WindowTarget.hpp"
-#include "../../../managers/eventLoop/EventLoopManager.hpp"
-#include "../../../managers/fullscreen/FullscreenController.hpp"
+#include "../../../eventLoop/EventLoopManager.hpp"
+#include "../../../fullscreen/FullscreenController.hpp"
 #include "../../../output/Monitor.hpp"
 #include "../../../workspace/HLWorkspace.hpp"
 
@@ -24,7 +24,7 @@ namespace {
 
     std::unordered_map<std::string, bool>                 g_modes;
     std::vector<std::pair<PHLWINDOWREF, PHLWORKSPACEREF>> g_pendingMoves;
-    SP<CEventLoopTimer>                                   g_moveTimer;
+    SP<EventLoop::CEventLoopTimer>                        g_moveTimer;
 
     bool                                                  normalWorkspace(PHLWORKSPACE workspace) {
         return workspace && workspace->type() == Workspace::eWorkspaceType::NORMAL;
@@ -104,9 +104,9 @@ namespace {
 namespace TitleBarDecor::WorkspaceMode {
     void init() {
         load();
-        g_moveTimer = makeShared<CEventLoopTimer>(
+        g_moveTimer = makeShared<EventLoop::CEventLoopTimer>(
             std::nullopt,
-            [](SP<CEventLoopTimer>, void*) {
+            [](SP<EventLoop::CEventLoopTimer>, void*) {
                 for (const auto& [windowRef, workspaceRef] : std::exchange(g_pendingMoves, {})) {
                     const auto window    = windowRef.lock();
                     const auto workspace = workspaceRef.lock();
@@ -115,13 +115,13 @@ namespace TitleBarDecor::WorkspaceMode {
                 }
             },
             nullptr);
-        if (g_pEventLoopManager)
-            g_pEventLoopManager->addTimer(g_moveTimer);
+        if (EventLoop::mgr())
+            EventLoop::mgr()->addTimer(g_moveTimer);
     }
 
     void exit() {
-        if (g_moveTimer && g_pEventLoopManager)
-            g_pEventLoopManager->removeTimer(g_moveTimer);
+        if (g_moveTimer && EventLoop::mgr())
+            EventLoop::mgr()->removeTimer(g_moveTimer);
         g_moveTimer.reset();
         g_pendingMoves.clear();
         g_modes.clear();

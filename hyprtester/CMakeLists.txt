@@ -24,7 +24,7 @@ target_link_libraries(hyprtester PUBLIC PkgConfig::hyprtester_deps)
 
 install(TARGETS hyprtester)
 
-install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/test.lua
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/test.lua ${CMAKE_CURRENT_SOURCE_DIR}/test-shipping.lua
         DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/hypr)
 
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/lua-require
@@ -129,6 +129,7 @@ clientNew("keyboard-modifiers" PROTOS "xdg-shell")
 clientNew("fullscreen-with-monitor" PROTOS "xdg-shell")
 clientNew("xdg-initial-maximize" PROTOS "xdg-shell")
 clientNew("popup-render" PROTOS "xdg-shell")
+clientNew("primary-selection" PROTOS "xdg-shell")
 clientNew("fractional-subsurface" PROTOS "xdg-shell" "viewporter")
 clientNew("wlr-foreign-toplevel" PROTOS "wlr-foreign-toplevel-management-unstable-v1" "xdg-shell")
 clientNew("toplevel-capture" PROTOS "wlr-foreign-toplevel-management-unstable-v1" "hyprland-toplevel-export-v1")

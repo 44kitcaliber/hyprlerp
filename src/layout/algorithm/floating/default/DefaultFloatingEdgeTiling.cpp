@@ -5,7 +5,7 @@
 #include "../../../../config/ConfigValue.hpp"
 #include "../../../../config/shared/animation/AnimationTree.hpp"
 #include "../../../../desktop/state/WindowState.hpp"
-#include "../../../../managers/fullscreen/FullscreenController.hpp"
+#include "../../../../fullscreen/FullscreenController.hpp"
 #include "../../../../render/Renderer.hpp"
 #include "../../../../state/MonitorState.hpp"
 
@@ -53,7 +53,7 @@ namespace {
 
 void CDefaultFloatingAlgorithm::damagePreview() {
     if (!m_previewDamagedBox.empty())
-        g_pHyprRenderer->damageBox(m_previewDamagedBox);
+        Render::renderer()->damageBox(m_previewDamagedBox);
 
     if (m_previewAlpha->value() <= 0.F) {
         m_previewDamagedBox = {};
@@ -67,7 +67,7 @@ void CDefaultFloatingAlgorithm::damagePreview() {
     }
 
     m_previewDamagedBox = CUR_BOX.copy().expand(2);
-    g_pHyprRenderer->damageBox(m_previewDamagedBox);
+    Render::renderer()->damageBox(m_previewDamagedBox);
 }
 
 void CDefaultFloatingAlgorithm::resetPreview() {

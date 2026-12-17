@@ -13,9 +13,9 @@
 #include "../../../desktop/view/window/WindowPresentation.hpp"
 #include "../../../event/EventBus.hpp"
 #include "../../../layout/LayoutManager.hpp"
-#include "../../../managers/SessionLockManager.hpp"
-#include "../../../managers/eventLoop/EventLoopManager.hpp"
-#include "../../../managers/fullscreen/FullscreenController.hpp"
+#include "../../../sessionLock/SessionLockManager.hpp"
+#include "../../../eventLoop/EventLoopManager.hpp"
+#include "../../../fullscreen/FullscreenController.hpp"
 #include "../../../output/Monitor.hpp"
 #include "../../Renderer.hpp"
 
@@ -114,8 +114,8 @@ namespace TitleBarDecor {
                 g_state->dragging.reset();
             if (const auto BAR = CTitleBar::of(window)) {
                 window->presentation().removeDecoration(BAR);
-                if (g_pHyprRenderer && window->mapped())
-                    g_pHyprRenderer->damageWindow(window);
+                if (Render::renderer() && window->mapped())
+                    Render::renderer()->damageWindow(window);
             }
             std::erase_if(g_state->decorated, [&window](const auto& ref) {
                 const auto W = ref.lock();
@@ -153,7 +153,7 @@ namespace TitleBarDecor {
         }
 
         void paintOverFullscreen(const Event::SRenderStageEvent& event) {
-            if (!g_state || event.stage != RENDER_LAST_MOMENT || !event.monitor || !event.context || CSessionLockManager::locked())
+            if (!g_state || event.stage != RENDER_LAST_MOMENT || !event.monitor || !event.context || SessionLock::CSessionLockManager::locked())
                 return;
             for (const auto& ref : g_state->decorated) {
                 const auto W   = ref.lock();
@@ -209,16 +209,16 @@ namespace TitleBarDecor {
         Pointer::init();
         g_pWindowMotion = makeUnique<CWindowMotion>();
 
-        g_state->resample = makeShared<CEventLoopTimer>(
+        g_state->resample = makeShared<EventLoop::CEventLoopTimer>(
             std::nullopt,
-            [](SP<CEventLoopTimer>, void*) {
+            [](SP<EventLoop::CEventLoopTimer>, void*) {
                 if (g_state)
                     g_state->resampleDeadline.reset();
                 forEachBar([](CTitleBar* bar) { bar->retry(); });
             },
             nullptr);
-        if (g_pEventLoopManager)
-            g_pEventLoopManager->addTimer(g_state->resample);
+        if (EventLoop::mgr())
+            EventLoop::mgr()->addTimer(g_state->resample);
 
         auto& events       = Event::bus()->m_events;
         g_state->listeners = {
@@ -241,7 +241,7 @@ namespace TitleBarDecor {
                 g_state->active = w;
             }),
             events.window.floating.listen([](PHLWINDOW w) {
-                if (g_layoutManager->dragController()->target() != w->layoutTarget() && Fullscreen::controller()->isFullscreen(w))
+                if (Layout::mgr()->dragController()->target() != w->layoutTarget() && Fullscreen::controller()->isFullscreen(w))
                     Fullscreen::controller()->setFullscreenMode(w, Fullscreen::FSMODE_NONE, Fullscreen::FSMODE_NONE);
                 Pointer::modeChanged(w, true);
             }),
@@ -283,8 +283,8 @@ namespace TitleBarDecor {
             events.input.mouse.move.listen([](Vector2D pos, Event::SCallbackInfo& info) { Pointer::move(pos, info); }),
             events.input.mouse.button.listen([](IPointer::SButtonEvent e, Event::SCallbackInfo& info) { Pointer::button(e, info); }),
         };
-        if (g_pSessionLockManager)
-            g_state->listeners.emplace_back(g_pSessionLockManager->m_events.lock.listen([] { Pointer::resetOnLock(); }));
+        if (SessionLock::mgr())
+            g_state->listeners.emplace_back(SessionLock::mgr()->m_events.lock.listen([] { Pointer::resetOnLock(); }));
 
         g_initialized = true;
         decorateOpen();
@@ -301,8 +301,8 @@ namespace TitleBarDecor {
         if (g_state) {
             g_state->listeners.clear();
             Pointer::exit();
-            if (g_state->resample && g_pEventLoopManager)
-                g_pEventLoopManager->removeTimer(g_state->resample);
+            if (g_state->resample && EventLoop::mgr())
+                EventLoop::mgr()->removeTimer(g_state->resample);
             g_state->resample.reset();
             g_state->clearGlyphCache();
             AppColor::cleanup();

@@ -7,7 +7,9 @@
 #include <string_view>
 #include <vector>
 
-class CEventLoopTimer;
+namespace EventLoop {
+    class CEventLoopTimer;
+}
 
 namespace Render::GL {
     class CHyprOpenGLImpl;
@@ -32,7 +34,7 @@ namespace Render::GL {
         void                step(CHyprOpenGLImpl& impl);
         void                buildQueue();
 
-        SP<CEventLoopTimer> m_timer;
+        SP<EventLoop::CEventLoopTimer> m_timer;
         std::vector<SEntry> m_queue;
         size_t              m_nextIndex = 0;
         bool                m_parallel  = false;

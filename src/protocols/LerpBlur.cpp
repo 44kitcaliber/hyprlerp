@@ -157,7 +157,7 @@ void CLerpBlurSurface::applyCommitted() {
     if (!m_resource) {
         hlSurface->m_backdrop = {};
         if (auto box = hlSurface->getSurfaceBoxGlobal(); box.has_value())
-            g_pHyprRenderer->damageBox(*box);
+            Render::renderer()->damageBox(*box);
         PROTO::lerpBlur->destroyBlur(this);
         return;
     }
@@ -212,9 +212,9 @@ void CLerpBlurSurface::applyCommitted() {
                     dmg.add(b);
             }
             if (!dmg.empty())
-                g_pHyprRenderer->damageRegion(dmg);
+                Render::renderer()->damageRegion(dmg);
         } else {
-            g_pHyprRenderer->damageBox(*box);
+            Render::renderer()->damageBox(*box);
         }
     }
 }

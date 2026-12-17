@@ -46,12 +46,12 @@ namespace {
             ASSERT_NE(m_client, nullptr);
             server.take();
 
-            m_previousCompositor      = std::move(g_pCompositor);
+            m_previousCompositor      = std::move(Core::compositor());
             m_previousGlobalShortcuts = std::move(PROTO::globalShortcuts);
             m_installedGlobals        = true;
 
-            g_pCompositor              = makeUnique<CCompositor>(true);
-            g_pCompositor->m_wlDisplay = m_display.get();
+            Core::compositor()              = makeUnique<Core::CCompositor>(true);
+            Core::compositor()->m_wlDisplay = m_display.get();
             PROTO::globalShortcuts     = makeUnique<CGlobalShortcutsProtocol>(&hyprland_global_shortcuts_manager_v1_interface, 1, "global-shortcuts-test");
 
             PROTO::globalShortcuts->bindManager(m_client, nullptr, 1, m_managerID);
@@ -66,12 +66,12 @@ namespace {
 
             if (m_installedGlobals) {
                 PROTO::globalShortcuts.reset();
-                g_pCompositor.reset();
+                Core::compositor().reset();
             }
             m_display.reset();
 
             if (m_installedGlobals) {
-                g_pCompositor          = std::move(m_previousCompositor);
+                Core::compositor()          = std::move(m_previousCompositor);
                 PROTO::globalShortcuts = std::move(m_previousGlobalShortcuts);
             }
         }
@@ -157,7 +157,7 @@ namespace {
         uint32_t                                                   m_managerID        = 2;
         uint32_t                                                   m_nextID           = 3;
         bool                                                       m_installedGlobals = false;
-        UP<CCompositor>                                            m_previousCompositor;
+        UP<Core::CCompositor>                                            m_previousCompositor;
         UP<CGlobalShortcutsProtocol>                               m_previousGlobalShortcuts;
     };
 }

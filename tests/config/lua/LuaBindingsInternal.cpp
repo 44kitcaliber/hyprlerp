@@ -2,7 +2,7 @@
 #include <config/lua/LuaCaller.hpp>
 #include <config/lua/ConfigManager.hpp>
 #include <config/shared/inotify/ConfigWatcher.hpp>
-#include <managers/input/trackpad/gestures/LuaFunctionGesture.hpp>
+#include <input/trackpad/gestures/LuaFunctionGesture.hpp>
 #include <protocols/GlobalShortcuts.hpp>
 
 #include <Compositor.hpp>
@@ -114,18 +114,18 @@ namespace {
 
     class CScopedCompositor {
       public:
-        CScopedCompositor() : m_prevCompositor(std::move(g_pCompositor)), m_prevKeybindManager(std::move(Keybinds::mgr())) {
-            g_pCompositor   = makeUnique<CCompositor>(true);
-            Keybinds::mgr() = makeUnique<Keybinds::CKeybindManager>();
+        CScopedCompositor() : m_prevCompositor(std::move(Core::compositor())), m_prevKeybindManager(std::move(Keybinds::mgr())) {
+            Core::compositor() = makeUnique<Core::CCompositor>(true);
+            Keybinds::mgr()    = makeUnique<Keybinds::CKeybindManager>();
         }
 
         ~CScopedCompositor() {
-            Keybinds::mgr() = std::move(m_prevKeybindManager);
-            g_pCompositor   = std::move(m_prevCompositor);
+            Keybinds::mgr()    = std::move(m_prevKeybindManager);
+            Core::compositor() = std::move(m_prevCompositor);
         }
 
       private:
-        UP<CCompositor>               m_prevCompositor;
+        UP<Core::CCompositor>         m_prevCompositor;
         UP<Keybinds::CKeybindManager> m_prevKeybindManager;
     };
 
@@ -469,7 +469,7 @@ TEST_F(CConfigLuaDispatchers, enforcesFactoryArgumentLimits) {
             const auto shortName = test.name.substr(test.name.find_last_of('.') + 1);
             EXPECT_NE(result->find(std::format("{}: expected at most {} argument{}, got {}", shortName, test.maxArgs, test.maxArgs == 1 ? "" : "s", test.maxArgs + 1)),
                       std::string::npos);
-            EXPECT_EQ(m_manager->m_errors.size(), 1);
+            EXPECT_EQ(m_manager->m_evalErrors.size(), 1);
             EXPECT_EQ(lua_gettop(m_lua), 0);
         }
     }
@@ -522,7 +522,7 @@ TEST_F(CConfigLuaDispatchers, preservesRequiredFactoryArgumentChecks) {
         const auto result = m_manager->eval(std::format("assert(hl.dsp.exec_raw({}) == nil)", args));
         ASSERT_TRUE(result.has_value());
         EXPECT_NE(result->find("exec_raw: bad argument 1:"), std::string::npos);
-        EXPECT_EQ(m_manager->m_errors.size(), 1);
+        EXPECT_EQ(m_manager->m_evalErrors.size(), 1);
         EXPECT_EQ(lua_gettop(m_lua), 0);
     }
 }
@@ -940,8 +940,8 @@ TEST(ConfigLuaBindingsInternal, pluginLuaFnIsUnloadedWithoutDanglingCall) {
     CLuaState  S;
     const auto L = S.get();
 
-    auto       PREVCOMPOSITOR = std::move(g_pCompositor);
-    g_pCompositor             = makeUnique<CCompositor>(true);
+    auto       PREVCOMPOSITOR = std::move(Core::compositor());
+    Core::compositor()        = makeUnique<Core::CCompositor>(true);
 
     CConfigManager mgr;
     CConfigManagerPluginLuaTestAccessor::initializeLuaState(mgr, L);
@@ -979,7 +979,7 @@ TEST(ConfigLuaBindingsInternal, pluginLuaFnIsUnloadedWithoutDanglingCall) {
     )"),
               LUA_OK);
 
-    g_pCompositor = std::move(PREVCOMPOSITOR);
+    Core::compositor() = std::move(PREVCOMPOSITOR);
 }
 
 TEST(ConfigLuaRequire, absolutePathLoadsAndTracksFile) {
@@ -1171,7 +1171,7 @@ TEST_F(CConfigLuaDispatchers, GlobalShortcutRegisteredChecksProtocolAndArgs) {
     ASSERT_NE(client, nullptr);
     server.take();
 
-    auto                          prevDisplay         = g_pCompositor->m_wlDisplay;
+    auto                          prevDisplay         = Core::compositor()->m_wlDisplay;
     auto                          prevGlobalShortcuts = std::move(PROTO::globalShortcuts);
 
     Hyprutils::Utils::CScopeGuard cleanup([&] {
@@ -1180,12 +1180,12 @@ TEST_F(CConfigLuaDispatchers, GlobalShortcutRegisteredChecksProtocolAndArgs) {
         clientSocket.reset();
         PROTO::globalShortcuts.reset();
         display.reset();
-        g_pCompositor->m_wlDisplay = prevDisplay;
-        PROTO::globalShortcuts     = std::move(prevGlobalShortcuts);
+        Core::compositor()->m_wlDisplay = prevDisplay;
+        PROTO::globalShortcuts          = std::move(prevGlobalShortcuts);
     });
 
-    g_pCompositor->m_wlDisplay = display.get();
-    PROTO::globalShortcuts     = makeUnique<CGlobalShortcutsProtocol>(&hyprland_global_shortcuts_manager_v1_interface, 1, "lua-global-shortcuts-test");
+    Core::compositor()->m_wlDisplay = display.get();
+    PROTO::globalShortcuts          = makeUnique<CGlobalShortcutsProtocol>(&hyprland_global_shortcuts_manager_v1_interface, 1, "lua-global-shortcuts-test");
 
     constexpr uint32_t MANAGER_ID  = 2;
     constexpr uint32_t SHORTCUT_ID = 3;

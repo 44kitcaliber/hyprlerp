@@ -11,11 +11,11 @@
 
 #include "../../Compositor.hpp"
 #include "../../ipc/s2/S2.hpp"
-#include "../../managers/SeatManager.hpp"
-#include "../../managers/eventLoop/EventLoopManager.hpp"
+#include "../../seat/SeatManager.hpp"
+#include "../../eventLoop/EventLoopManager.hpp"
 #include "../../pointer/PointerManager.hpp"
 #include "../../pointer/cursor/CursorShapeOverrideController.hpp"
-#include "../../managers/fullscreen/FullscreenController.hpp"
+#include "../../fullscreen/FullscreenController.hpp"
 #include "../../desktop/state/FocusState.hpp"
 #include "../../desktop/state/WindowState.hpp"
 #include "../../desktop/view/Group.hpp"
@@ -77,8 +77,8 @@ static constexpr auto RESIZE_GATE_TIMEOUT = std::chrono::milliseconds(100);
 CDragStateController::~CDragStateController() {
     if (m_resizeTimeoutTimer) {
         m_resizeTimeoutTimer->cancel();
-        if (g_pEventLoopManager)
-            g_pEventLoopManager->removeTimer(m_resizeTimeoutTimer);
+        if (EventLoop::mgr())
+            EventLoop::mgr()->removeTimer(m_resizeTimeoutTimer);
     }
 }
 
@@ -92,8 +92,8 @@ void CDragStateController::clearResizeGate() {
 
 void CDragStateController::armResizeTimeout() {
     if (!m_resizeTimeoutTimer) {
-        m_resizeTimeoutTimer = makeShared<CEventLoopTimer>(RESIZE_GATE_TIMEOUT, [this](SP<CEventLoopTimer>, void*) { onResizeTimeout(); }, nullptr);
-        g_pEventLoopManager->addTimer(m_resizeTimeoutTimer);
+        m_resizeTimeoutTimer = makeShared<EventLoop::CEventLoopTimer>(RESIZE_GATE_TIMEOUT, [this](SP<EventLoop::CEventLoopTimer>, void*) { onResizeTimeout(); }, nullptr);
+        EventLoop::mgr()->addTimer(m_resizeTimeoutTimer);
         return;
     }
 
@@ -120,7 +120,7 @@ void CDragStateController::onWindowCommitted(PHLWINDOW window) {
     if (m_resizeReplayLock)
         return;
 
-    m_resizeReplayLock = g_pEventLoopManager->doLaterLock([this] {
+    m_resizeReplayLock = EventLoop::mgr()->doLaterLock([this] {
         m_resizeReplayLock.reset();
         onResizeTimeout();
     });
@@ -166,7 +166,7 @@ bool CDragStateController::updateDragWindow() {
     // grab point keeps its relative position: grabbing 80% across the fullscreen surface leaves the
     // cursor 80% across the restored window
     const auto MAPDRAGHOTSPOT = [this](const SP<ITarget>& target, const CBox& oldBox) {
-        const auto MOUSECOORDS = g_pInputManager->getMouseCoordsInternal();
+        const auto MOUSECOORDS = Input::mgr()->getMouseCoordsInternal();
         const auto NEWSIZE     = target->position().size();
         const auto OLDSIZE     = oldBox.size();
 
@@ -184,7 +184,7 @@ bool CDragStateController::updateDragWindow() {
 
         const CBox BOX = {MOUSECOORDS - m_dragHotspot, NEWSIZE};
         if (target->floating())
-            g_layoutManager->setTargetGeom(BOX, target);
+            Layout::mgr()->setTargetGeom(BOX, target);
         else
             target->setPositionGlobal(BOX);
     };
@@ -215,7 +215,7 @@ bool CDragStateController::updateDragWindow() {
         DRAGGINGTARGET->rememberFloatingSize((DRAGGINGTARGET->position().size() * 0.8489).clamp(MINSIZE, Vector2D{}).floor());
 
         if (m_dragThresholdReached) {
-            g_layoutManager->changeFloatingMode(DRAGGINGTARGET);
+            Layout::mgr()->changeFloatingMode(DRAGGINGTARGET);
             m_draggingTiled = true;
 
             MAPDRAGHOTSPOT(DRAGGINGTARGET, PRE_DRAG_BOX);
@@ -223,11 +223,11 @@ bool CDragStateController::updateDragWindow() {
     }
 
     if (const auto ALGO = floatingAlgoOf(DRAGGINGTARGET); ALGO && m_dragThresholdReached && m_dragMode == MBIND_MOVE && !m_draggingTiled && DRAGGINGTARGET->floating())
-        ALGO->dragBegan(DRAGGINGTARGET, g_pInputManager->getMouseCoordsInternal());
+        ALGO->dragBegan(DRAGGINGTARGET, Input::mgr()->getMouseCoordsInternal());
 
     const auto DRAG_ORIGINAL_BOX = DRAGGINGTARGET->position();
 
-    m_beginDragXY              = g_pInputManager->getMouseCoordsInternal();
+    m_beginDragXY              = Input::mgr()->getMouseCoordsInternal();
     m_beginDragUntransformedXY = Pointer::mgr()->untransformedPosition();
     m_beginDragPositionXY      = DRAG_ORIGINAL_BOX.pos();
     m_beginDragSizeXY          = DRAG_ORIGINAL_BOX.size();
@@ -278,49 +278,49 @@ void CDragStateController::dragBegin(SP<ITarget> target, eMouseBindMode mode, st
     static auto RESIZECORNER = CConfigValue<Config::INTEGER>("general:resize_corner");
     if (m_forcedGrabbedCorner && *m_forcedGrabbedCorner != CORNER_NONE) {
         m_grabbedCorner = *m_forcedGrabbedCorner;
-        Pointer::Cursor::overrideController->setOverride(std::string{cursorForResizeEdge(m_grabbedCorner)}, Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+        Pointer::Cursor::overrideController()->setOverride(std::string{cursorForResizeEdge(m_grabbedCorner)}, Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
     } else if (*RESIZECORNER != 0 && *RESIZECORNER <= 4 && DRAGGINGTARGET->floating()) {
         switch (*RESIZECORNER) {
             case 1:
                 m_grabbedCorner = CORNER_TOPLEFT;
-                Pointer::Cursor::overrideController->setOverride("nw-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+                Pointer::Cursor::overrideController()->setOverride("nw-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
                 break;
             case 2:
                 m_grabbedCorner = CORNER_TOPRIGHT;
-                Pointer::Cursor::overrideController->setOverride("ne-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+                Pointer::Cursor::overrideController()->setOverride("ne-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
                 break;
             case 3:
                 m_grabbedCorner = CORNER_BOTTOMRIGHT;
-                Pointer::Cursor::overrideController->setOverride("se-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+                Pointer::Cursor::overrideController()->setOverride("se-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
                 break;
             case 4:
                 m_grabbedCorner = CORNER_BOTTOMLEFT;
-                Pointer::Cursor::overrideController->setOverride("sw-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+                Pointer::Cursor::overrideController()->setOverride("sw-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
                 break;
         }
     } else if (m_beginDragXY.x < m_beginDragPositionXY.x + m_beginDragSizeXY.x / 2.F) {
         if (m_beginDragXY.y < m_beginDragPositionXY.y + m_beginDragSizeXY.y / 2.F) {
             m_grabbedCorner = CORNER_TOPLEFT;
-            Pointer::Cursor::overrideController->setOverride("nw-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+            Pointer::Cursor::overrideController()->setOverride("nw-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
         } else {
             m_grabbedCorner = CORNER_BOTTOMLEFT;
-            Pointer::Cursor::overrideController->setOverride("sw-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+            Pointer::Cursor::overrideController()->setOverride("sw-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
         }
     } else {
         if (m_beginDragXY.y < m_beginDragPositionXY.y + m_beginDragSizeXY.y / 2.F) {
             m_grabbedCorner = CORNER_TOPRIGHT;
-            Pointer::Cursor::overrideController->setOverride("ne-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+            Pointer::Cursor::overrideController()->setOverride("ne-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
         } else {
             m_grabbedCorner = CORNER_BOTTOMRIGHT;
-            Pointer::Cursor::overrideController->setOverride("se-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+            Pointer::Cursor::overrideController()->setOverride("se-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
         }
     }
 
     if (!isResizeMode(m_dragMode))
-        Pointer::Cursor::overrideController->setOverride("grabbing", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+        Pointer::Cursor::overrideController()->setOverride("grabbing", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
 
     if (m_exclusiveDeviceGrab)
-        g_pSeatManager->setPointerFocus(nullptr, {});
+        Seat::mgr()->setPointerFocus(nullptr, {});
 
     DRAGGINGTARGET->damageEntire();
 
@@ -338,9 +338,9 @@ void CDragStateController::dragBegin(SP<ITarget> target, eMouseBindMode mode, st
                 const uint8_t AXES  = ALGO->resizeDragBegan(DRAGGINGTARGET, m_grabbedCorner, m_beginDragXY, m_forcedGrabbedCorner.has_value());
                 m_splitResizeActive = AXES != 0;
                 if (AXES == 1)
-                    Pointer::Cursor::overrideController->setOverride("ew-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+                    Pointer::Cursor::overrideController()->setOverride("ew-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
                 else if (AXES == 2)
-                    Pointer::Cursor::overrideController->setOverride("ns-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+                    Pointer::Cursor::overrideController()->setOverride("ns-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
             }
         }
     }
@@ -386,7 +386,7 @@ bool CDragStateController::dragEnd() {
 
     if (!validMapped(draggingTarget->window())) {
         if (draggingTarget->window()) {
-            Pointer::Cursor::overrideController->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+            Pointer::Cursor::overrideController()->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
             m_target.reset();
         }
         m_dragMode            = MBIND_INVALID;
@@ -395,13 +395,13 @@ bool CDragStateController::dragEnd() {
         return true;
     }
 
-    Pointer::Cursor::overrideController->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+    Pointer::Cursor::overrideController()->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
     m_target.reset();
     m_wasDraggingWindow = true;
 
     if (const auto ALGO = floatingAlgoOf(draggingTarget); ALGO && draggingTarget->floating()) {
         if (m_dragMode == MBIND_MOVE && !m_draggingTiled && m_dragThresholdReached)
-            ALGO->dragEnded(draggingTarget, g_pInputManager->getMouseCoordsInternal());
+            ALGO->dragEnded(draggingTarget, Input::mgr()->getMouseCoordsInternal());
         else if (m_splitResizeActive)
             ALGO->resizeDragEnded(draggingTarget);
     }
@@ -412,7 +412,7 @@ bool CDragStateController::dragEnd() {
 
         const auto DRAGGING_WINDOW = draggingTarget->window();
 
-        const auto MOUSECOORDS = g_pInputManager->getMouseCoordsInternal();
+        const auto MOUSECOORDS = Input::mgr()->getMouseCoordsInternal();
         PHLWINDOW  pWindow =
             Desktop::viewState()->hitTest().windowAt(MOUSECOORDS, Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS | Desktop::View::ALLOW_FLOATING, DRAGGING_WINDOW);
 
@@ -444,7 +444,7 @@ bool CDragStateController::dragEnd() {
     if (m_draggingTiled) {
         // make sure to check if we are floating because drag into group could make us tiled already
         if (draggingTarget->floating())
-            g_layoutManager->changeFloatingMode(draggingTarget);
+            Layout::mgr()->changeFloatingMode(draggingTarget);
 
         draggingTarget->rememberFloatingSize(m_draggingWindowOriginalFloatSize);
     }
@@ -454,7 +454,7 @@ bool CDragStateController::dragEnd() {
     const bool KEEP_RESTORE_BOX =
         draggingTarget->floating() && draggingTarget->window() && Fullscreen::controller()->isFullscreen(draggingTarget->window(), Fullscreen::FSMODE_MAXIMIZED);
     if (!KEEP_RESTORE_BOX)
-        g_layoutManager->setTargetGeom(draggingTarget->position(), draggingTarget);
+        Layout::mgr()->setTargetGeom(draggingTarget->position(), draggingTarget);
 
     Desktop::focusState()->fullWindowFocus(draggingTarget->window(), Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
 
@@ -518,7 +518,7 @@ void CDragStateController::mouseMoveInternal(const Vector2D& mousePos, bool bypa
 
     const auto  TIMERDELTA    = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - TIMER).count();
     const auto  MSDELTA       = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - MSTIMER).count();
-    const auto  MSMONITOR     = 1000.0 / (g_pHyprRenderer->m_mostHzMonitor ? g_pHyprRenderer->m_mostHzMonitor->m_refreshRate : 60.0);
+    const auto  MSMONITOR     = 1000.0 / (Render::renderer()->m_mostHzMonitor ? Render::renderer()->m_mostHzMonitor->m_refreshRate : 60.0);
     static int  totalMs       = 0;
     bool        canSkipUpdate = true;
 
@@ -567,12 +567,12 @@ void CDragStateController::mouseMoveInternal(const Vector2D& mousePos, bool bypa
         Vector2D       newSize = DRAGGINGTARGET->position().size();
 
         if (*SNAPENABLED && !m_draggingTiled)
-            g_layoutManager->performSnap(newPos, newSize, DRAGGINGTARGET, MBIND_MOVE, -1, m_beginDragSizeXY);
+            Layout::mgr()->performSnap(newPos, newSize, DRAGGINGTARGET, MBIND_MOVE, -1, m_beginDragSizeXY);
 
         newPos = newPos.round();
 
         if (DRAGGINGTARGET->floating())
-            g_layoutManager->setTargetGeom({newPos, newSize}, DRAGGINGTARGET);
+            Layout::mgr()->setTargetGeom({newPos, newSize}, DRAGGINGTARGET);
         else
             DRAGGINGTARGET->setPositionGlobal({newPos, newSize});
 
@@ -595,7 +595,7 @@ void CDragStateController::mouseMoveInternal(const Vector2D& mousePos, bool bypa
                 if (const auto CHILD_TARGET = child->layoutTarget(); CHILD_TARGET && CHILD_TARGET->floating()) {
                     CBox childBox = CHILD_TARGET->position();
                     childBox.translate(MOVE_DELTA);
-                    g_layoutManager->setTargetGeom(childBox, CHILD_TARGET);
+                    Layout::mgr()->setTargetGeom(childBox, CHILD_TARGET);
                     CHILD_TARGET->warpPositionSize();
                 }
 
@@ -655,18 +655,18 @@ void CDragStateController::mouseMoveInternal(const Vector2D& mousePos, bool bypa
                     newPos.y += (m_beginDragSizeXY - newSize).y;
 
                 if (*SNAPENABLED) {
-                    g_layoutManager->performSnap(newPos, newSize, DRAGGINGTARGET, mode, m_grabbedCorner, m_beginDragSizeXY);
+                    Layout::mgr()->performSnap(newPos, newSize, DRAGGINGTARGET, mode, m_grabbedCorner, m_beginDragSizeXY);
                     newSize = newSize.clamp(MINSIZE, MAXSIZE);
                 }
 
                 CBox wb = {newPos, newSize};
                 wb.round();
 
-                g_layoutManager->setTargetGeom(wb, DRAGGINGTARGET);
+                Layout::mgr()->setTargetGeom(wb, DRAGGINGTARGET);
                 DRAGGINGTARGET->warpPositionSize();
             }
         } else {
-            g_layoutManager->resizeTarget(TICKDELTA, DRAGGINGTARGET, m_grabbedCorner);
+            Layout::mgr()->resizeTarget(TICKDELTA, DRAGGINGTARGET, m_grabbedCorner);
             DRAGGINGTARGET->warpPositionSize();
         }
     }

@@ -4,9 +4,16 @@
 #include "../../layout/target/Target.hpp"
 #include "../../event/EventBus.hpp"
 
+using namespace Render;
+
+UP<CDecorationPositioner>& Render::decorationPositioner() {
+    static UP<CDecorationPositioner> p;
+    return p;
+}
+
 CDecorationPositioner::CDecorationPositioner() {
-    static auto P  = Event::bus()->m_events.window.close.listen([this](PHLWINDOW window) { onWindowUnmap(window); });
-    static auto P2 = Event::bus()->m_events.window.open.listen([this](PHLWINDOW window) { onWindowMap(window); });
+    m_listeners.windowClose = Event::bus()->m_events.window.close.listen([this](PHLWINDOW window) { onWindowUnmap(window); });
+    m_listeners.windowOpen  = Event::bus()->m_events.window.open.listen([this](PHLWINDOW window) { onWindowMap(window); });
 }
 
 Vector2D CDecorationPositioner::getEdgeDefinedPoint(uint32_t edges, PHLWINDOWREF pWindow) {

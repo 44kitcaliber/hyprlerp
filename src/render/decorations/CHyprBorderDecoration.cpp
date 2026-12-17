@@ -4,7 +4,7 @@
 #include "../../desktop/view/window/WindowGroupMembership.hpp"
 #include "../../desktop/view/window/WindowPresentation.hpp"
 #include "../../desktop/view/window/Window.hpp"
-#include "../../managers/overview/MissionControl.hpp"
+#include "../../overview/MissionControl.hpp"
 #include "../../Compositor.hpp"
 #include "../../config/ConfigValue.hpp"
 #include "../../desktop/state/FocusState.hpp"
@@ -13,7 +13,7 @@
 #include "../../config/ConfigValue.hpp"
 #include "../../desktop/state/FocusState.hpp"
 #include "../../layout/target/Target.hpp"
-#include "../../managers/fullscreen/FullscreenController.hpp"
+#include "../../fullscreen/FullscreenController.hpp"
 #include "../pass/BorderPassElement.hpp"
 #include "../Renderer.hpp"
 #include "../WindowRenderPresentation.hpp"
@@ -52,7 +52,7 @@ CBox CHyprBorderDecoration::assignedBoxGlobal() {
 
 CBox CHyprBorderDecoration::assignedBoxGlobal(const Render::SWindowRenderPresentation& presentation) {
     CBox box = m_assignedGeometry;
-    box.translate(g_pDecorationPositioner->getEdgeDefinedPoint(DECORATION_EDGE_BOTTOM | DECORATION_EDGE_LEFT | DECORATION_EDGE_RIGHT | DECORATION_EDGE_TOP, m_window));
+    box.translate(Render::decorationPositioner()->getEdgeDefinedPoint(DECORATION_EDGE_BOTTOM | DECORATION_EDGE_LEFT | DECORATION_EDGE_RIGHT | DECORATION_EDGE_TOP, m_window));
 
     return box.translate(presentation.workspaceOffset);
 }
@@ -73,7 +73,7 @@ void CHyprBorderDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR pMonito
         return;
 
     // Shrink while still window-relative, so the fractional extent cancels out exactly before rounding.
-    const auto ORIGIN = g_pDecorationPositioner->getEdgeDefinedPoint(DECORATION_EDGE_BOTTOM | DECORATION_EDGE_LEFT | DECORATION_EDGE_RIGHT | DECORATION_EDGE_TOP, m_window) +
+    const auto ORIGIN = Render::decorationPositioner()->getEdgeDefinedPoint(DECORATION_EDGE_BOTTOM | DECORATION_EDGE_LEFT | DECORATION_EDGE_RIGHT | DECORATION_EDGE_TOP, m_window) +
         presentation.workspaceOffset + presentation.floatingOffset - pMonitor->m_position;
     CBox windowBox = m_assignedGeometry.copy().expand(-m_extents.topLeft.x).translate(ORIGIN).scale(pMonitor->m_scale).round();
 
@@ -131,7 +131,7 @@ void CHyprBorderDecoration::updateWindow(PHLWINDOW) {
 
     m_lastBorderExtent = EXTENT;
 
-    g_pDecorationPositioner->repositionDeco(this);
+    Render::decorationPositioner()->repositionDeco(this);
 }
 
 void CHyprBorderDecoration::damageEntire() {
@@ -158,13 +158,13 @@ void CHyprBorderDecoration::damageEntire() {
         if (borderExtents.intersection(monitorBox).empty())
             continue;
 
-        if (!g_pHyprRenderer->shouldRenderWindow(m_window.lock(), m)) {
+        if (!Render::renderer()->shouldRenderWindow(m_window.lock(), m)) {
             const CRegion monitorRegion(monitorBox);
             borderRegion.subtract(monitorRegion);
         }
     }
 
-    g_pHyprRenderer->damageRegion(borderRegion);
+    Render::renderer()->damageRegion(borderRegion);
 }
 
 eDecorationLayer CHyprBorderDecoration::getDecorationLayer() {
@@ -186,6 +186,16 @@ void CHyprBorderDecoration::initializeAnimations() {
 }
 
 void CHyprBorderDecoration::updateState() {
+    const auto PWINDOW = m_window.lock();
+    if (!PWINDOW)
+        return;
+
+    invalidateBorderSize();
+
+    m_gradient.setTarget(colorFor(PWINDOW, PWINDOW == Desktop::focusState()->window()));
+}
+
+Config::CGradientValueData CHyprBorderDecoration::colorFor(PHLWINDOW window, bool active) {
     static auto PACTIVECOL              = CConfigValue<Config::IComplexConfigValue>("general:col.active_border");
     static auto PINACTIVECOL            = CConfigValue<Config::IComplexConfigValue>("general:col.inactive_border");
     static auto PNOGROUPACTIVECOL       = CConfigValue<Config::IComplexConfigValue>("general:col.nogroup_border_active");
@@ -194,12 +204,6 @@ void CHyprBorderDecoration::updateState() {
     static auto PGROUPINACTIVECOL       = CConfigValue<Config::IComplexConfigValue>("group:col.border_inactive");
     static auto PGROUPACTIVELOCKEDCOL   = CConfigValue<Config::IComplexConfigValue>("group:col.border_locked_active");
     static auto PGROUPINACTIVELOCKEDCOL = CConfigValue<Config::IComplexConfigValue>("group:col.border_locked_inactive");
-
-    const auto  PWINDOW = m_window.lock();
-    if (!PWINDOW)
-        return;
-
-    invalidateBorderSize();
 
     auto* const ACTIVECOL              = sc<Config::CGradientValueData*>(PACTIVECOL.ptr());
     auto* const INACTIVECOL            = sc<Config::CGradientValueData*>(PINACTIVECOL.ptr());
@@ -210,17 +214,16 @@ void CHyprBorderDecoration::updateState() {
     auto* const GROUPACTIVELOCKEDCOL   = sc<Config::CGradientValueData*>(PGROUPACTIVELOCKEDCOL.ptr());
     auto* const GROUPINACTIVELOCKEDCOL = sc<Config::CGradientValueData*>(PGROUPINACTIVELOCKEDCOL.ptr());
 
-    const bool GROUPLOCKED = PWINDOW->grouping().group() ? PWINDOW->grouping().group()->locked() || Desktop::windowState()->groupsLocked() : Desktop::windowState()->groupsLocked();
-    if (PWINDOW == Desktop::focusState()->window()) {
-        const auto* const ACTIVECOLOR = !PWINDOW->grouping().group() ? (!(PWINDOW->grouping().rules() & Desktop::View::GROUP_DENY) ? ACTIVECOL : NOGROUPACTIVECOL) :
-                                                                       (GROUPLOCKED ? GROUPACTIVELOCKEDCOL : GROUPACTIVECOL);
-        m_gradient.setTarget(PWINDOW->m_ruleApplicator->activeBorderColor().valueOr(*ACTIVECOLOR));
-        return;
+    const bool  GROUPLOCKED = window->grouping().group() ? window->grouping().group()->locked() || Desktop::windowState()->groupsLocked() : Desktop::windowState()->groupsLocked();
+    if (active) {
+        const auto* const ACTIVECOLOR = !window->grouping().group() ? (!(window->grouping().rules() & Desktop::View::GROUP_DENY) ? ACTIVECOL : NOGROUPACTIVECOL) :
+                                                                      (GROUPLOCKED ? GROUPACTIVELOCKEDCOL : GROUPACTIVECOL);
+        return window->m_ruleApplicator->activeBorderColor().valueOr(*ACTIVECOLOR);
     }
 
-    const auto* const INACTIVECOLOR = !PWINDOW->grouping().group() ? (!(PWINDOW->grouping().rules() & Desktop::View::GROUP_DENY) ? INACTIVECOL : NOGROUPINACTIVECOL) :
-                                                                     (GROUPLOCKED ? GROUPINACTIVELOCKEDCOL : GROUPINACTIVECOL);
-    m_gradient.setTarget(PWINDOW->m_ruleApplicator->inactiveBorderColor().valueOr(*INACTIVECOLOR));
+    const auto* const INACTIVECOLOR = !window->grouping().group() ? (!(window->grouping().rules() & Desktop::View::GROUP_DENY) ? INACTIVECOL : NOGROUPINACTIVECOL) :
+                                                                    (GROUPLOCKED ? GROUPINACTIVELOCKEDCOL : GROUPINACTIVECOL);
+    return window->m_ruleApplicator->inactiveBorderColor().valueOr(*INACTIVECOLOR);
 }
 
 void CHyprBorderDecoration::onWindowMap() {

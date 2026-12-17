@@ -1,6 +1,6 @@
 #include <Compositor.hpp>
 #include <event/EventBus.hpp>
-#include <managers/eventLoop/EventLoopManager.hpp>
+#include <eventLoop/EventLoopManager.hpp>
 #include <protocols/SessionManagement.hpp>
 
 #include <gtest/gtest.h>
@@ -141,16 +141,16 @@ namespace {
             fs::remove_all(m_storageDir, ec);
 
             m_prevEventBus   = std::move(Event::bus());
-            m_prevCompositor = std::move(g_pCompositor);
-            m_prevEventLoop  = std::move(g_pEventLoopManager);
+            m_prevCompositor = std::move(Core::compositor());
+            m_prevEventLoop  = std::move(EventLoop::mgr());
             m_prevSession    = std::move(PROTO::sessionManagement);
 
-            Event::bus()                 = makeUnique<Event::CEventBus>();
-            g_pCompositor                = makeUnique<CCompositor>(true);
-            g_pCompositor->m_wlDisplay   = m_display.get();
-            g_pCompositor->m_wlEventLoop = wl_display_get_event_loop(m_display.get());
-            g_pEventLoopManager          = makeUnique<CEventLoopManager>(m_display.get(), g_pCompositor->m_wlEventLoop);
-            PROTO::sessionManagement     = makeUnique<CXDGSessionManagementProtocol>(&xdg_session_manager_v1_interface, 1, "session-mgmt-test");
+            Event::bus()                      = makeUnique<Event::CEventBus>();
+            Core::compositor()                = makeUnique<Core::CCompositor>(true);
+            Core::compositor()->m_wlDisplay   = m_display.get();
+            Core::compositor()->m_wlEventLoop = wl_display_get_event_loop(m_display.get());
+            EventLoop::mgr()                  = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
+            PROTO::sessionManagement          = makeUnique<CXDGSessionManagementProtocol>(&xdg_session_manager_v1_interface, 1, "session-mgmt-test");
             PROTO::sessionManagement->setStorageDirForTesting(m_storageDir);
         }
 
@@ -159,14 +159,14 @@ namespace {
                 wl_display_destroy_clients(m_display.get());
 
             PROTO::sessionManagement.reset();
-            g_pEventLoopManager.reset();
-            g_pCompositor.reset();
+            EventLoop::mgr().reset();
+            Core::compositor().reset();
             Event::bus().reset();
             m_display.reset();
 
             PROTO::sessionManagement = std::move(m_prevSession);
-            g_pEventLoopManager      = std::move(m_prevEventLoop);
-            g_pCompositor            = std::move(m_prevCompositor);
+            EventLoop::mgr()         = std::move(m_prevEventLoop);
+            Core::compositor()       = std::move(m_prevCompositor);
             Event::bus()             = std::move(m_prevEventBus);
 
             std::error_code ec;
@@ -187,8 +187,8 @@ namespace {
         std::unique_ptr<wl_display, decltype(&wl_display_destroy)> m_display{nullptr, &wl_display_destroy};
         fs::path                                                   m_storageDir;
         UP<Event::CEventBus>                                       m_prevEventBus;
-        UP<CCompositor>                                            m_prevCompositor;
-        UP<CEventLoopManager>                                      m_prevEventLoop;
+        UP<Core::CCompositor>                                      m_prevCompositor;
+        UP<EventLoop::CEventLoopManager>                           m_prevEventLoop;
         UP<CXDGSessionManagementProtocol>                          m_prevSession;
     };
 

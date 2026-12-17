@@ -10,6 +10,8 @@
 #include "../../../protocols/XDGDialog.hpp"
 #include "../../../protocols/XDGShell.hpp"
 #include "../../../protocols/core/Compositor.hpp"
+#include "fullscreen/FullscreenController.hpp"
+#include "fullscreen/FullscreenTypes.hpp"
 
 using namespace Desktop::View;
 
@@ -159,8 +161,8 @@ CWaylandBackend::CWaylandBackend(SP<CXDGSurfaceResource> resource) : m_resource(
 
         if (WAS_PENDING && !hasPendingResize()) {
             m_events.resizeSettled.emit();
-            if (g_layoutManager)
-                g_layoutManager->dragController()->onWindowCommitted(m_window.lock());
+            if (Layout::mgr())
+                Layout::mgr()->dragController()->onWindowCommitted(m_window.lock());
         }
     });
     m_listeners.destroy = resource->m_events.destroy.listen([this] {

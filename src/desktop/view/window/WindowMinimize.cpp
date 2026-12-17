@@ -22,9 +22,9 @@
 #include "../../../layout/algorithm/Algorithm.hpp"
 #include "../../../layout/space/Space.hpp"
 #include "../../../layout/target/WindowTarget.hpp"
-#include "../../../managers/SeatManager.hpp"
-#include "../../../managers/fullscreen/FullscreenController.hpp"
-#include "../../../managers/input/InputManager.hpp"
+#include "../../../seat/SeatManager.hpp"
+#include "../../../fullscreen/FullscreenController.hpp"
+#include "../../../input/InputManager.hpp"
 #include "../../../render/Framebuffer.hpp"
 #include "../../../render/Renderer.hpp"
 
@@ -138,7 +138,7 @@ SP<Desktop::CWindowFadeout> CWindow::minimizeGhost() const {
 bool CWindow::canAnimateMinimize() const {
     static auto PANIMATE = CConfigValue<Config::INTEGER>("animations:enabled");
     return *PANIMATE && !m_monitor.expired() && Config::animationTree()->getAnimationPropertyConfig("windowsMinimize")->pValues->internalEnabled > 0 &&
-        !m_ruleApplicator->noAnim().valueOrDefault() && g_pHyprRenderer->shouldRenderWindow(m_self.lock());
+        !m_ruleApplicator->noAnim().valueOrDefault() && Render::renderer()->shouldRenderWindow(m_self.lock());
 }
 
 void CWindow::setMinimized(bool minimized) {
@@ -179,7 +179,7 @@ void CWindow::minimizeWindow(const PHLWINDOW& self) {
     CBox       snapshotBox;
     if (CAN_ANIMATE) {
         snapshotBox        = geometricBox(GEOMETRIC_CURRENT);
-        m_minimizeSnapshot = g_pHyprRenderer->makeSnapshotFB(self);
+        m_minimizeSnapshot = Render::renderer()->makeSnapshotFB(self);
         fadeoutAlpha       = m_presentation->alphaValue(WINDOW_ALPHA_FADE) * m_presentation->alphaValue(WINDOW_ALPHA_FULLSCREEN) * m_presentation->alphaValue(WINDOW_ALPHA_LAYOUT);
     }
 
@@ -194,10 +194,10 @@ void CWindow::minimizeWindow(const PHLWINDOW& self) {
     }
     abortSizeChangeAnimation();
 
-    if (layoutTarget() && layoutTarget() == g_layoutManager->dragController()->target())
-        g_layoutManager->endDragTarget();
+    if (layoutTarget() && layoutTarget() == Layout::mgr()->dragController()->target())
+        Layout::mgr()->endDragTarget();
 
-    g_pHyprRenderer->damageWindow(self);
+    Render::renderer()->damageWindow(self);
 
     m_minimized = true;
     m_backend->setMinimized(true);
@@ -240,7 +240,7 @@ void CWindow::minimizeWindow(const PHLWINDOW& self) {
         const auto TARGET = layoutTarget();
         PHLWINDOW  candidate;
         if (m_workspace && m_workspace->space()) {
-            if (const auto CAND = g_layoutManager->getNextCandidate(m_workspace->space(), TARGET))
+            if (const auto CAND = Layout::mgr()->getNextCandidate(m_workspace->space(), TARGET))
                 candidate = CAND->window();
         }
 
@@ -250,23 +250,23 @@ void CWindow::minimizeWindow(const PHLWINDOW& self) {
 
         if (candidate && candidate != self && !candidate->isMinimized()) {
             Desktop::focusState()->fullWindowFocus(candidate, m_target->floating() ? FOCUS_REASON_UNMAP_WINDOW_FLOATING : FOCUS_REASON_UNMAP_WINDOW_TILING);
-            g_pInputManager->sendMotionEventsToFocused();
+            Input::mgr()->sendMotionEventsToFocused();
         }
 
         if (Desktop::focusState()->window() == self) {
             Desktop::focusState()->rawWindowFocus(nullptr, FOCUS_REASON_OTHER);
-            g_pInputManager->refocus();
+            Input::mgr()->refocus();
         }
     }
 
-    if (g_pSeatManager && !g_pSeatManager->m_mouse.expired() && windowForSurface(g_pSeatManager->m_state.pointerFocus.lock()) == self) {
-        g_pSeatManager->setPointerFocus(nullptr, {});
-        g_pInputManager->refocusPointer();
+    if (Seat::mgr() && !Seat::mgr()->m_mouse.expired() && windowForSurface(Seat::mgr()->m_state.pointerFocus.lock()) == self) {
+        Seat::mgr()->setPointerFocus(nullptr, {});
+        Input::mgr()->refocusPointer();
     }
 
     setSuspended(isHidden());
-    g_pHyprRenderer->damageWindow(self);
-    g_pInputManager->recheckIdleInhibitorStatus();
+    Render::renderer()->damageWindow(self);
+    Input::mgr()->recheckIdleInhibitorStatus();
 
     IPC::Socket2::sock()->postEvent({.event = "minimized", .data = std::format("{:x},1", rc<uintptr_t>(this))});
     Event::bus()->m_events.window.minimize.emit(self, true);
@@ -298,7 +298,7 @@ void CWindow::restoreMinimizedWindow(const PHLWINDOW& self) {
 
     const bool PRESERVE_FLOATING_MAXIMIZED = isFloating() && Fullscreen::controller()->isFullscreen(self, Fullscreen::FSMODE_MAXIMIZED);
 
-    g_pHyprRenderer->damageWindow(self);
+    Render::renderer()->damageWindow(self);
 
     m_minimized = false;
     m_backend->setMinimized(false);
@@ -325,8 +325,8 @@ void CWindow::restoreMinimizedWindow(const PHLWINDOW& self) {
 
     setSuspended(isHidden() || !m_workspace || !m_workspace->visible());
     updateSurfaceScaleTransformDetails(true);
-    g_pHyprRenderer->damageWindow(self);
-    g_pInputManager->recheckIdleInhibitorStatus();
+    Render::renderer()->damageWindow(self);
+    Input::mgr()->recheckIdleInhibitorStatus();
 
     IPC::Socket2::sock()->postEvent({.event = "minimized", .data = std::format("{:x},0", rc<uintptr_t>(this))});
     Event::bus()->m_events.window.minimize.emit(self, false);
@@ -374,7 +374,7 @@ void CWindow::restoreMinimizedWindow(const PHLWINDOW& self) {
         m_realSize->warp();
         m_presentation->alpha(WINDOW_ALPHA_FADE)->setValueAndWarp(1.F);
         m_presentation->setAnimatingIn(false);
-        g_pHyprRenderer->damageWindow(self);
+        Render::renderer()->damageWindow(self);
         return;
     }
 

@@ -4,8 +4,8 @@
 #include "../desktop/view/window/Window.hpp"
 #include "../desktop/view/window/WindowEffectsController.hpp"
 #include "../desktop/view/window/WindowPresentation.hpp"
-#include "../managers/fullscreen/FullscreenController.hpp"
-#include "../managers/overview/MissionControl.hpp"
+#include "../fullscreen/FullscreenController.hpp"
+#include "../overview/MissionControl.hpp"
 #include "../output/Monitor.hpp"
 #include "../workspace/HLWorkspace.hpp"
 

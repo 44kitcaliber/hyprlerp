@@ -1,6 +1,6 @@
 #include "WindowState.hpp"
 #include "../../event/EventBus.hpp"
-#include "../../managers/fullscreen/FullscreenController.hpp"
+#include "../../fullscreen/FullscreenController.hpp"
 #include "../../render/Renderer.hpp"
 #include "../view/window/Window.hpp"
 #include "../view/window/WindowFullscreenPolicy.hpp"
@@ -71,7 +71,7 @@ void CWindowState::moveToZ(PHLWINDOW w, bool top) {
             moveToBottom(pw);
 
         if (pw->mapped())
-            g_pHyprRenderer->damageMonitor(pw->m_monitor.lock());
+            Render::renderer()->damageMonitor(pw->m_monitor.lock());
     };
 
     // move transient stack together for both Wayland and X11
@@ -147,6 +147,6 @@ bool CWindowState::tiledAboveFloating(const std::vector<PHLWINDOW>& windows, con
 }
 
 UP<CWindowState>& Desktop::windowState() {
-    static UP<CWindowState> state = makeUnique<CWindowState>();
+    static UP<CWindowState> state;
     return state;
 }

@@ -1,7 +1,7 @@
 #include "LuaBindingsInternal.hpp"
 
-#include "../../../managers/input/ShowDesktop.hpp"
-#include "../../../managers/overview/MissionControl.hpp"
+#include "../../../input/ShowDesktop.hpp"
+#include "../../../overview/MissionControl.hpp"
 #include "../../../protocols/GlobalShortcuts.hpp"
 #include "../../../render/decorations/titlebar/DecorManager.hpp"
 

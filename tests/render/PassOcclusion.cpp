@@ -4,7 +4,7 @@
 #include <config/shared/inotify/ConfigWatcher.hpp>
 #include <config/supplementary/jeremy/Jeremy.hpp>
 #include <event/EventBus.hpp>
-#include <managers/eventLoop/EventLoopManager.hpp>
+#include <eventLoop/EventLoopManager.hpp>
 #include <output/Monitor.hpp>
 #include <render/Context.hpp>
 #include <render/pass/BackdropScopePassElement.hpp>
@@ -113,36 +113,36 @@ namespace {
             m_display.reset(wl_display_create());
             ASSERT_TRUE(m_display);
 
-            m_previousCompositor = std::move(g_pCompositor);
-            m_previousEventLoop  = std::move(g_pEventLoopManager);
-            m_previousRenderer   = std::move(g_pHyprRenderer);
+            m_previousCompositor = std::move(Core::compositor());
+            m_previousEventLoop  = std::move(EventLoop::mgr());
+            m_previousRenderer   = std::move(Render::renderer());
             m_previousEventBus   = std::move(Event::bus());
             m_previousConfig     = std::move(Config::mgr());
             m_previousWatcher    = std::move(Config::watcher());
             m_installedGlobals   = true;
 
             Event::bus()                        = makeUnique<Event::CEventBus>();
-            g_pCompositor                       = makeUnique<CCompositor>(true);
-            g_pCompositor->m_wlDisplay          = m_display.get();
-            g_pCompositor->m_wlEventLoop        = wl_display_get_event_loop(m_display.get());
-            g_pCompositor->m_drm.fd             = -1;
-            g_pCompositor->m_drmRenderNode.fd   = -1;
-            g_pCompositor->m_explicitConfigPath = "pass-occlusion-test.lua";
+            Core::compositor()                       = makeUnique<Core::CCompositor>(true);
+            Core::compositor()->m_wlDisplay          = m_display.get();
+            Core::compositor()->m_wlEventLoop        = wl_display_get_event_loop(m_display.get());
+            Core::compositor()->m_drm.fd             = -1;
+            Core::compositor()->m_drmRenderNode.fd   = -1;
+            Core::compositor()->m_explicitConfigPath = "pass-occlusion-test.lua";
 
             Aquamarine::SBackendImplementationOptions backend;
             backend.backendType        = Aquamarine::AQ_BACKEND_NULL;
-            g_pCompositor->m_aqBackend = Aquamarine::CBackend::create({backend}, Aquamarine::SBackendOptions{});
-            ASSERT_TRUE(g_pCompositor->m_aqBackend);
+            Core::compositor()->m_aqBackend = Aquamarine::CBackend::create({backend}, Aquamarine::SBackendOptions{});
+            ASSERT_TRUE(Core::compositor()->m_aqBackend);
 
-            g_pEventLoopManager = makeUnique<CEventLoopManager>(m_display.get(), g_pCompositor->m_wlEventLoop);
+            EventLoop::mgr() = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
             Config::Supplementary::Jeremy::flushCachedCfgPath();
             Config::watcher() = makeUnique<Config::CConfigWatcher>();
             Config::mgr()     = makeUnique<Config::Lua::CConfigManager>();
             CConfigValueBase::flushCaches();
 
-            g_pHyprRenderer = makeUnique<CPassOcclusionRenderer>(10.F);
-            if (g_pHyprRenderer->m_cursorTicker)
-                wl_event_source_timer_update(g_pHyprRenderer->m_cursorTicker, 0);
+            Render::renderer() = makeUnique<CPassOcclusionRenderer>(10.F);
+            if (Render::renderer()->m_cursorTicker)
+                wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
 
             m_monitor                    = makeShared<Monitor::CMonitor>(makeShared<CPassOcclusionOutput>());
             m_monitor->m_self            = m_monitor;
@@ -156,13 +156,13 @@ namespace {
             if (!m_installedGlobals)
                 return;
 
-            g_pHyprRenderer   = std::move(m_previousRenderer);
+            Render::renderer()   = std::move(m_previousRenderer);
             Config::mgr()     = std::move(m_previousConfig);
             Config::watcher() = std::move(m_previousWatcher);
             if (Config::mgr())
                 CConfigValueBase::flushCaches();
-            g_pEventLoopManager = std::move(m_previousEventLoop);
-            g_pCompositor       = std::move(m_previousCompositor);
+            EventLoop::mgr() = std::move(m_previousEventLoop);
+            Core::compositor()       = std::move(m_previousCompositor);
             Event::bus()        = std::move(m_previousEventBus);
             Config::Supplementary::Jeremy::flushCachedCfgPath();
         }
@@ -177,8 +177,8 @@ namespace {
       private:
         std::unique_ptr<wl_display, decltype(&wl_display_destroy)> m_display{nullptr, wl_display_destroy};
         bool                                                       m_installedGlobals = false;
-        UP<CCompositor>                                            m_previousCompositor;
-        UP<CEventLoopManager>                                      m_previousEventLoop;
+        UP<Core::CCompositor>                                            m_previousCompositor;
+        UP<EventLoop::CEventLoopManager>                                      m_previousEventLoop;
         UP<Render::IHyprRenderer>                                  m_previousRenderer;
         UP<Event::CEventBus>                                       m_previousEventBus;
         UP<Config::IConfigManager>                                 m_previousConfig;

@@ -66,6 +66,7 @@ std::unordered_set<CWindowRuleEffectContainer::storageType> CWindowRuleApplicato
                                std::pair{std::ref(m_noGlow), [this] { return noGlowEffect(); }},
                                std::pair{std::ref(m_noWobble), [this] { return noWobbleEffect(); }},
                                std::pair{std::ref(m_noShortcutsInhibit), [this] { return noShortcutsInhibitEffect(); }},
+                               std::pair{std::ref(m_shortcutsInhibit), [this] { return shortcutsInhibitEffect(); }},
                                std::pair{std::ref(m_opaque), [this] { return opaqueEffect(); }},
                                std::pair{std::ref(m_dimAround), [this] { return dimAroundEffect(); }},
                                std::pair{std::ref(m_RGBX), [this] { return RGBXEffect(); }},
@@ -370,6 +371,11 @@ CWindowRuleApplicator::SRuleResult CWindowRuleApplicator::applyDynamicRule(const
                 m_noShortcutsInhibit.second |= rule->getPropertiesMask();
                 break;
             }
+            case WINDOW_RULE_EFFECT_SHORTCUTS_INHIBIT: {
+                m_shortcutsInhibit.first.set(std::get<bool>(value), Types::PRIORITY_WINDOW_RULE);
+                m_shortcutsInhibit.second |= rule->getPropertiesMask();
+                break;
+            }
             case WINDOW_RULE_EFFECT_OPAQUE: {
                 m_opaque.first.set(std::get<bool>(value), Types::PRIORITY_WINDOW_RULE);
                 m_opaque.second |= rule->getPropertiesMask();
@@ -658,7 +664,7 @@ void CWindowRuleApplicator::propertiesChanged(std::underlying_type_t<eRuleProper
     m_window->presentation().refreshValues();
 
     if (needsRelayout)
-        g_pDecorationPositioner->forceRecalcFor(m_window.lock());
+        Render::decorationPositioner()->forceRecalcFor(m_window.lock());
 
     // for plugins
     Event::bus()->m_events.window.updateRules.emit(m_window.lock());

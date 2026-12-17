@@ -1,6 +1,6 @@
 #include "PrimarySelection.hpp"
 #include <algorithm>
-#include "../managers/SeatManager.hpp"
+#include "../seat/SeatManager.hpp"
 #include "core/Seat.hpp"
 #include "../config/ConfigValue.hpp"
 using namespace Hyprutils::OS;
@@ -114,18 +114,18 @@ CPrimarySelectionDevice::CPrimarySelectionDevice(SP<CZwpPrimarySelectionDeviceV1
     m_resource->setSetSelection([](CZwpPrimarySelectionDeviceV1* r, wl_resource* sourceR, uint32_t serial) {
         static auto PPRIMARYSEL = CConfigValue<Config::BOOL>("misc:middle_click_paste");
         auto        source      = sourceR ? CPrimarySelectionSource::fromResource(sourceR) : CSharedPointer<CPrimarySelectionSource>{};
-        const auto  SEATRES     = g_pSeatManager->seatResourceForClient(r->client());
+        const auto  SEATRES     = Seat::mgr()->seatResourceForClient(r->client());
 
-        if (!SEATRES || !g_pSeatManager->serialValid(SEATRES, serial, false)) {
+        if (!SEATRES || !Seat::mgr()->serialValid(SEATRES, serial, false)) {
             LOG(Log::DEBUG, "Rejecting primary_selection.set_selection with invalid serial {}", serial);
             if (source)
                 source->cancelled();
             return;
         }
 
-        if (!g_pSeatManager->m_selection.currentPrimarySelection.expired() && g_pSeatManager->m_selection.primarySelectionSerial.has_value() &&
-            sc<uint32_t>(serial - *g_pSeatManager->m_selection.primarySelectionSerial) > UINT32_MAX / 2) {
-            LOG(Log::DEBUG, "Rejecting primary_selection.set_selection with superseded serial {} < {}", serial, *g_pSeatManager->m_selection.primarySelectionSerial);
+        if (!Seat::mgr()->m_selection.currentPrimarySelection.expired() && Seat::mgr()->m_selection.primarySelectionSerial.has_value() &&
+            sc<uint32_t>(serial - *Seat::mgr()->m_selection.primarySelectionSerial) > UINT32_MAX / 2) {
+            LOG(Log::DEBUG, "Rejecting primary_selection.set_selection with superseded serial {} < {}", serial, *Seat::mgr()->m_selection.primarySelectionSerial);
             if (source)
                 source->cancelled();
             return;
@@ -133,13 +133,13 @@ CPrimarySelectionDevice::CPrimarySelectionDevice(SP<CZwpPrimarySelectionDeviceV1
 
         if (!*PPRIMARYSEL) {
             LOG(Log::DEBUG, "Ignoring primary selection: disabled in config");
-            g_pSeatManager->setCurrentPrimarySelection(nullptr);
+            Seat::mgr()->setCurrentPrimarySelection(nullptr);
             return;
         }
 
         if (!source) {
             LOG(Log::DEBUG, "wlr reset selection received");
-            g_pSeatManager->setCurrentPrimarySelection(nullptr);
+            Seat::mgr()->setCurrentPrimarySelection(nullptr);
             return;
         }
 
@@ -149,8 +149,8 @@ CPrimarySelectionDevice::CPrimarySelectionDevice(SP<CZwpPrimarySelectionDeviceV1
         source->markUsed();
 
         LOG(Log::DEBUG, "wlr manager requests selection to {:x}", (uintptr_t)source.get());
-        g_pSeatManager->setCurrentPrimarySelection(source);
-        g_pSeatManager->m_selection.primarySelectionSerial = serial;
+        Seat::mgr()->setCurrentPrimarySelection(source);
+        Seat::mgr()->m_selection.primarySelectionSerial = serial;
     });
 }
 
@@ -245,7 +245,7 @@ void CPrimarySelectionProtocol::bindManager(wl_client* client, void* data, uint3
 
     // we need to do it here because protocols come before seatMgr
     if (!m_listeners.onPointerFocusChange)
-        m_listeners.onPointerFocusChange = g_pSeatManager->m_events.pointerFocusChange.listen([this] { this->onPointerFocus(); });
+        m_listeners.onPointerFocusChange = Seat::mgr()->m_events.pointerFocusChange.listen([this] { this->onPointerFocus(); });
 }
 
 void CPrimarySelectionProtocol::destroyResource(CPrimarySelectionManager* resource) {
@@ -296,10 +296,10 @@ void CPrimarySelectionProtocol::setSelection(SP<IDataSource> source) {
     if (!source) {
         LOG(Log::DEBUG, "resetting selection");
 
-        if (!g_pSeatManager->m_state.pointerFocusResource)
+        if (!Seat::mgr()->m_state.pointerFocusResource)
             return;
 
-        auto DESTDEVICE = dataDeviceForClient(g_pSeatManager->m_state.pointerFocusResource->client());
+        auto DESTDEVICE = dataDeviceForClient(Seat::mgr()->m_state.pointerFocusResource->client());
         if (DESTDEVICE)
             sendSelectionToDevice(DESTDEVICE, nullptr);
 
@@ -308,14 +308,13 @@ void CPrimarySelectionProtocol::setSelection(SP<IDataSource> source) {
 
     LOG(Log::DEBUG, "New selection for data source {:x}", (uintptr_t)source.get());
 
-    if (!g_pSeatManager->m_state.pointerFocusResource)
+    if (!Seat::mgr()->m_state.pointerFocusResource)
         return;
 
-    auto DESTDEVICE = dataDeviceForClient(g_pSeatManager->m_state.pointerFocusResource->client());
+    auto DESTDEVICE = dataDeviceForClient(Seat::mgr()->m_state.pointerFocusResource->client());
 
     if (!DESTDEVICE) {
         LOG(Log::DEBUG, "CWLDataDeviceProtocol::setSelection: cannot send selection to a client without a data_device");
-        g_pSeatManager->m_selection.currentPrimarySelection.reset();
         return;
     }
 
@@ -323,18 +322,18 @@ void CPrimarySelectionProtocol::setSelection(SP<IDataSource> source) {
 }
 
 void CPrimarySelectionProtocol::updateSelection() {
-    if (!g_pSeatManager->m_state.pointerFocusResource)
+    if (!Seat::mgr()->m_state.pointerFocusResource)
         return;
 
-    auto selection  = g_pSeatManager->m_selection.currentPrimarySelection.lock();
-    auto DESTDEVICE = dataDeviceForClient(g_pSeatManager->m_state.pointerFocusResource->client());
+    auto selection  = Seat::mgr()->m_selection.currentPrimarySelection.lock();
+    auto DESTDEVICE = dataDeviceForClient(Seat::mgr()->m_state.pointerFocusResource->client());
 
     if (!selection || !DESTDEVICE) {
         LOG(Log::DEBUG, "CPrimarySelectionProtocol::updateSelection: cannot send selection to a client without a data_device");
         return;
     }
 
-    sendSelectionToDevice(DESTDEVICE, g_pSeatManager->m_selection.currentPrimarySelection.lock());
+    sendSelectionToDevice(DESTDEVICE, Seat::mgr()->m_selection.currentPrimarySelection.lock());
 }
 
 void CPrimarySelectionProtocol::onPointerFocus() {

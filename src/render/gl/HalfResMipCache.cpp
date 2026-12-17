@@ -62,7 +62,7 @@ SP<ITexture> CHalfResMipCache::get(CHyprOpenGLImpl& gl, CRenderContext& ctx, con
 
         const bool prevBlend = gl.blendEnabled();
         {
-            auto guard = g_pHyprRenderer->bindTempFB(ctx, entry.fb);
+            auto guard = Render::renderer()->bindTempFB(ctx, entry.fb);
             gl.setViewport(0, 0, halfW, halfH);
             gl.disableScissor();
             gl.blend(false);
