@@ -1,4 +1,5 @@
 #include "Renderer.hpp"
+#include "OcclusionCull.hpp"
 #include "../desktop/rule/BlurRuleEffects.hpp"
 #include "../desktop/view/Subsurface.hpp"
 #include "SurfaceDamage.hpp"
@@ -2783,7 +2784,7 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     Event::bus()->m_events.render.preChecks.emit(pMonitor);
 
     if (Animation::mgr())
-        Animation::mgr()->frameTick();
+        Animation::mgr()->frameTick(pMonitor);
 
     {
         static bool once = true;
@@ -3310,7 +3311,33 @@ void IHyprRenderer::handleFullscreenSettings(PHLMONITOR pMonitor) {
         }
     }
 
-    if (pMonitor->m_ctmUpdated && !pMonitor->m_noShaderCTM) {
+    if (!FULLSCREEN_WINDOW && !pMonitor->m_noShaderCTM) {
+        const bool wantDesktopCTM = pMonitor->canDesktopNoShaderCTM();
+        if (wantDesktopCTM && (!pMonitor->m_desktopNoShaderCTM || pMonitor->m_ctmUpdated)) {
+            auto conversion = pMonitor->workBufferImageDescription()->getPrimaries()->convertMatrix(pMonitor->m_imageDescription->getPrimaries());
+            if (pMonitor->m_ctm != Mat3x3::identity()) {
+                const auto&                          ctm    = pMonitor->m_ctm.getMatrix();
+                std::array<std::array<double, 3>, 3> values = {{{ctm[0], ctm[1], ctm[2]}, {ctm[3], ctm[4], ctm[5]}, {ctm[6], ctm[7], ctm[8]}}};
+                conversion                                  = conversion * Hyprgraphics::CMatrix3(values);
+            }
+            const auto                 mat = conversion.mat();
+            const std::array<float, 9> CTM = {
+                sc<float>(mat[0][0]), sc<float>(mat[0][1]), sc<float>(mat[0][2]), //
+                sc<float>(mat[1][0]), sc<float>(mat[1][1]), sc<float>(mat[1][2]), //
+                sc<float>(mat[2][0]), sc<float>(mat[2][1]), sc<float>(mat[2][2]), //
+            };
+            pMonitor->m_output->state->setCTM(CTM);
+            pMonitor->m_desktopNoShaderCTM = true;
+            pMonitor->m_ctmUpdated         = false;
+        } else if (!wantDesktopCTM && pMonitor->m_desktopNoShaderCTM) {
+            pMonitor->m_desktopNoShaderCTM = false;
+            pMonitor->m_ctmUpdated         = true;
+        }
+    } else if (pMonitor->m_desktopNoShaderCTM) {
+        pMonitor->m_desktopNoShaderCTM = false;
+    }
+
+    if (pMonitor->m_ctmUpdated && !pMonitor->m_noShaderCTM && !pMonitor->m_desktopNoShaderCTM) {
         pMonitor->m_ctmUpdated = false;
         pMonitor->m_output->state->setCTM(pMonitor->m_ctm);
     }
@@ -3572,77 +3599,6 @@ void IHyprRenderer::arrangeLayersForMonitor(const MONITORID& monitor) {
     damageMonitor(PMONITOR);
 
     g_layoutManager->invalidateMonitorGeometries(PMONITOR);
-}
-
-static void cullOccludedWindowDamage(const PHLWINDOW& owner, const PHLMONITOR& m, CRegion& pixelDamage) {
-    if (pixelDamage.empty() || !owner || !m || !owner->mapped() || (owner->m_state & WINDOW_STATE_PINNED))
-        return;
-    if (m->needsACopyFB() || m->needsUnmodifiedCopy() || m->m_activeSpecialWorkspace)
-        return;
-    if (g_pMissionControl && g_pMissionControl->shouldRender(m))
-        return;
-
-    const auto ws = owner->presentation().workspace();
-    if (!ws || ws != m->m_activeWorkspace || ws->m_renderOffset->isBeingAnimated())
-        return;
-
-    const bool  ownerFloating = owner->isFloating();
-    const bool  ownerWsFs     = isWorkspaceFullscreenWindow(owner);
-    const auto& windows       = Desktop::windowState()->windows();
-
-    bool        seenOwner = false;
-    for (const auto& above : windows) {
-        if (above == owner) {
-            seenOwner = true;
-            continue;
-        }
-        if (!above || !above->mapped() || above->isHidden())
-            continue;
-        if (above->presentation().workspace() != ws)
-            continue;
-
-        const bool aboveWsFs = isWorkspaceFullscreenWindow(above);
-        const bool isAbove =
-            (aboveWsFs && !ownerWsFs && !(ownerFloating && owner->shouldRenderOverFullscreen())) || (!aboveWsFs && above->isFloating() && (!ownerFloating || seenOwner));
-        if (!isAbove)
-            continue;
-
-        if (above->positionAnimation()->isBeingAnimated() || above->sizeAnimation()->isBeingAnimated() || above->sizeChangeAnimationActive() ||
-            above->effects().hasActiveTransformers())
-            continue;
-
-        auto& pres = above->presentation();
-        if (pres.alphaValue(WINDOW_ALPHA_FADE) < 1.F || pres.alphaValue(WINDOW_ALPHA_FULLSCREEN) < 1.F || pres.alphaValue(WINDOW_ALPHA_ACTIVE) < 1.F)
-            continue;
-        if (!pres.opaque() && !above->m_ruleApplicator->RGBX().valueOrDefault())
-            continue;
-
-        CBox aboveBox = above->getWindowMainSurfaceBox();
-        aboveBox.translate(-m->m_position).scale(m->m_scale).round();
-        if (aboveBox.empty())
-            continue;
-
-        CRegion    opaqueAbove{aboveBox};
-        const auto r = (pres.surfaceRounding() * m->m_scale).clamped(aboveBox.size());
-        if (r.isRounded()) {
-            const double x0 = aboveBox.x, y0 = aboveBox.y;
-            const double x1 = aboveBox.x + aboveBox.w, y1 = aboveBox.y + aboveBox.h;
-            const auto   cut = [&](float rad, double cx, double cy) {
-                if (rad <= 0.F)
-                    return;
-                const double pad = std::ceil(sc<double>(rad) + 1.0);
-                opaqueAbove.subtract(CBox{cx, cy, pad, pad});
-            };
-            cut(r.topLeft, x0, y0);
-            cut(r.topRight, x1 - std::ceil(sc<double>(r.topRight) + 1.0), y0);
-            cut(r.bottomRight, x1 - std::ceil(sc<double>(r.bottomRight) + 1.0), y1 - std::ceil(sc<double>(r.bottomRight) + 1.0));
-            cut(r.bottomLeft, x0, y1 - std::ceil(sc<double>(r.bottomLeft) + 1.0));
-        }
-
-        pixelDamage.subtract(opaqueAbove);
-        if (pixelDamage.empty())
-            return;
-    }
 }
 
 void IHyprRenderer::damageSurface(SP<CWLSurfaceResource> pSurface, double x, double y, double scale) {

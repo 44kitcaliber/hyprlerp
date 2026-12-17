@@ -375,12 +375,8 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
             const CRegion prepDamage = damageForFB(workingDamage, halfResPrepare, prepW, prepH);
 
             glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
-            if (!prepDamage.empty()) {
-                prepDamage.forEachRect([this, &ctx](const auto& RECT) {
-                    m_impl.scissor(ctx, &RECT, false);
-                    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-                });
-            }
+            if (!prepDamage.empty())
+                m_impl.drawArraysWithDamage(ctx, prepDamage, false, GL_TRIANGLE_STRIP, 4);
             glBindVertexArray(0);
             currentRenderToFB = PPREPAREDFB;
         }
@@ -420,12 +416,8 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
                 levelDamage.intersect(CBox{0.0, 0.0, sc<double>(dstW), sc<double>(dstH)});
 
                 glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
-                if (!levelDamage.empty()) {
-                    levelDamage.forEachRect([this, &ctx](const auto& RECT) {
-                        m_impl.scissor(ctx, &RECT, false);
-                        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-                    });
-                }
+                if (!levelDamage.empty())
+                    m_impl.drawArraysWithDamage(ctx, levelDamage, false, GL_TRIANGLE_STRIP, 4);
                 glBindVertexArray(0);
             };
 
@@ -550,12 +542,8 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
         const CRegion finishDamage = damageForFB(outputDamage, halfResOutput, outW, outH);
 
         glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
-        if (!finishDamage.empty()) {
-            finishDamage.forEachRect([this, &ctx](const auto& RECT) {
-                m_impl.scissor(ctx, &RECT, false /* this region is already transformed */);
-                glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-            });
-        }
+        if (!finishDamage.empty())
+            m_impl.drawArraysWithDamage(ctx, finishDamage, false /* this region is already transformed */, GL_TRIANGLE_STRIP, 4);
         glBindVertexArray(0);
     }
 

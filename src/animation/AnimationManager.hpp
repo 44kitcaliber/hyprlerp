@@ -15,11 +15,14 @@ namespace Animation {
       public:
         CHyprAnimationManager();
 
-        void         tick();
-        void         frameTick();
+        void         tick(PHLMONITOR pMonitor = nullptr);
+        void         frameTick(PHLMONITOR pMonitor = nullptr);
         void         requestTick();
         virtual void scheduleTick();
         virtual void onTicked();
+        float        lastLeadMs() const {
+            return m_lastLeadMs;
+        }
 
         // Reset tick state after session changes (suspend/wake, lock/unlock)
         void resetTickState();
@@ -64,10 +67,16 @@ namespace Animation {
         float               m_lastTickTimeMs;
 
       private:
-        bool   m_tickScheduled       = false;
-        bool   m_manualTickRequested = false;
-        bool   m_lastTickValid       = false;
-        CTimer m_lastTickTimer;
+        void                      scheduleTickWithDelay(std::chrono::milliseconds delay);
+
+        bool                      m_tickScheduled       = false;
+        bool                      m_manualTickRequested = false;
+        bool                      m_lastTickValid       = false;
+        bool                      m_inFrameTick         = false;
+        float                     m_lastLeadMs          = 0.f;
+        std::chrono::milliseconds m_scheduledDelay{0};
+        PHLMONITORREF             m_lastTickMonitor;
+        CTimer                    m_lastTickTimer;
     };
 
     UP<CHyprAnimationManager>& mgr();

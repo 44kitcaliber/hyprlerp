@@ -19,6 +19,7 @@ CGLTexture::~CGLTexture() {
 
     g_pHyprOpenGL->makeEGLCurrent();
     if (m_texID) {
+        g_pHyprOpenGL->evictHalfResMipmap(m_texID);
         GLCALL(glDeleteTextures(1, &m_texID));
         m_texID = 0;
     }
@@ -159,6 +160,7 @@ void CGLTexture::update(uint32_t drmFormat, uint8_t* pixels, uint32_t stride, co
     GLCALL(glPixelStorei(GL_UNPACK_SKIP_ROWS_EXT, 0));
 
     unbind();
+    ++m_generation;
 
     if (m_keepDataCopy) {
         m_dataCopy.resize(stride * m_size.y);

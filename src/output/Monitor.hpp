@@ -132,6 +132,9 @@ namespace Monitor {
 
         bool                        m_ratsScheduled = false;
         CTimer                      m_lastPresentationTimer;
+        Time::steady_tp             m_lastPresentTime{};
+        std::chrono::nanoseconds    m_refreshInterval{0};
+        bool                        m_hasPresentTime = false;
 
         bool                        m_isBeingLeased = false;
 
@@ -273,35 +276,37 @@ namespace Monitor {
         };
 
         // methods
-        void         onConnect(bool noRule);
-        void         onDisconnect(bool destroy = false);
-        void         applyCMType(NCMType::eCMType cmType, NTransferFunction::eTF cmSdrEotf);
-        void         addDamage(const pixman_region32_t* rg);
-        void         addDamage(const CRegion& rg);
-        void         addDamage(const CBox& box);
-        void         scheduleFrame(Aquamarine::IOutput::scheduleFrameReason reason = Aquamarine::IOutput::AQ_SCHEDULE_CLIENT_UNKNOWN);
-        bool         shouldSkipScheduleFrameOnMouseEvent();
-        void         setMirror(const std::string&);
-        bool         isMirror();
-        float        getDefaultScale();
-        void         changeWorkspace(const PHLWORKSPACE& pWorkspace, eWorkspaceChangeProps flag = WORKSPACE_CHANGE_UNKNOWN);
-        void         setSpecialWorkspace(const PHLWORKSPACE& pWorkspace, eWorkspaceChangeProps flag = WORKSPACE_CHANGE_UNKNOWN);
-        PHLWORKSPACE getCurrentWorkspace();
-        void         scheduleDone();
-        uint32_t     isSolitaryBlocked(bool full = false);
-        void         recheckSolitary();
-        uint8_t      isTearingBlocked(bool full = false);
-        void         updateSurfaceScaleTransformDetails();
-        bool         updateTearing();
-        uint16_t     isDSBlocked(bool full = false);
-        bool         attemptDirectScanout();
-        void         handleDSleave();
-        bool         canAttemptDirectScanoutFast() const;
-        bool         isMultiGPU();
-        void         setCTM(const Mat3x3& ctm);
-        void         onCursorMovedOnMonitor();
-        void         setDPMS(bool on);
-        bool         shouldUseSoftwareCursors();
+        void                     onConnect(bool noRule);
+        void                     onDisconnect(bool destroy = false);
+        void                     applyCMType(NCMType::eCMType cmType, NTransferFunction::eTF cmSdrEotf);
+        void                     addDamage(const pixman_region32_t* rg);
+        void                     addDamage(const CRegion& rg);
+        void                     addDamage(const CBox& box);
+        void                     scheduleFrame(Aquamarine::IOutput::scheduleFrameReason reason = Aquamarine::IOutput::AQ_SCHEDULE_CLIENT_UNKNOWN);
+        bool                     shouldSkipScheduleFrameOnMouseEvent();
+        void                     setMirror(const std::string&);
+        bool                     isMirror();
+        float                    getDefaultScale();
+        void                     changeWorkspace(const PHLWORKSPACE& pWorkspace, eWorkspaceChangeProps flag = WORKSPACE_CHANGE_UNKNOWN);
+        void                     setSpecialWorkspace(const PHLWORKSPACE& pWorkspace, eWorkspaceChangeProps flag = WORKSPACE_CHANGE_UNKNOWN);
+        PHLWORKSPACE             getCurrentWorkspace();
+        void                     scheduleDone();
+        uint32_t                 isSolitaryBlocked(bool full = false);
+        void                     recheckSolitary();
+        uint8_t                  isTearingBlocked(bool full = false);
+        void                     updateSurfaceScaleTransformDetails();
+        bool                     updateTearing();
+        uint16_t                 isDSBlocked(bool full = false);
+        bool                     attemptDirectScanout();
+        void                     handleDSleave();
+        bool                     canAttemptDirectScanoutFast() const;
+        bool                     isMultiGPU();
+        void                     setCTM(const Mat3x3& ctm);
+        void                     onCursorMovedOnMonitor();
+        void                     setDPMS(bool on);
+        bool                     shouldUseSoftwareCursors();
+        std::chrono::nanoseconds refreshInterval() const;
+        Time::steady_tp          predictNextPresentTime(Time::steady_tp now) const;
 
         // IMonitorQueryable / IMonitorArrangeable
         virtual MONITORID                   id() const override;
@@ -367,6 +372,7 @@ namespace Monitor {
         bool                                                        needsCM();
         /// Can do CM without shader (forDSmode ? check output image description : check workbuffer image description)
         bool                                canNoShaderCM(bool forDSmode = false);
+        bool                                canDesktopNoShaderCTM();
         bool                                doesNoShaderCM();
 
         bool                                m_enabled             = false;
@@ -384,8 +390,9 @@ namespace Monitor {
         int                                 m_cachedCompositorDRMFD = -1;
         std::optional<bool>                 m_cachedSameGPU;
 
-        NColorManagement::PImageDescription m_imageDescription = NColorManagement::CImageDescription::from(NColorManagement::SImageDescription{});
-        bool                                m_noShaderCTM      = false; // sets drm CTM, restore needed
+        NColorManagement::PImageDescription m_imageDescription   = NColorManagement::CImageDescription::from(NColorManagement::SImageDescription{});
+        bool                                m_noShaderCTM        = false; // sets drm CTM, restore needed
+        bool                                m_desktopNoShaderCTM = false; // desktop SDR primaries offloaded to KMS CTM
 
         bool                                m_blurFBDirty        = true;
         bool                                m_blurFBShouldRender = false;

@@ -129,25 +129,59 @@ static void preDamageWorkspace(PHLWORKSPACE pWorkspace, PHLMONITOR pMonitor) {
     }
 }
 
+static float presentationLeadMsFor(const PHLMONITOR& mon, Time::steady_tp now) {
+    if (!mon || !mon->m_hasPresentTime || mon->m_vrrActive)
+        return 0.f;
+    const auto TARGET = mon->predictNextPresentTime(now);
+    if (TARGET <= now)
+        return 0.f;
+    return std::chrono::duration<float, std::milli>(TARGET - now).count();
+}
+
 template <Animable VarType>
-static void handleUpdate(CAnimatedVariable<VarType>& av, bool warp) {
-    bool animationsDisabled = warp;
+static void handleUpdate(CAnimatedVariable<VarType>& av, bool warp, const PHLMONITOR& frameMonitor, Time::steady_tp now) {
+    bool       animationsDisabled = warp;
+    PHLMONITOR ownerMonitor       = frameMonitor;
 
     if (auto w = av.m_Context.pWindow.lock()) {
-        if (!w->presentation().monitor())
+        ownerMonitor = w->presentation().monitor();
+        if (!ownerMonitor)
             return;
         animationsDisabled = w->m_ruleApplicator->noAnim().valueOr(animationsDisabled);
     } else if (auto ws = av.m_Context.pWorkspace.lock()) {
-        if (!ws->m_monitor.lock())
+        ownerMonitor = ws->m_monitor.lock();
+        if (!ownerMonitor)
             return;
     } else if (auto ls = av.m_Context.pLayer.lock()) {
-        if (!State::monitorState()->query().vec(ls->position(Desktop::View::IGeometric::GEOMETRIC_GOAL) + ls->size(Desktop::View::IGeometric::GEOMETRIC_GOAL) / 2.F).run())
+        ownerMonitor =
+            State::monitorState()->query().vec(ls->position(Desktop::View::IGeometric::GEOMETRIC_GOAL) + ls->size(Desktop::View::IGeometric::GEOMETRIC_GOAL) / 2.F).run();
+        if (!ownerMonitor)
             return;
         animationsDisabled = animationsDisabled || ls->m_ruleApplicator->noanim().valueOrDefault();
     }
 
-    const auto STEP           = av.getCurveStep();
-    bool       stillAnimating = false;
+    Hyprutils::Animation::CBaseAnimatedVariable::SCurveStepResult STEP;
+    const float                                                   LEAD_MS = presentationLeadMsFor(ownerMonitor, now);
+
+    if (!av.isSpringCurve() && LEAD_MS > 0.f) {
+        const auto CFG = av.getConfig().lock();
+        if (CFG && CFG->pValues && CFG->pValues->internalSpeed > 0.f) {
+            const float DURATION_MS = CFG->pValues->internalSpeed * 100.f;
+            const float PERCENT     = std::clamp(av.getPercent() + LEAD_MS / DURATION_MS, 0.f, 1.f);
+            if (PERCENT >= 1.f)
+                STEP = {.value = 1.f, .finished = true};
+            else {
+                const auto CURVE = mgr()->getBezier(av.getBezierName());
+                STEP             = {.value = CURVE ? CURVE->getYForPoint(PERCENT) : PERCENT, .finished = false};
+            }
+        } else {
+            STEP = av.getCurveStep();
+        }
+    } else {
+        STEP = av.getCurveStep();
+    }
+
+    bool stillAnimating = false;
 
     if constexpr (std::same_as<VarType, CHyprColor>)
         stillAnimating = updateColorVariable(av, STEP.value, STEP.finished || animationsDisabled);
@@ -161,10 +195,12 @@ static void handleUpdate(CAnimatedVariable<VarType>& av, bool warp) {
     av.onUpdate();
 }
 
-void CHyprAnimationManager::tick() {
+void CHyprAnimationManager::tick(PHLMONITOR pMonitor) {
     static std::chrono::time_point lastTick = std::chrono::steady_clock::now();
-    m_lastTickTimeMs                        = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - lastTick).count() / 1000.0;
-    lastTick                                = std::chrono::steady_clock::now();
+    const auto                     NOW      = std::chrono::steady_clock::now();
+    m_lastTickTimeMs                        = std::chrono::duration_cast<std::chrono::microseconds>(NOW - lastTick).count() / 1000.0;
+    lastTick                                = NOW;
+    m_lastLeadMs                            = presentationLeadMsFor(pMonitor, NOW);
 
     static auto PANIMENABLED = CConfigValue<Config::BOOL>("animations:enabled");
 
@@ -293,17 +329,17 @@ void CHyprAnimationManager::tick() {
             case AVARTYPE_FLOAT: {
                 auto pTypedAV = dc<CAnimatedVariable<float>*>(PAV.get());
                 RASSERT(pTypedAV, "Failed to upcast animated float");
-                handleUpdate(*pTypedAV, warp);
+                handleUpdate(*pTypedAV, warp, pMonitor, NOW);
             } break;
             case AVARTYPE_VECTOR: {
                 auto pTypedAV = dc<CAnimatedVariable<Vector2D>*>(PAV.get());
                 RASSERT(pTypedAV, "Failed to upcast animated Vector2D");
-                handleUpdate(*pTypedAV, warp);
+                handleUpdate(*pTypedAV, warp, pMonitor, NOW);
             } break;
             case AVARTYPE_COLOR: {
                 auto pTypedAV = dc<CAnimatedVariable<CHyprColor>*>(PAV.get());
                 RASSERT(pTypedAV, "Failed to upcast animated CHyprColor");
-                handleUpdate(*pTypedAV, warp);
+                handleUpdate(*pTypedAV, warp, pMonitor, NOW);
             } break;
             default: UNREACHABLE();
         }
@@ -348,7 +384,7 @@ void CHyprAnimationManager::tick() {
     tickDone();
 }
 
-void CHyprAnimationManager::frameTick() {
+void CHyprAnimationManager::frameTick(PHLMONITOR pMonitor) {
     onTicked();
 
     const bool MANUALTICK = m_manualTickRequested;
@@ -360,45 +396,74 @@ void CHyprAnimationManager::frameTick() {
     if UNLIKELY (!g_pCompositor->m_sessionActive || !std::ranges::any_of(State::monitorState()->monitors(), [](const auto& mon) { return mon->m_enabled && mon->m_output; }))
         return;
 
-    if (!m_lastTickValid || m_lastTickTimer.getMillis() >= 1.0f) {
-        m_lastTickTimer.reset();
-        m_lastTickValid = true;
+    const bool RENDER_TICK = pMonitor != nullptr;
+    const bool SHOULD_RUN  = !m_lastTickValid || m_lastTickTimer.getMillis() >= 1.0f || (RENDER_TICK && m_lastTickMonitor.lock() != pMonitor);
 
-        tick();
+    if (SHOULD_RUN) {
+        m_lastTickTimer.reset();
+        m_lastTickValid   = true;
+        m_lastTickMonitor = pMonitor;
+        m_inFrameTick     = true;
+
+        tick(pMonitor);
         Event::bus()->m_events.tick.emit();
+
+        m_inFrameTick = false;
     } else if (MANUALTICK)
         m_manualTickRequested = true;
 
-    if (m_manualTickRequested || shouldTickForNext())
-        scheduleTick();
+    if (m_manualTickRequested || shouldTickForNext()) {
+        // When driven by monitor rendering, frame callbacks wake us every vblank; only arm a
+        // safety fallback timer so headless/fullscreen-suppressed animations still complete
+        // without causing 1ms mid-frame CPU wakeups.
+        int fallbackMs = 34;
+        if (pMonitor) {
+            const auto INTERVAL_MS = std::chrono::duration_cast<std::chrono::milliseconds>(pMonitor->refreshInterval()).count();
+            fallbackMs             = std::clamp(sc<int>(INTERVAL_MS * 2), 20, 50);
+        }
+        scheduleTickWithDelay(std::chrono::milliseconds(fallbackMs));
+    }
 }
 
 void CHyprAnimationManager::requestTick() {
     m_manualTickRequested = true;
-    scheduleTick();
+    if (!m_inFrameTick)
+        scheduleTick();
 }
 
 void CHyprAnimationManager::scheduleTick() {
-    if (m_tickScheduled)
+    if (m_inFrameTick)
         return;
 
-    m_tickScheduled = true;
+    scheduleTickWithDelay(std::chrono::milliseconds(1));
+}
 
+void CHyprAnimationManager::scheduleTickWithDelay(std::chrono::milliseconds delay) {
     if (!m_animationTimer || !g_pEventLoopManager) {
-        m_tickScheduled = false;
+        m_tickScheduled  = false;
+        m_scheduledDelay = std::chrono::milliseconds(0);
         return;
     }
 
-    m_animationTimer->updateTimeout(std::chrono::milliseconds(1));
+    if (m_tickScheduled && delay <= std::chrono::milliseconds(1) && m_scheduledDelay <= std::chrono::milliseconds(1))
+        return;
+
+    m_tickScheduled  = true;
+    m_scheduledDelay = delay;
+    m_animationTimer->updateTimeout(delay);
 }
 
 void CHyprAnimationManager::onTicked() {
-    m_tickScheduled = false;
+    m_tickScheduled  = false;
+    m_scheduledDelay = std::chrono::milliseconds(0);
 }
 
 void CHyprAnimationManager::resetTickState() {
-    m_lastTickValid = false;
-    m_tickScheduled = false;
+    m_lastTickValid  = false;
+    m_tickScheduled  = false;
+    m_scheduledDelay = std::chrono::milliseconds(0);
+    m_lastLeadMs     = 0.f;
+    m_lastTickMonitor.reset();
 }
 
 std::string CHyprAnimationManager::styleValidInConfigVar(const std::string& config, const std::string& style) {

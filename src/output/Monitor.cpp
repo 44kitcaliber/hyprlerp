@@ -236,7 +236,15 @@ void CMonitor::onConnect(bool noRule) {
 
         m_frameScheduler->onPresented();
 
-        m_events.presented.emit(Time::fromTimespec(&ts));
+        const auto PRESENT_TP = Time::fromTimespec(&ts);
+        m_lastPresentTime     = PRESENT_TP;
+        m_hasPresentTime      = true;
+        if (event.refresh > 0)
+            m_refreshInterval = std::chrono::nanoseconds(event.refresh);
+        else if (m_refreshRate > 1.f)
+            m_refreshInterval = std::chrono::nanoseconds(sc<int64_t>(1'000'000'000.0 / m_refreshRate));
+
+        m_events.presented.emit(PRESENT_TP);
     });
 
     m_listeners.destroy = m_output->events.destroy.listen([this] {
@@ -2574,7 +2582,24 @@ bool CMonitor::canNoShaderCM(bool forDSmode) {
 }
 
 bool CMonitor::doesNoShaderCM() {
-    return m_noShaderCTM;
+    return m_noShaderCTM || m_desktopNoShaderCTM;
+}
+
+bool CMonitor::canDesktopNoShaderCTM() {
+    static auto PNONSHADER = CConfigValue<Config::INTEGER>("render:non_shader_cm");
+    if (*PNONSHADER == CM_NS_DISABLE || *PNONSHADER == CM_NS_IGNORE)
+        return false;
+
+    if (inHDR() || !m_output || !m_output->getBackend() || m_output->getBackend()->type() != Aquamarine::AQ_BACKEND_DRM)
+        return false;
+
+    const auto& SRC_DESC = workBufferImageDescription()->value();
+    const auto& DST_DESC = m_imageDescription->value();
+    if (SRC_DESC == DST_DESC || DST_DESC.icc.present)
+        return false;
+
+    return isCompatibleTF(SRC_DESC.transferFunction, DST_DESC.transferFunction) && SRC_DESC.transferFunctionPower == DST_DESC.transferFunctionPower &&
+        SRC_DESC.getTFMinLuminance() == DST_DESC.getTFMinLuminance() && SRC_DESC.getTFMaxLuminance() == DST_DESC.getTFMaxLuminance();
 }
 
 static std::vector<uint16_t> resampleInterleavedToKms(const SVCGTTable16& t, size_t gammaSize) {
@@ -2847,4 +2872,27 @@ bool CMonitor::trySetFormat(std::span<const uint32_t> formats) {
         }
     }
     return false;
+}
+
+std::chrono::nanoseconds CMonitor::refreshInterval() const {
+    if (m_refreshInterval.count() > 0)
+        return m_refreshInterval;
+    const double hz = m_refreshRate > 1.f ? sc<double>(m_refreshRate) : 60.0;
+    return std::chrono::nanoseconds(sc<int64_t>(1'000'000'000.0 / hz));
+}
+
+Time::steady_tp CMonitor::predictNextPresentTime(Time::steady_tp now) const {
+    if (m_vrrActive)
+        return now;
+
+    const auto INTERVAL = refreshInterval();
+    if (!m_hasPresentTime || now < m_lastPresentTime || (now - m_lastPresentTime) > INTERVAL * 8)
+        return now + INTERVAL;
+
+    const auto ELAPSED   = now - m_lastPresentTime;
+    const auto MARGIN    = std::min(INTERVAL / 4, std::chrono::nanoseconds(1'500'000));
+    const auto CYCLES    = (ELAPSED + MARGIN) / INTERVAL + 1;
+    const auto PREDICTED = m_lastPresentTime + CYCLES * INTERVAL;
+
+    return std::clamp(PREDICTED, now, now + INTERVAL * 2);
 }

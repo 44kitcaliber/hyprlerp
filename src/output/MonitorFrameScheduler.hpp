@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Monitor.hpp"
+#include "RenderJournal.hpp"
 #include "../render/SyncFDManager.hpp"
 
 #include <chrono>
@@ -20,15 +21,23 @@ namespace Monitor {
         void                    onSyncFired();
         void                    onPresented();
         void                    onFrame();
+        void                    recordRenderTime(std::chrono::nanoseconds renderTime, stc::time_point now, bool fromGpu = false) {
+            m_journal.record(renderTime, now, fromGpu);
+        }
+        std::chrono::nanoseconds predictedRenderTime() const {
+            return m_journal.predicted();
+        }
 
       private:
         bool                       canRender();
         void                       onFinishRender();
         bool                       newSchedulingEnabled();
 
-        bool                       m_renderAtFrame = true;
-        bool                       m_pendingThird  = false;
+        bool                       m_renderAtFrame      = true;
+        bool                       m_pendingThird       = false;
+        int                        m_tripleBufferFrames = 0;
         stc::time_point            m_lastRenderBegun;
+        CRenderJournal             m_journal;
 
         PHLMONITORREF              m_monitor;
 

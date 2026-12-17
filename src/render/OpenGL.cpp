@@ -389,6 +389,21 @@ CHyprOpenGLImpl::CHyprOpenGLImpl() : m_drmFD(g_pCompositor->m_drmRenderNode.fd >
     m_exts.EXT_read_format_bgra         = m_extensions.contains("GL_EXT_read_format_bgra");
     m_exts.EXT_color_buffer_half_float  = m_extensions.contains("GL_EXT_color_buffer_half_float") || m_extensions.contains("GL_EXT_color_buffer_float");
     m_exts.OES_EGL_image_external_essl3 = m_extensions.contains("GL_OES_EGL_image_external_essl3");
+    if (m_extensions.contains("GL_EXT_window_rectangles")) {
+        loadGLProc(&m_proc.glWindowRectanglesEXT, "glWindowRectanglesEXT");
+        if (m_proc.glWindowRectanglesEXT) {
+            GLint maxRects = 0;
+            glGetIntegerv(GL_MAX_WINDOW_RECTANGLES_EXT, &maxRects);
+            if (maxRects >= 2) {
+                m_exts.EXT_window_rectangles = true;
+                m_maxWindowRectangles        = std::min<int>(maxRects, 32);
+                m_windowRects.resize(sc<size_t>(m_maxWindowRectangles) * 4);
+                LOG(Log::DEBUG, "GL_EXT_window_rectangles enabled (max {} rects per draw)", m_maxWindowRectangles);
+            }
+        }
+    }
+
+    m_gpuTimer.init(m_extensions);
 
     RASSERT(m_extensions.contains("GL_EXT_texture_format_BGRA8888"), "GL_EXT_texture_format_BGRA8888 support by the GPU driver is required");
 
@@ -838,7 +853,7 @@ bool CHyprOpenGLImpl::begin(CRenderContext& ctx, PHLMONITOR pMonitor, const CReg
     ctx.m_data.outFB = fb ? fb : (ctx.m_currentRenderbuffer ? ctx.m_currentRenderbuffer->getFB() : nullptr);
 
     const bool WANTS_FINAL_SHADER = !ctx.m_data.blockScreenShader && (m_finalScreenShader->program() >= 1 || g_pHyprRenderer->m_crashingInProgress);
-    const bool NEEDS_CM           = pMonitor->m_imageDescription->value() != pMonitor->workBufferImageDescription()->value();
+    const bool NEEDS_CM           = !pMonitor->m_desktopNoShaderCTM && (pMonitor->m_imageDescription->value() != pMonitor->workBufferImageDescription()->value());
     const bool canDirectComposite = ctx.m_mode == RENDER_MODE_NORMAL && !fb && ctx.m_data.outFB && ctx.m_data.outFB->getTexture() && ctx.m_data.outFB->getTexture()->ok() &&
         pMonitor->m_transform == WL_OUTPUT_TRANSFORM_NORMAL && ctx.m_data.outFB->m_size == pMonitor->m_transformedSize && ctx.m_data.mouseZoomFactor == 1.0F &&
         !ctx.readOnlyEffects() && !WANTS_FINAL_SHADER && !NEEDS_CM && !pMonitor->needsUnmodifiedCopy() && !pMonitor->needsACopyFB();
@@ -872,6 +887,10 @@ bool CHyprOpenGLImpl::begin(CRenderContext& ctx, PHLMONITOR pMonitor, const CReg
             ctx.m_data.pMonitor->resources()->disableMirror();
         ctx.m_data.mainFB->disableMirror();
     }
+
+    if (!ctx.readOnlyEffects() && ctx.m_mode == RENDER_MODE_NORMAL && !ctx.m_gl.fakeFrame)
+        m_gpuTimer.beginFrame(pMonitor);
+
     return true;
 }
 
@@ -1020,8 +1039,11 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
         },
         false);
 
-    if (!ctx.readOnlyEffects() && ctx.m_mode == RENDER_MODE_NORMAL && !ctx.m_gl.fakeFrame)
+    if (!ctx.readOnlyEffects() && ctx.m_mode == RENDER_MODE_NORMAL && !ctx.m_gl.fakeFrame) {
+        m_gpuTimer.endFrame(PMONITOR.lock());
         tickLiquidScratchIdle(*this);
+        m_halfMipCache.tickFrame();
+    }
 
     static const auto GLDEBUG = CConfigValue<Config::BOOL>("debug:gl_debugging");
 
@@ -1209,6 +1231,69 @@ void CHyprOpenGLImpl::scissor(CRenderContext& ctx, const int x, const int y, con
     scissor(ctx, box, transform);
 }
 
+void CHyprOpenGLImpl::drawArraysWithDamage(CRenderContext& ctx, const CRegion& damage, bool transformDamage, GLenum mode, GLsizei count) {
+    int                   rectsNum = 0;
+    const pixman_box32_t* rects    = pixman_region32_rectangles(damage.pixman(), &rectsNum);
+    if (rectsNum <= 0)
+        return;
+
+    if (rectsNum == 1 || !m_exts.EXT_window_rectangles || m_maxWindowRectangles < 2) {
+        for (int i = 0; i < rectsNum; ++i) {
+            scissor(ctx, &rects[i], transformDamage);
+            glDrawArrays(mode, 0, count);
+        }
+        return;
+    }
+
+    const auto& monitor = ctx.m_data.pMonitor;
+    RASSERT(monitor, "Tried to drawArraysWithDamage without begin()!");
+    const auto tr = transformDamage ? Math::wlTransformToHyprutils(Math::invertTransform(monitor->m_transform)) : HYPRUTILS_TRANSFORM_NORMAL;
+
+    int        idx = 0;
+    while (idx < rectsNum) {
+        int chunkCount = 0;
+        int minX       = std::numeric_limits<int>::max();
+        int minY       = std::numeric_limits<int>::max();
+        int maxX       = std::numeric_limits<int>::min();
+        int maxY       = std::numeric_limits<int>::min();
+
+        for (; chunkCount < m_maxWindowRectangles && idx < rectsNum; ++idx) {
+            CBox box = {sc<double>(rects[idx].x1), sc<double>(rects[idx].y1), sc<double>(rects[idx].x2 - rects[idx].x1), sc<double>(rects[idx].y2 - rects[idx].y1)};
+            if (transformDamage)
+                box.transform(tr, monitor->m_transformedSize.x, monitor->m_transformedSize.y);
+
+            const int x = sc<int>(box.x);
+            const int y = sc<int>(box.y);
+            const int w = sc<int>(box.width);
+            const int h = sc<int>(box.height);
+            if (w <= 0 || h <= 0)
+                continue;
+
+            m_windowRects[chunkCount * 4 + 0] = x;
+            m_windowRects[chunkCount * 4 + 1] = y;
+            m_windowRects[chunkCount * 4 + 2] = w;
+            m_windowRects[chunkCount * 4 + 3] = h;
+            minX                              = std::min(minX, x);
+            minY                              = std::min(minY, y);
+            maxX                              = std::max(maxX, x + w);
+            maxY                              = std::max(maxY, y + h);
+            ++chunkCount;
+        }
+
+        if (chunkCount == 0)
+            continue;
+
+        setRawScissor(minX, minY, maxX - minX, maxY - minY);
+        if (chunkCount == 1) {
+            glDrawArrays(mode, 0, count);
+        } else {
+            m_proc.glWindowRectanglesEXT(GL_INCLUSIVE_EXT, chunkCount, m_windowRects.data());
+            glDrawArrays(mode, 0, count);
+            m_proc.glWindowRectanglesEXT(GL_EXCLUSIVE_EXT, 0, m_windowRects.data());
+        }
+    }
+}
+
 void CHyprOpenGLImpl::renderRect(CRenderContext& ctx, const CBox& box, const CHyprColor& col, SRectRenderData data) {
     if (!data.damage)
         data.damage = &ctx.m_data.damage;
@@ -1308,17 +1393,10 @@ void CHyprOpenGLImpl::renderRectWithDamageInternal(CRenderContext& ctx, const CB
         CRegion damageClip{ctx.m_data.clipBox.x, ctx.m_data.clipBox.y, ctx.m_data.clipBox.width, ctx.m_data.clipBox.height};
         damageClip.intersect(*data.damage);
 
-        if (!damageClip.empty()) {
-            damageClip.forEachRect([this, &ctx](const auto& RECT) {
-                scissor(ctx, &RECT, ctx.m_data.transformDamage);
-                glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-            });
-        }
+        if (!damageClip.empty())
+            drawArraysWithDamage(ctx, damageClip, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
     } else {
-        data.damage->forEachRect([this, &ctx](const auto& RECT) {
-            scissor(ctx, &RECT, ctx.m_data.transformDamage);
-            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-        });
+        drawArraysWithDamage(ctx, *data.damage, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
     }
 
     glBindVertexArray(0);
@@ -1586,7 +1664,7 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
 
     if (ROUNDING.isRounded()) {
         shaderFeatures |= SH_FEAT_ROUNDING;
-        if (tex && newBox.w > 0.0 && newBox.h > 0.0) {
+        if (tex && tex->minFilter != GL_LINEAR_MIPMAP_LINEAR && newBox.w > 0.0 && newBox.h > 0.0) {
             double srcW = tex->m_size.x;
             double srcH = tex->m_size.y;
             if (data.allowCustomUV && data.primarySurfaceUVTopLeft != Vector2D(-1, -1)) {
@@ -1777,21 +1855,37 @@ void CHyprOpenGLImpl::renderTextureInternal(CRenderContext& ctx, SP<ITexture> te
 
     const bool                  useScreenShader = ctx.m_gl.applyFinalShader;
 
-    setActiveTexture(GL_TEXTURE0);
-    tex->bind();
-
-    tex->setTexParameter(GL_TEXTURE_WRAP_S, wrapModeToGl(data.wrapX));
-    tex->setTexParameter(GL_TEXTURE_WRAP_T, wrapModeToGl(data.wrapY));
-
-    if (ctx.m_data.useNearestNeighbor) {
-        tex->setTexParameter(GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        tex->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    } else {
-        tex->setTexParameter(GL_TEXTURE_MAG_FILTER, tex->magFilter);
-        tex->setTexParameter(GL_TEXTURE_MIN_FILTER, tex->minFilter);
+    SP<ITexture>                drawTex = tex;
+    if (!useScreenShader && !ctx.m_data.useNearestNeighbor && !ctx.readOnlyEffects() && (tex->m_type == TEXTURE_RGBA || tex->m_type == TEXTURE_RGBX) &&
+        tex->m_transform == HYPRUTILS_TRANSFORM_NORMAL && tex->m_size.x >= 128.0 && tex->m_size.y >= 128.0 && !data.discardActive && !data.motionBlur.enabled &&
+        !data.genieBlur.enabled && newBox.w > 0.0 && newBox.h > 0.0) {
+        double srcW = tex->m_size.x;
+        double srcH = tex->m_size.y;
+        if (data.allowCustomUV && data.primarySurfaceUVTopLeft != Vector2D(-1, -1)) {
+            srcW *= std::abs(data.primarySurfaceUVBottomRight.x - data.primarySurfaceUVTopLeft.x);
+            srcH *= std::abs(data.primarySurfaceUVBottomRight.y - data.primarySurfaceUVTopLeft.y);
+        }
+        if (srcW >= newBox.w * 1.9 || srcH >= newBox.h * 1.9) {
+            if (auto mipTex = m_halfMipCache.get(*this, ctx, tex))
+                drawTex = mipTex;
+        }
     }
 
-    auto shader = useScreenShader ? renderScreenShaderInternal(ctx) : renderToFBInternal(ctx, tex, data, tex->m_type, newBox);
+    setActiveTexture(GL_TEXTURE0);
+    drawTex->bind();
+
+    drawTex->setTexParameter(GL_TEXTURE_WRAP_S, wrapModeToGl(data.wrapX));
+    drawTex->setTexParameter(GL_TEXTURE_WRAP_T, wrapModeToGl(data.wrapY));
+
+    if (ctx.m_data.useNearestNeighbor) {
+        drawTex->setTexParameter(GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        drawTex->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    } else {
+        drawTex->setTexParameter(GL_TEXTURE_MAG_FILTER, drawTex->magFilter);
+        drawTex->setTexParameter(GL_TEXTURE_MIN_FILTER, drawTex->minFilter);
+    }
+
+    auto shader = useScreenShader ? renderScreenShaderInternal(ctx) : renderToFBInternal(ctx, drawTex, data, drawTex->m_type, newBox);
 
     shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
     shader->setUniformInt(SHADER_TEX, 0);
@@ -1820,22 +1914,15 @@ void CHyprOpenGLImpl::renderTextureInternal(CRenderContext& ctx, SP<ITexture> te
 
         damageClip.intersect(*data.damage);
 
-        if (!damageClip.empty()) {
-            damageClip.forEachRect([this, &ctx](const auto& RECT) {
-                scissor(ctx, &RECT, ctx.m_data.transformDamage);
-                glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-            });
-        }
+        if (!damageClip.empty())
+            drawArraysWithDamage(ctx, damageClip, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
     } else {
-        data.damage->forEachRect([this, &ctx](const auto& RECT) {
-            scissor(ctx, &RECT, ctx.m_data.transformDamage);
-            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-        });
+        drawArraysWithDamage(ctx, *data.damage, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
     }
 
     GLCALL(glBindVertexArray(0));
     bindArrayBuffer(0);
-    tex->unbind();
+    drawTex->unbind();
 }
 
 void CHyprOpenGLImpl::renderTextureMesh(CRenderContext& ctx, SP<ITexture> tex, const CBox& box, const std::vector<SMeshRenderVertex>& vertices, STextureRenderData data) {
@@ -1887,17 +1974,10 @@ void CHyprOpenGLImpl::renderTextureMesh(CRenderContext& ctx, SP<ITexture> tex, c
                 damageClip.intersect(data.clipRegion);
         }
 
-        if (!damageClip.empty()) {
-            damageClip.forEachRect([this, &ctx, &vertices](const auto& RECT) {
-                scissor(ctx, &RECT, ctx.m_data.transformDamage);
-                glDrawArrays(GL_TRIANGLES, 0, sc<GLsizei>(vertices.size()));
-            });
-        }
+        if (!damageClip.empty())
+            drawArraysWithDamage(ctx, damageClip, ctx.m_data.transformDamage, GL_TRIANGLES, sc<GLsizei>(vertices.size()));
     } else {
-        data.damage->forEachRect([this, &ctx, &vertices](const auto& RECT) {
-            scissor(ctx, &RECT, ctx.m_data.transformDamage);
-            glDrawArrays(GL_TRIANGLES, 0, sc<GLsizei>(vertices.size()));
-        });
+        drawArraysWithDamage(ctx, *data.damage, ctx.m_data.transformDamage, GL_TRIANGLES, sc<GLsizei>(vertices.size()));
     }
 
     GLCALL(glBindVertexArray(0));
@@ -1938,10 +2018,7 @@ void CHyprOpenGLImpl::renderTexturePrimitive(CRenderContext& ctx, SP<ITexture> t
     shader->setUniformInt(SHADER_TEX, 0);
     glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
-    ctx.m_data.damage.forEachRect([this, &ctx](const auto& RECT) {
-        scissor(ctx, &RECT, ctx.m_data.transformDamage);
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    });
+    drawArraysWithDamage(ctx, ctx.m_data.damage, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
 
     disableScissor();
     glBindVertexArray(0);
@@ -1974,10 +2051,7 @@ void CHyprOpenGLImpl::renderTextureMatte(CRenderContext& ctx, SP<ITexture> tex, 
 
     glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
-    ctx.m_data.damage.forEachRect([this, &ctx](const auto& RECT) {
-        scissor(ctx, &RECT, ctx.m_data.transformDamage);
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    });
+    drawArraysWithDamage(ctx, ctx.m_data.damage, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
 
     disableScissor();
     glBindVertexArray(0);
@@ -2243,10 +2317,7 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
 
     glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
-    borderRegion.forEachRect([this, &ctx](const auto& RECT) {
-        scissor(ctx, &RECT, ctx.m_data.transformDamage);
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    });
+    drawArraysWithDamage(ctx, borderRegion, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
 
     glBindVertexArray(0);
 
@@ -2332,10 +2403,7 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
 
     glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
-    borderRegion.forEachRect([this, &ctx](const auto& RECT) {
-        scissor(ctx, &RECT, ctx.m_data.transformDamage);
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    });
+    drawArraysWithDamage(ctx, borderRegion, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
 
     glBindVertexArray(0);
     blend(BLEND);
@@ -2450,10 +2518,7 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
 
     glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
-    drawRegion.forEachRect([this, &ctx](const auto& RECT) {
-        scissor(ctx, &RECT, ctx.m_data.transformDamage);
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    });
+    drawArraysWithDamage(ctx, drawRegion, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
 
     glBindVertexArray(0);
 }
@@ -2529,10 +2594,7 @@ void CHyprOpenGLImpl::renderInnerGlow(CRenderContext& ctx, const CBox& box, Math
 
     glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
-    drawRegion.forEachRect([this, &ctx](const auto& RECT) {
-        scissor(ctx, &RECT, ctx.m_data.transformDamage);
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    });
+    drawArraysWithDamage(ctx, drawRegion, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
 
     glBindVertexArray(0);
 }
@@ -2588,6 +2650,8 @@ void CHyprOpenGLImpl::destroyMonitorResources(PHLMONITORREF pMonitor) {
 
     if (!g_pHyprOpenGL)
         return;
+
+    g_pHyprOpenGL->m_gpuTimer.destroyMonitor(pMonitor);
 
     auto TEXIT = g_pHyprOpenGL->m_monitorBGFBs.find(pMonitor);
     if (TEXIT != g_pHyprOpenGL->m_monitorBGFBs.end()) {

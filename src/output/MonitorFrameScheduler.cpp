@@ -8,6 +8,10 @@
 using namespace Render::GL;
 using namespace Monitor;
 
+namespace {
+    constexpr int TRIPLE_BUFFER_HYSTERESIS_FRAMES = 10;
+}
+
 CMonitorFrameScheduler::CMonitorFrameScheduler(PHLMONITOR m) : m_monitor(m) {
     ;
 }
@@ -23,26 +27,43 @@ void CMonitorFrameScheduler::onSyncFired() {
     if (!PMONITOR || !newSchedulingEnabled())
         return;
 
-    // Sync fired: reset submitted state, set as rendered. Check the last render time. If we are running
-    // late, we will instantly render here.
+    const auto NOW      = stc::now();
+    const auto ELAPSED  = NOW - m_lastRenderBegun;
+    const auto INTERVAL = PMONITOR->refreshInterval();
 
-    if (std::chrono::duration_cast<std::chrono::microseconds>(stc::now() - m_lastRenderBegun).count() / 1000.F < 1000.F / PMONITOR->m_refreshRate) {
-        // we are in. Frame is valid. We can just render as normal.
+    if (!m_journal.hasGpuTiming())
+        m_journal.record(ELAPSED, NOW, false);
+
+    const auto PREDICTED = predictedRenderTime();
+    const bool MISSED    = ELAPSED >= INTERVAL;
+    const bool HEAVY     = PREDICTED >= (INTERVAL * 85) / 100;
+
+    if (MISSED || HEAVY)
+        m_tripleBufferFrames = TRIPLE_BUFFER_HYSTERESIS_FRAMES;
+    else if (m_tripleBufferFrames > 0 && ELAPSED < (INTERVAL * 65) / 100 && PREDICTED < (INTERVAL * 70) / 100)
+        --m_tripleBufferFrames;
+
+    if (m_pendingThird)
+        return;
+
+    if (!MISSED && m_tripleBufferFrames == 0) {
         LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> onSyncFired, didn't miss.", PMONITOR->m_name);
         m_renderAtFrame = true;
         return;
     }
 
-    LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> onSyncFired, missed.", PMONITOR->m_name);
+    // Only pre-render a third frame when the monitor actually has pending work; otherwise
+    // keep frame-event scheduling active so we never stall waiting on a nonexistent present.
+    if (!PMONITOR->m_damage.hasChanged() && !PMONITOR->m_output->needsFrame && PMONITOR->m_forceFullFrames == 0) {
+        m_renderAtFrame = true;
+        return;
+    }
 
-    // we are out. The frame is taking too long to render. Begin rendering immediately, but don't commit yet.
-    m_pendingThird  = true;
-    m_renderAtFrame = false; // block frame rendering, we already scheduled
+    LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> onSyncFired, overlapping frame (missed={}, hysteresis={}).", PMONITOR->m_name, MISSED, m_tripleBufferFrames);
 
     m_lastRenderBegun = stc::now();
 
     // get a ref to ourselves. renderMonitor can destroy this scheduler if it decides to perform a monitor reload
-    // FIXME: this is horrible. "renderMonitor" should not be able to do that.
     auto self = m_self;
 
     g_pHyprRenderer->renderMonitor(PMONITOR, false);
@@ -50,7 +71,14 @@ void CMonitorFrameScheduler::onSyncFired() {
     if (!self)
         return;
 
-    onFinishRender();
+    if (PMONITOR->m_commitCoordinator->hasStagedRender()) {
+        m_pendingThird  = true;
+        m_renderAtFrame = false;
+        onFinishRender();
+    } else {
+        m_pendingThird  = false;
+        m_renderAtFrame = true;
+    }
 }
 
 void CMonitorFrameScheduler::onPresented() {
@@ -58,25 +86,26 @@ void CMonitorFrameScheduler::onPresented() {
     if (!PMONITOR || !newSchedulingEnabled())
         return;
 
-    if (!m_pendingThird)
+    if (!m_pendingThird) {
+        m_renderAtFrame = true;
         return;
+    }
 
-    LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> onPresented, missed, committing pending.", PMONITOR->m_name);
+    LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> onPresented, committing staged frame.", PMONITOR->m_name);
 
     m_pendingThird = false;
 
-    LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> onPresented, missed, committing pending at the earliest convenience.", PMONITOR->m_name);
-
-    g_pEventLoopManager->doLater([m = PHLMONITORREF{PMONITOR}] {
+    g_pEventLoopManager->doLater([m = PHLMONITORREF{PMONITOR}, self = m_self] {
         if (!m || !m->m_output)
             return;
 
         auto ml = m.lock();
 
-        g_pHyprRenderer->commitPendingAndDoExplicitSync(ml); // commit the pending frame. If it didn't fire yet (is not rendered) it doesn't matter. Syncs will wait.
+        g_pHyprRenderer->commitPendingAndDoExplicitSync(ml);
 
-        // schedule a frame: we might have some missed damage, which got cleared due to the above commit.
-        // TODO: this is not always necessary, but doesn't hurt in general. We likely won't hit this if nothing's happening anyways.
+        if (self)
+            self->m_renderAtFrame = true;
+
         if (ml->m_damage.hasChanged())
             ml->scheduleFrame();
     });

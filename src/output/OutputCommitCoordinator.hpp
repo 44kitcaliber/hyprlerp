@@ -44,9 +44,12 @@ namespace Monitor {
         explicit COutputCommitCoordinator(CMonitor* monitor);
         ~COutputCommitCoordinator();
 
-        bool                         asyncEnabled() const;
-        bool                         canBeginFrame() const;
-        bool                         hasPendingCommit() const;
+        bool asyncEnabled() const;
+        bool canBeginFrame() const;
+        bool hasPendingCommit() const;
+        bool hasStagedRender() const {
+            return m_stagedRender.has_value();
+        }
         bool                         ownsCommit(uint64_t id) const;
         bool                         shouldForwardCommitEvent() const;
         bool                         deferStateCommit();

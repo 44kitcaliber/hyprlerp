@@ -44,6 +44,7 @@ namespace Render {
 
         uint32_t                    m_drmFormat     = 0; // for shm
         bool                        m_isSynchronous = false;
+        uint64_t                    m_generation    = 0;
 
         // CM
         NColorManagement::PImageDescription m_imageDescription;

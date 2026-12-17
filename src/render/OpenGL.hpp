@@ -26,6 +26,8 @@
 #include "Texture.hpp"
 #include "Framebuffer.hpp"
 #include "Renderbuffer.hpp"
+#include "gl/GpuFrameTimer.hpp"
+#include "gl/HalfResMipCache.hpp"
 #include "../desktop/DesktopTypes.hpp"
 #include "pass/Pass.hpp"
 
@@ -236,16 +238,20 @@ namespace Render::GL {
         void bindArrayBuffer(GLuint buffer);
         void bindFramebuffer(GLenum target, GLuint fb);
         // GL implicitly rebinds 0 on every target the deleted fb was bound to, keep the shadow in sync
-        void                                      onFramebufferDeleted(GLuint fb);
+        void onFramebufferDeleted(GLuint fb);
 
-        void                                      blend(bool enabled);
-        bool                                      blendEnabled() const;
+        void blend(bool enabled);
+        bool blendEnabled() const;
 
-        void                                      disableScissor();
-        void                                      setRawScissor(int x, int y, int w, int h);
-        void                                      scissor(CRenderContext& ctx, const CBox&, bool transform = true);
-        void                                      scissor(CRenderContext& ctx, const pixman_box32*, bool transform = true);
-        void                                      scissor(CRenderContext& ctx, const int x, const int y, const int w, const int h, bool transform = true);
+        void disableScissor();
+        void setRawScissor(int x, int y, int w, int h);
+        void scissor(CRenderContext& ctx, const CBox&, bool transform = true);
+        void scissor(CRenderContext& ctx, const pixman_box32*, bool transform = true);
+        void scissor(CRenderContext& ctx, const int x, const int y, const int w, const int h, bool transform = true);
+        void drawArraysWithDamage(CRenderContext& ctx, const CRegion& damage, bool transformDamage, GLenum mode, GLsizei count);
+        void evictHalfResMipmap(GLuint texID) {
+            m_halfMipCache.evict(texID);
+        }
 
         void                                      destroyMonitorResources(PHLMONITORREF);
 
@@ -301,6 +307,7 @@ namespace Render::GL {
             PFNEGLDESTROYSYNCKHRPROC                      eglDestroySyncKHR                      = nullptr;
             PFNEGLDUPNATIVEFENCEFDANDROIDPROC             eglDupNativeFenceFDANDROID             = nullptr;
             PFNEGLWAITSYNCKHRPROC                         eglWaitSyncKHR                         = nullptr;
+            PFNGLWINDOWRECTANGLESEXTPROC                  glWindowRectanglesEXT                  = nullptr;
         } m_proc;
 
         struct {
@@ -314,7 +321,13 @@ namespace Render::GL {
             bool IMG_context_priority               = false;
             bool EXT_create_context_robustness      = false;
             bool EGL_ANDROID_native_fence_sync_ext  = false;
+            bool EXT_window_rectangles              = false;
         } m_exts;
+
+        int                m_maxWindowRectangles = 0;
+        std::vector<GLint> m_windowRects;
+        CHalfResMipCache   m_halfMipCache;
+        CGpuFrameTimer     m_gpuTimer;
 
         enum eEGLContextVersion : uint8_t {
             EGL_CONTEXT_GLES_2_0 = 0,
