@@ -4110,8 +4110,10 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mod
         Vector2D{std::max(1.0, std::round(PMONITOR->m_transformedSize.x * 0.5)), std::max(1.0, std::round(PMONITOR->m_transformedSize.y * 0.5))} :
         PMONITOR->m_transformedSize;
 
-    // Damage the full snapshot FB so pooled FBOs are completely cleared before rendering.
-    CRegion          fakeDamage{0, 0, sc<int>(SNAP_SIZE.x), sc<int>(SNAP_SIZE.y)};
+    // Damage spans full monitor pixel space so pass elements (which intersect damage
+    // with pre-renderModif monitor-space boxes before applying SNAP_SCALE) never clip
+    // windows outside SNAP_SIZE, while still clearing the entire pooled FBO.
+    CRegion          fakeDamage{0, 0, sc<int>(PMONITOR->m_transformedSize.x), sc<int>(PMONITOR->m_transformedSize.y)};
 
     const DRMFormat  fmt          = WORKSPACE ? DRM_FORMAT_ARGB8888 : snapshotFormat(PMONITOR);
     SP<IFramebuffer> PFRAMEBUFFER = acquireSnapshotFB(PMONITOR, SNAP_SIZE, fmt, WORKSPACE ? "workspace window snapshot" : "window snapshot", !WORKSPACE);
