@@ -4401,7 +4401,7 @@ void IHyprRenderer::renderFadeouts(CRenderContext& ctx, PHLMONITOR monitor, Desk
     }
 }
 
-NColorManagement::PImageDescription IHyprRenderer::workBufferImageDescription(CRenderContext& ctx) {
+NColorManagement::PImageDescription IHyprRenderer::workBufferImageDescription(const CRenderContext& ctx) {
     if (ctx.sceneResources() && ctx.sceneResources()->bufferDescription())
         return ctx.sceneResources()->bufferDescription()->imageDescription;
 

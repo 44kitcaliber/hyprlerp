@@ -447,6 +447,19 @@ void CHyprGLRenderer::expandBlurDamage(const CRenderContext& ctx, CRegion& damag
     }
 }
 
+bool CHyprGLRenderer::hasCachedBlurBackdrop(const CRenderContext& ctx, std::optional<eBlurType> variant, uint64_t backdropHash, float strength, const CRegion& region) const {
+    if (backdropHash == 0 || region.empty())
+        return false;
+    if (variant.has_value()) {
+        const auto idx = sc<size_t>(*variant);
+        if (idx < m_variantProviders.size()) {
+            const auto* provider = m_variantProviders[idx].get();
+            return provider && provider->hasCachedBackdrop(ctx, backdropHash, strength, region);
+        }
+    }
+    return m_blur && m_blur->hasCachedBackdrop(ctx, backdropHash, strength, region);
+}
+
 bool CHyprGLRenderer::blurProviderIsAnimated(CRenderContext& ctx) const {
     if (m_blur && m_blur->isAnimated(ctx))
         return true;

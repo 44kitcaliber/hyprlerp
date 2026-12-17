@@ -26,6 +26,7 @@ namespace Render::GL {
         bool      requiresLiveBlur() const noexcept override;
         void      expandDamage(CRegion& damage, float multiplier = 1.F) const override;
         void      expandDamage(const CRenderContext& ctx, CRegion& damage, float multiplier = 1.F) const override;
+        bool      hasCachedBackdrop(const CRenderContext& ctx, uint64_t backdropHash, float strength, const CRegion& region) const override;
 
       protected:
         SP<CGLFramebuffer> blurGL(CRenderContext& ctx, SP<CGLFramebuffer> source, float strength, const CRegion& originalDamage, const SBlurContext& context) override;
@@ -48,9 +49,29 @@ namespace Render::GL {
             std::vector<SKawaseCacheEntry>    entries;
         };
 
+        struct SBlurParams {
+            Vector2D monSize;
+            int      monW                  = 1;
+            int      monH                  = 1;
+            int      baseShift             = 0;
+            int64_t  blurPasses            = 0;
+            float    blurRadius            = 0.F;
+            float    samplePad             = 0.F;
+            bool     rawBackdrop           = false;
+            bool     requiresPreparedInput = false;
+            bool     skipCM                = true;
+            bool     skipPrepare           = false;
+            bool     cacheableMaterial     = false;
+        };
+
+        SBlurParams                      resolveBlurParams(const CRenderContext& ctx, float strength) const;
+        SMonitorBlurPyramid*             findPyramid(const PHLMONITOR& pMonitor);
+        const SMonitorBlurPyramid*       findPyramid(const PHLMONITOR& pMonitor) const;
         SMonitorBlurPyramid*             acquirePyramid(CRenderContext& ctx, DRMFormat format, int64_t maxLevel, bool needHalfUp, bool needHalfFinish);
+        float                            kawaseRadius(const CRenderContext& ctx) const;
         float                            damageRadius() const;
         float                            damageRadius(const CRenderContext& ctx) const;
+        uint64_t                         computeCacheParamsHash(const SBlurParams& params) const;
 
         CHyprOpenGLImpl&                 m_impl;
         UP<IGLBlurMaterial>              m_material;

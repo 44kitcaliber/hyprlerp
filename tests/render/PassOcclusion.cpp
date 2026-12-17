@@ -9,6 +9,7 @@
 #include <render/Context.hpp>
 #include <render/pass/BackdropScopePassElement.hpp>
 #include <render/pass/Pass.hpp>
+#include <render/pass/RectPassElement.hpp>
 
 #include "../helpers/TestMocks.hpp"
 
@@ -51,14 +52,25 @@ namespace {
             damage.expand(std::ceil(m_blurRadius * multiplier));
         }
 
+        bool hasCachedBlurBackdrop(const Render::CRenderContext& /*ctx*/, std::optional<Render::eBlurType> /*variant*/, uint64_t backdropHash, float /*strength*/,
+                                   const CRegion& region) const override {
+            if (backdropHash == 0 || region.empty() || backdropHash != m_cachedHash)
+                return false;
+            return region.copy().subtract(m_cachedRegion).empty();
+        }
+
+        uint64_t m_cachedHash = 0;
+        CRegion  m_cachedRegion;
+
       private:
         float m_blurRadius = 0.F;
     };
 
     struct SPassRecord {
-        bool    drawn     = false;
-        bool    discarded = false;
-        CRegion damage;
+        bool     drawn        = false;
+        bool     discarded    = false;
+        uint64_t backdropHash = 0;
+        CRegion  damage;
     };
 
     class CRecordingPassElement : public IPassElement {
@@ -67,8 +79,9 @@ namespace {
             m_box(box), m_opaque(std::move(opaque)), m_liveBlur(liveBlur), m_record(std::move(record)) {}
 
         std::vector<UP<IPassElement>> draw(Render::CRenderContext& ctx) override {
-            m_record->drawn  = true;
-            m_record->damage = ctx.m_data.damage.copy();
+            m_record->drawn        = true;
+            m_record->backdropHash = ctx.m_backdropHash;
+            m_record->damage       = ctx.m_data.damage.copy();
             return {};
         }
 
@@ -309,6 +322,63 @@ namespace {
         // while still rendering the uncovered half [200, 320] x [80, 320].
         EXPECT_TRUE(bgRec->damage.copy().intersect(CBox{0, 0, 200, 1000}).empty());
         EXPECT_FALSE(bgRec->damage.copy().intersect(CBox{200, 80, 120, 240}).empty());
+    }
+
+    TEST_F(CPassOcclusionTest, PartialDamageOnUncachedLiveBlurExpandsToFullVisibleBlurRegion) {
+        Render::CRenderContext ctx;
+        initContext(ctx);
+        Render::CRenderPass pass;
+
+        auto                bgRec   = makeShared<SPassRecord>();
+        auto                blurRec = makeShared<SPassRecord>();
+
+        // Partial damage on an uncached live-blurred strip must expand to the full visible blur region + halo.
+        pass.add(makeUnique<CRecordingPassElement>(CBox{0, 0, 1000, 1000}, CRegion{}, false, bgRec));
+        pass.add(makeUnique<CRecordingPassElement>(CBox{100, 850, 800, 100}, CRegion{}, true, blurRec));
+
+        const CRegion result = pass.render(ctx, CRegion{CBox{480, 850, 40, 100}});
+
+        ASSERT_TRUE(bgRec->drawn);
+        ASSERT_TRUE(blurRec->drawn);
+        CRegion expectedBg{CBox{85, 835, 830, 130}};
+        CRegion expectedBlur{CBox{100, 850, 800, 100}};
+        EXPECT_TRUE(expectedBg.subtract(bgRec->damage).empty());
+        EXPECT_TRUE(expectedBlur.subtract(result).empty());
+    }
+
+    TEST_F(CPassOcclusionTest, PartialDamageOnCachedLiveBlurStaysPartialAndBackdropHashIsInvariant) {
+        Render::CRenderContext ctx;
+        initContext(ctx);
+        auto* mockRenderer = static_cast<CPassOcclusionRenderer*>(Render::renderer().get());
+
+        auto  recFull = makeShared<SPassRecord>();
+        {
+            Render::CRenderPass pass;
+            pass.add(makeUnique<CRectPassElement>(CRectPassElement::SRectData{.box = CBox{0, 800, 400, 200}, .color = Colors::RED}));
+            pass.add(makeUnique<CRectPassElement>(CRectPassElement::SRectData{.box = CBox{600, 800, 400, 200}, .color = Colors::BLUE}));
+            pass.add(makeUnique<CRecordingPassElement>(CBox{100, 850, 800, 100}, CRegion{}, true, recFull));
+            pass.render(ctx, CRegion{CBox{0, 0, 1000, 1000}});
+        }
+        ASSERT_TRUE(recFull->drawn);
+        ASSERT_NE(recFull->backdropHash, 0ULL);
+
+        mockRenderer->m_cachedHash   = recFull->backdropHash;
+        mockRenderer->m_cachedRegion = CRegion{CBox{100, 850, 800, 100}};
+
+        // Warm cache + partial left-side damage: hash must stay invariant and right side stay undamaged.
+        auto recPartial = makeShared<SPassRecord>();
+        {
+            Render::CRenderPass pass;
+            pass.add(makeUnique<CRectPassElement>(CRectPassElement::SRectData{.box = CBox{0, 800, 400, 200}, .color = Colors::RED}));
+            pass.add(makeUnique<CRectPassElement>(CRectPassElement::SRectData{.box = CBox{600, 800, 400, 200}, .color = Colors::BLUE}));
+            pass.add(makeUnique<CRecordingPassElement>(CBox{100, 850, 800, 100}, CRegion{}, true, recPartial));
+            pass.render(ctx, CRegion{CBox{150, 880, 40, 40}});
+        }
+
+        ASSERT_TRUE(recPartial->drawn);
+        EXPECT_EQ(recPartial->backdropHash, recFull->backdropHash);
+        EXPECT_FALSE(recPartial->damage.copy().intersect(CBox{150, 880, 40, 40}).empty());
+        EXPECT_TRUE(recPartial->damage.copy().intersect(CBox{700, 850, 200, 100}).empty());
     }
 
 }

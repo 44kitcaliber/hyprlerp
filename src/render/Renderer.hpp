@@ -159,7 +159,7 @@ namespace Render {
         virtual void                        syncPendingBufferUses();
         CRenderContext&                     context();
 
-        NColorManagement::PImageDescription workBufferImageDescription(CRenderContext& ctx);
+        NColorManagement::PImageDescription workBufferImageDescription(const CRenderContext& ctx);
         PHLMONITORREF                       m_mostHzMonitor;
 
         void                                setSurfaceScanoutMode(SP<CWLSurfaceResource> surface, PHLMONITOR monitor); // nullptr monitor resets
@@ -262,6 +262,10 @@ namespace Render {
         virtual void             expandBlurDamage(CRegion& damage, float multiplier = 1.F) const = 0;
         virtual void             expandBlurDamage(const CRenderContext& ctx, CRegion& damage, float multiplier = 1.F) const {
             expandBlurDamage(damage, multiplier);
+        }
+        virtual bool             hasCachedBlurBackdrop(const CRenderContext& /*ctx*/, std::optional<eBlurType> /*variant*/, uint64_t /*backdropHash*/, float /*strength*/,
+                                                       const CRegion& /*region*/) const {
+            return false;
         }
         virtual bool blurProviderIsAnimated(CRenderContext& ctx) const = 0;
         virtual bool blurProviderRequiresLiveBlur() const              = 0;
