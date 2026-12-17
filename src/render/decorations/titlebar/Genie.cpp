@@ -18,57 +18,125 @@
 using namespace TitleBarDecor;
 
 namespace {
-    double smoothstep(double from, double to, double value) {
-        const double t = std::clamp((value - from) / (to - from), 0.0, 1.0);
-        return t * t * (3 - 2 * t);
+    struct SGeniePose {
+        double dockY        = 0.0;
+        double bend         = 0.0;
+        double slide        = 0.0;
+        double yShift       = 0.0;
+        double visY0        = 0.0;
+        double visY1        = 0.0;
+        double funnelOrigin = 0.0;
+        double funnelSpan   = 1.0;
+        bool   downward     = true;
+
+        bool   visible() const {
+            return visY1 > visY0 + 0.5;
+        }
+    };
+
+    struct SRowEdges {
+        double left    = 0.0;
+        double right   = 0.0;
+        double screenY = 0.0;
+    };
+
+    // Funnel bend finishes over the first 52% of progress while the window slides through the dock slot
+    // at 1:1 vertical proportions (clipped past the slot rather than squashed).
+    SGeniePose computePose(const CBox& source, const CBox& frame, const CBox& target, double progress) {
+        const double P      = std::clamp(progress, 0.0, 1.0);
+        const double BEND_U = std::clamp(P / 0.52, 0.0, 1.0);
+        const double BEND   = BEND_U * BEND_U * (3.0 - 2.0 * BEND_U);
+        const double SLIDE  = std::pow(P, 1.15);
+        const double DOCK_Y = target.y + target.h * 0.5;
+
+        SGeniePose   pose{
+              .dockY    = DOCK_Y,
+              .bend     = BEND,
+              .slide    = SLIDE,
+              .downward = DOCK_Y >= frame.y + 1.0,
+        };
+
+        if (pose.downward) {
+            const double TOP_START = std::min(frame.y, source.y);
+            const double TRAVEL    = std::max(1.0, DOCK_Y - TOP_START);
+            pose.yShift            = SLIDE * TRAVEL;
+            const double CLIP_Y    = std::max(DOCK_Y, std::lerp(source.y + source.h, DOCK_Y, std::clamp(SLIDE * 4.0, 0.0, 1.0)));
+            pose.visY0             = source.y;
+            pose.visY1             = std::min(source.y + source.h, CLIP_Y - pose.yShift);
+            pose.funnelOrigin      = frame.y;
+            pose.funnelSpan        = std::max(1.0, DOCK_Y - frame.y);
+        } else {
+            const double BOT_START = std::max(frame.y + frame.h, source.y + source.h);
+            const double TRAVEL    = std::max(1.0, BOT_START - DOCK_Y);
+            pose.yShift            = -SLIDE * TRAVEL;
+            const double CLIP_Y    = std::min(DOCK_Y, std::lerp(source.y, DOCK_Y, std::clamp(SLIDE * 4.0, 0.0, 1.0)));
+            pose.visY0             = std::max(source.y, CLIP_Y - pose.yShift);
+            pose.visY1             = source.y + source.h;
+            pose.funnelOrigin      = frame.y + frame.h;
+            pose.funnelSpan        = std::max(1.0, pose.funnelOrigin - DOCK_Y);
+        }
+        return pose;
     }
 
-    Vector2D deformPoint(const CBox& source, const CBox& frame, const CBox& target, double progress, double u, double v) {
-        const double NECK   = smoothstep(0, 0.4, progress);
-        const double FALL   = smoothstep(0.35, 1, progress);
-        const double END    = target.y + target.h / 2;
-        const double TOP    = std::lerp(frame.y, END, FALL);
-        const double BOTTOM = std::lerp(frame.y + frame.h, END, NECK);
-        const double X = source.x + source.w * u, Y = source.y + source.h * v;
-        const double V     = (Y - frame.y) / frame.h;
-        const double PULL  = FALL + (1 - FALL) * NECK * smoothstep(0, 1, V);
-        const double LEFT  = std::lerp(frame.x, target.x, PULL);
-        const double RIGHT = std::lerp(frame.x + frame.w, target.x + target.w, PULL);
-        // Deform relative to the window frame so shadow padding does not delay the neck.
-        return {std::lerp(LEFT, RIGHT, (X - frame.x) / frame.w), std::lerp(TOP, BOTTOM, V)};
+    SRowEdges rowEdges(const SGeniePose& pose, const CBox& frame, const CBox& target, double sourceY) {
+        const double SCREEN_Y = sourceY + pose.yShift;
+        const double RAW_S    = pose.downward ? (SCREEN_Y - pose.funnelOrigin) / pose.funnelSpan : (pose.funnelOrigin - SCREEN_Y) / pose.funnelSpan;
+        const double S        = std::clamp(RAW_S, 0.0, 1.0);
+        const double FUNNEL   = 0.5 - 0.5 * std::cos(M_PI * std::pow(S, 0.94));
+        const double PULL     = pose.bend * FUNNEL;
+        return {
+            .left    = std::lerp(frame.x, target.x, PULL),
+            .right   = std::lerp(frame.x + frame.w, target.x + target.w, PULL),
+            .screenY = SCREEN_Y,
+        };
     }
 
-    CBox poseBounds(const CBox& source, const CBox& frame, const CBox& target, double progress) {
-        const Vector2D P00   = deformPoint(source, frame, target, progress, 0, 0);
-        const Vector2D P10   = deformPoint(source, frame, target, progress, 1, 0);
-        const Vector2D P01   = deformPoint(source, frame, target, progress, 0, 1);
-        const Vector2D P11   = deformPoint(source, frame, target, progress, 1, 1);
-        const double   MIN_X = std::min({P00.x, P10.x, P01.x, P11.x});
-        const double   MAX_X = std::max({P00.x, P10.x, P01.x, P11.x});
-        const double   MIN_Y = std::min({P00.y, P10.y, P01.y, P11.y});
-        const double   MAX_Y = std::max({P00.y, P10.y, P01.y, P11.y});
-        return {MIN_X, MIN_Y, MAX_X - MIN_X, MAX_Y - MIN_Y};
+    std::array<Vector2D, 4> poseCorners(const SGeniePose& pose, const CBox& source, const CBox& frame, const CBox& target) {
+        if (!pose.visible()) {
+            const Vector2D left{target.x, pose.dockY};
+            const Vector2D right{target.x + target.w, pose.dockY};
+            return {left, right, left, right};
+        }
+        const double colT0 = (source.x - frame.x) / frame.w;
+        const double colT1 = (source.x + source.w - frame.x) / frame.w;
+        const auto   top   = rowEdges(pose, frame, target, pose.visY0);
+        const auto   bot   = rowEdges(pose, frame, target, pose.visY1);
+        return {
+            Vector2D{std::lerp(top.left, top.right, colT0), top.screenY},
+            Vector2D{std::lerp(top.left, top.right, colT1), top.screenY},
+            Vector2D{std::lerp(bot.left, bot.right, colT0), bot.screenY},
+            Vector2D{std::lerp(bot.left, bot.right, colT1), bot.screenY},
+        };
     }
 
-    double maxCornerTravelPx(const CBox& source, const CBox& frame, const CBox& target, double a, double b, double scale) {
-        double best = 0;
-        for (double u : {0.0, 1.0}) {
-            for (double v : {0.0, 1.0}) {
-                const Vector2D D = (deformPoint(source, frame, target, a, u, v) - deformPoint(source, frame, target, b, u, v)) * scale;
-                best             = std::max(best, std::hypot(D.x, D.y));
-            }
+    CBox poseBounds(const SGeniePose& pose, const CBox& source, const CBox& frame, const CBox& target) {
+        if (!pose.visible())
+            return {};
+        const auto   corners = poseCorners(pose, source, frame, target);
+        const double minX    = std::min({corners[0].x, corners[1].x, corners[2].x, corners[3].x});
+        const double maxX    = std::max({corners[0].x, corners[1].x, corners[2].x, corners[3].x});
+        const double minY    = std::min(corners[0].y, corners[2].y);
+        const double maxY    = std::max(corners[0].y, corners[2].y);
+        return {minX, minY, maxX - minX, maxY - minY};
+    }
+
+    double maxCornerTravelPx(const SGeniePose& poseA, const SGeniePose& poseB, const CBox& source, const CBox& frame, const CBox& target, double scale) {
+        const auto cornersA = poseCorners(poseA, source, frame, target);
+        const auto cornersB = poseCorners(poseB, source, frame, target);
+        double     best     = 0.0;
+        for (size_t i = 0; i < cornersA.size(); ++i) {
+            const Vector2D d = (cornersA[i] - cornersB[i]) * scale;
+            best             = std::max(best, std::hypot(d.x, d.y));
         }
         return best;
     }
 
-    void appendMesh(std::vector<SMeshRenderVertex>& out, const CBox& source, const CBox& frame, const CBox& target, const Vector2D& output, double progress) {
+    CBox appendMesh(std::vector<SMeshRenderVertex>& out, const SGeniePose& pose, const CBox& source, const CBox& frame, const CBox& target, const Vector2D& output) {
+        if (!pose.visible())
+            return {};
+
         constexpr int                COLS   = 24;
         constexpr int                STRIPS = 32;
-        const double                 NECK   = smoothstep(0, 0.4, progress);
-        const double                 FALL   = smoothstep(0.35, 1, progress);
-        const double                 END    = target.y + target.h / 2;
-        const double                 TOP    = std::lerp(frame.y, END, FALL);
-        const double                 BOTTOM = std::lerp(frame.y + frame.h, END, NECK);
         const double                 INV_OX = 1.0 / output.x;
         const double                 INV_OY = 1.0 / output.y;
 
@@ -84,14 +152,13 @@ namespace {
         };
         std::array<SRow, STRIPS + 1> rows{};
         for (int r = 0; r <= STRIPS; ++r) {
-            const double Y    = source.y + source.h * (sc<double>(r) / STRIPS);
-            const double V    = (Y - frame.y) / frame.h;
-            const double PULL = FALL + (1 - FALL) * NECK * smoothstep(0, 1, V);
-            rows[r]           = {
-                .left  = std::lerp(frame.x, target.x, PULL),
-                .right = std::lerp(frame.x + frame.w, target.x + target.w, PULL),
-                .yPos  = std::lerp(TOP, BOTTOM, V) * INV_OY,
-                .vUv   = Y * INV_OY,
+            const double Y = std::lerp(pose.visY0, pose.visY1, sc<double>(r) / STRIPS);
+            const auto   E = rowEdges(pose, frame, target, Y);
+            rows[r]        = {
+                       .left  = E.left,
+                       .right = E.right,
+                       .yPos  = E.screenY * INV_OY,
+                       .vUv   = Y * INV_OY,
             };
         }
 
@@ -124,15 +191,26 @@ namespace {
                 }
             }
         }
+
+        const auto&  top  = rows.front();
+        const auto&  bot  = rows.back();
+        const double x00  = std::lerp(top.left, top.right, colT.front());
+        const double x10  = std::lerp(top.left, top.right, colT.back());
+        const double x01  = std::lerp(bot.left, bot.right, colT.front());
+        const double x11  = std::lerp(bot.left, bot.right, colT.back());
+        const double minX = std::min({x00, x10, x01, x11});
+        const double maxX = std::max({x00, x10, x01, x11});
+        const double minY = pose.visY0 + pose.yShift;
+        const double maxY = pose.visY1 + pose.yShift;
+        return {minX, minY, maxX - minX, maxY - minY};
     }
 
     class CGeniePass : public IPassElement {
       public:
-        CGeniePass(SP<Render::IFramebuffer> snapshot, const CBox& source, const CBox& frame, const CBox& target, const Vector2D& output, float progress,
+        CGeniePass(SP<Render::IFramebuffer> snapshot, SP<bool> mipsReady, const SGeniePose& pose, const CBox& source, const CBox& frame, const CBox& target, const Vector2D& output,
                    const Render::GL::CHyprOpenGLImpl::STextureRenderData::SGenieBlurData& genieBlur, bool privateContent) :
-            m_snapshot(snapshot), m_genieBlur(genieBlur), m_private(privateContent) {
-            appendMesh(m_vertices, source, frame, target, output, progress);
-            m_bounds = poseBounds(source, frame, target, progress).intersection({0, 0, output.x, output.y});
+            m_snapshot(std::move(snapshot)), m_mipsReady(std::move(mipsReady)), m_genieBlur(genieBlur), m_private(privateContent) {
+            m_bounds = appendMesh(m_vertices, pose, source, frame, target, output).intersection({0, 0, output.x, output.y});
         }
 
         std::vector<UP<IPassElement>> draw(Render::CRenderContext& ctx) override {
@@ -146,6 +224,17 @@ namespace {
             compositeDamage.intersect(PHYS_BOUNDS);
             if (compositeDamage.empty())
                 return {};
+
+            if (m_mipsReady && !*m_mipsReady) {
+                if (const auto TEX = m_snapshot->getTexture(); TEX && TEX->m_type != Render::TEXTURE_EXTERNAL && TEX->m_texID != 0) {
+                    TEX->bind();
+                    glGenerateMipmap(GL_TEXTURE_2D);
+                    TEX->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+                    TEX->minFilter = GL_LINEAR_MIPMAP_LINEAR;
+                    TEX->unbind();
+                }
+                *m_mipsReady = true;
+            }
 
             GL->renderTextureMesh(ctx, m_snapshot->getTexture(), BOX, m_vertices, {.damage = &compositeDamage, .allowDim = false, .genieBlur = m_genieBlur});
             return {};
@@ -169,6 +258,7 @@ namespace {
 
       private:
         SP<Render::IFramebuffer>                                        m_snapshot;
+        SP<bool>                                                        m_mipsReady;
         CBox                                                            m_bounds;
         std::vector<SMeshRenderVertex>                                  m_vertices;
         Render::GL::CHyprOpenGLImpl::STextureRenderData::SGenieBlurData m_genieBlur;
@@ -243,9 +333,12 @@ void CGenie::paint(Render::CRenderContext& ctx) const {
     const auto MONITOR = monitor();
     if (!MONITOR)
         return;
-    const auto                                                      W       = m_window.lock();
-    const float                                                     CURRENT = m_progress->value();
+    const float CURRENT = m_progress->value();
+    const auto  curPose = computePose(m_source, m_frame, m_target, CURRENT);
+    if (!curPose.visible())
+        return;
 
+    const auto                                                      W = m_window.lock();
     Render::GL::CHyprOpenGLImpl::STextureRenderData::SGenieBlurData genieBlur;
     if (m_config && Style::minimizeExposure() > 0 && MONITOR->m_size.x > 0.0 && MONITOR->m_size.y > 0.0) {
         const auto  CURVE   = Animation::mgr()->getBezier(m_progress->getBezierName());
@@ -259,30 +352,34 @@ void CGenie::paint(Render::CRenderContext& ctx) const {
             return std::clamp(VALUE, LO, HI);
         };
         const float  EARLIEST = sampleAt(PHASE - SHUTTER);
-        const double TRAIL_PX = maxCornerTravelPx(m_source, m_frame, m_target, CURRENT, EARLIEST, MONITOR->m_scale);
+        const auto   earPose  = computePose(m_source, m_frame, m_target, EARLIEST);
+        const double TRAIL_PX = maxCornerTravelPx(curPose, earPose, m_source, m_frame, m_target, MONITOR->m_scale);
         if (TRAIL_PX >= 2.0) {
-            const Vector2D OUT    = MONITOR->m_size;
-            const auto     topCur = deformPoint(m_source, m_frame, m_target, CURRENT, 0.5, 0.0);
-            const auto     botCur = deformPoint(m_source, m_frame, m_target, CURRENT, 0.5, 1.0);
-            const auto     topEar = deformPoint(m_source, m_frame, m_target, EARLIEST, 0.5, 0.0);
-            const auto     botEar = deformPoint(m_source, m_frame, m_target, EARLIEST, 0.5, 1.0);
+            const Vector2D OUT  = MONITOR->m_size;
+            const double   maxY = 56.0 / OUT.y;
+            const double   maxX = 40.0 / OUT.x;
+            const double   velY = std::clamp((curPose.yShift - earPose.yShift) / OUT.y, -maxY, maxY);
 
-            const double   curH   = std::max(1.0, std::abs(botCur.y - topCur.y));
-            const double   scaleY = m_source.h / curH;
-            const double   maxY   = 22.0 / OUT.y;
-            const double   maxX   = 16.0 / OUT.x;
-            const double   velTop = std::clamp((topCur.y - topEar.y) * scaleY / OUT.y, -maxY, maxY);
-            const double   velBot = std::clamp((botCur.y - botEar.y) * scaleY / OUT.y, -maxY, maxY);
-            const double   velX   = std::clamp((botCur.x - botEar.x) / OUT.x, -maxX, maxX);
+            const double   sampleY   = std::lerp(curPose.visY0, curPose.visY1, curPose.downward ? 0.85 : 0.15);
+            const auto     rowCur    = rowEdges(curPose, m_frame, m_target, sampleY);
+            const auto     rowEar    = rowEdges(earPose, m_frame, m_target, sampleY);
+            const double   midCur    = 0.5 * (rowCur.left + rowCur.right);
+            const double   midEar    = 0.5 * (rowEar.left + rowEar.right);
+            const double   halfCur   = std::max(8.0, 0.5 * (rowCur.right - rowCur.left));
+            const double   halfEar   = std::max(8.0, 0.5 * (rowEar.right - rowEar.left));
+            const double   xScale    = std::clamp(m_frame.w / (2.0 * halfCur), 1.0, 3.0);
+            const double   velX      = std::clamp((midCur - midEar) * xScale / OUT.x, -maxX, maxX);
+            const double   velXPinch = std::clamp((halfCur - halfEar) * xScale / OUT.x, -maxX, maxX);
 
-            genieBlur.enabled = true;
-            genieBlur.uvRect  = {m_source.x / OUT.x, m_source.y / OUT.y, m_source.w / OUT.x, m_source.h / OUT.y};
-            genieBlur.velY    = {velTop, velBot};
-            genieBlur.velX    = sc<float>(velX);
+            genieBlur.enabled   = true;
+            genieBlur.uvRect    = {m_source.x / OUT.x, m_source.y / OUT.y, m_source.w / OUT.x, m_source.h / OUT.y};
+            genieBlur.velY      = sc<float>(velY);
+            genieBlur.velX      = sc<float>(velX);
+            genieBlur.velXPinch = sc<float>(velXPinch);
         }
     }
     Render::IHyprRenderer::addPassElement(ctx,
-                                          makeUnique<CGeniePass>(m_snapshot, m_source, m_frame, m_target, MONITOR->m_size, CURRENT, genieBlur,
+                                          makeUnique<CGeniePass>(m_snapshot, m_mipsReady, curPose, m_source, m_frame, m_target, MONITOR->m_size, genieBlur,
                                                                  m_private || (W && W->m_ruleApplicator->noScreenShare().valueOrDefault())));
 }
 
@@ -290,8 +387,8 @@ CBox CGenie::currentBounds() const {
     const auto MONITOR = monitor();
     if (!MONITOR || !m_progress)
         return {};
-    const float CURRENT = m_progress->value();
-    return poseBounds(m_source, m_frame, m_target, CURRENT).intersection({0, 0, MONITOR->m_size.x, MONITOR->m_size.y});
+    const auto pose = computePose(m_source, m_frame, m_target, m_progress->value());
+    return poseBounds(pose, m_source, m_frame, m_target).intersection({0, 0, MONITOR->m_size.x, MONITOR->m_size.y});
 }
 
 bool CGenie::finished() const {

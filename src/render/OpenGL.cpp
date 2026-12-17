@@ -1807,7 +1807,7 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
     } else if (shaderFeatures & SH_FEAT_GENIE_BLUR) {
         shader->setUniformFloat4(SHADER_GENIE_UV_RECT, sc<float>(data.genieBlur.uvRect.x), sc<float>(data.genieBlur.uvRect.y),
                                  sc<float>(data.genieBlur.uvRect.x + data.genieBlur.uvRect.w), sc<float>(data.genieBlur.uvRect.y + data.genieBlur.uvRect.h));
-        shader->setUniformFloat4(SHADER_GENIE_VEL, sc<float>(data.genieBlur.velY.x), sc<float>(data.genieBlur.velY.y), data.genieBlur.velX, 0.F);
+        shader->setUniformFloat3(SHADER_GENIE_VEL, data.genieBlur.velY, data.genieBlur.velX, data.genieBlur.velXPinch);
     }
 
     if (data.allowDim && ctx.m_data.currentWindow) {

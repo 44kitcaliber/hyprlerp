@@ -4058,8 +4058,11 @@ static DRMFormat snapshotFormat(PHLMONITOR monitor) {
 SP<IFramebuffer> IHyprRenderer::acquireSnapshotFB(PHLMONITOR pMonitor, const Vector2D& size, DRMFormat fmt, const char* name, bool usePool) {
     if (usePool) {
         for (auto& pooled : m_snapshotFBPool) {
-            if (pooled && pooled.strongRef() == 1 && pooled->isAllocated() && pooled->m_size == size && pooled->m_drmFormat == fmt)
+            if (pooled && pooled.strongRef() == 1 && pooled->isAllocated() && pooled->m_size == size && pooled->m_drmFormat == fmt) {
+                if (const auto tex = pooled->getTexture())
+                    tex->minFilter = GL_LINEAR;
                 return pooled;
+            }
         }
     }
     auto fb = createFB(name);

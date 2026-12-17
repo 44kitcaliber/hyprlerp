@@ -203,10 +203,11 @@ namespace Render::GL {
             SMotionBlurData        motionBlur;
 
             struct SGenieBlurData {
-                bool     enabled = false;
-                CBox     uvRect;
-                Vector2D velY;
-                float    velX = 0.F;
+                bool  enabled   = false;
+                CBox  uvRect;
+                float velY      = 0.F;
+                float velX      = 0.F;
+                float velXPinch = 0.F;
             } genieBlur;
 
             bool                        liquidDirect         = false;

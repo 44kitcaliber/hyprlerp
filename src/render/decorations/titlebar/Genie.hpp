@@ -37,6 +37,7 @@ namespace TitleBarDecor {
         PHLWORKSPACEREF          m_workspace;
         CBox                     m_source, m_frame, m_target, m_windowBox, m_lastDamaged;
         SP<Render::IFramebuffer> m_snapshot;
+        SP<bool>                 m_mipsReady = makeShared<bool>(false);
         SP<Style::Config>        m_config;
         PHLANIMVAR<float>        m_progress;
         float                    m_from    = 0.F;

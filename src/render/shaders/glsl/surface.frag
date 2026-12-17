@@ -65,7 +65,7 @@ uniform int   motionSamples;
 
 #if USE_GENIE_BLUR
 uniform vec4 genieUVRect;
-uniform vec4 genieVel;
+uniform vec3 genieVel;
 #endif
 
 #if USE_CM
@@ -109,21 +109,29 @@ void main() {
         clamp(motionBlurSample(blurAlphaMatte, motionPrevBox, motionCurrBox, motionSourceBox, motionSourceTexOrigin, motionSourceTexSize, motionSamples, true).r, 0.0, 1.0);
 #endif
 #elif USE_GENIE_BLUR
-    float genieVNorm = clamp((v_texcoord.y - genieUVRect.y) / max(genieUVRect.w - genieUVRect.y, 1e-5), 0.0, 1.0);
-    vec2  genieV     = vec2(genieVel.z * genieVNorm, mix(genieVel.x, genieVel.y, genieVNorm));
-    float genieIgn   = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
-    vec4  genieAcc   = vec4(0.0);
-    for (int i = 0; i < 5; ++i) {
-        float t   = (float(i) + 0.5 + genieIgn) * 0.2 - 0.5;
+    vec2  genieUVNorm = clamp((v_texcoord - genieUVRect.xy) / max(genieUVRect.zw - genieUVRect.xy, vec2(1e-5)), 0.0, 1.0);
+    float genieXSide  = genieUVNorm.x * 2.0 - 1.0;
+    vec2  genieV      = vec2((genieVel.y + genieVel.z * genieXSide) * genieUVNorm.y, genieVel.x);
+#if !USE_EXTERNAL
+    float genieBias   = clamp(log2(max(1.0, length(genieV * vec2(textureSize(tex, 0))) * (0.65 / 15.0))), 0.0, 1.6);
+#endif
+    vec4  genieAcc    = vec4(0.0);
+    for (int i = 0; i < 15; ++i) {
+        float t   = (float(i) + 0.5) * (1.0 / 15.0) - 0.5;
+        float w   = 1.0 - abs(t) * 1.5;
         vec2  uv  = v_texcoord - genieV * t;
         vec2  inB = step(genieUVRect.xy, uv) * step(uv, genieUVRect.zw);
+#if USE_EXTERNAL
         vec4  s   = texture(tex, clamp(uv, genieUVRect.xy, genieUVRect.zw));
+#else
+        vec4  s   = texture(tex, clamp(uv, genieUVRect.xy, genieUVRect.zw), genieBias);
+#endif
 #if !USE_RGBA
         s.a = 1.0;
 #endif
-        genieAcc += s * (inB.x * inB.y);
+        genieAcc += s * (w * inB.x * inB.y);
     }
-    vec4 pixColor = genieAcc * 0.2;
+    vec4 pixColor = genieAcc * (1.0 / 9.4);
 #else
 #if USE_RGBA
     vec4 pixColor = sampleSurface(tex, v_texcoord);
