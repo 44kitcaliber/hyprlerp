@@ -18,6 +18,7 @@
 
 namespace Render {
     class CRenderContext;
+    class IFramebuffer;
     class ITexture;
 }
 
@@ -77,11 +78,14 @@ class CMissionControl {
     };
 
     struct SSpaceThumb {
-        PHLWORKSPACEREF       workspace;
-        uint32_t              id = 0;
-        std::string           label;
-        Hyprutils::Math::CBox box; // logical monitor-local
-        bool                  active = false;
+        PHLWORKSPACEREF          workspace;
+        uint32_t                 id = 0;
+        std::string              label;
+        Hyprutils::Math::CBox    box; // logical monitor-local
+        bool                     active = false;
+        SP<Render::IFramebuffer> cacheFB;
+        uint64_t                 cacheSig   = 0;
+        bool                     cacheValid = false;
     };
 
     struct STextKey {

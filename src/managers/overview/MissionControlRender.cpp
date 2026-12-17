@@ -14,8 +14,11 @@
 #include "../../output/Monitor.hpp"
 #include "../../protocols/LayerShell.hpp"
 #include "../../render/Context.hpp"
+#include "../../render/OpenGL.hpp"
 #include "../../render/Renderer.hpp"
 #include "../../render/Texture.hpp"
+#include "../../render/gl/GLFramebuffer.hpp"
+#include <drm_fourcc.h>
 #include "../../render/decorations/DecorationPositioner.hpp"
 #include "../../render/decorations/IHyprWindowDecoration.hpp"
 #include "../../render/pass/BorderPassElement.hpp"
@@ -487,7 +490,7 @@ void CMissionControl::renderWindowCard(Render::CRenderContext& ctx, const PHLMON
 }
 
 void CMissionControl::renderSpaceThumb(Render::CRenderContext& ctx, const PHLMONITOR& monitor, size_t idx, const SP<Render::ITexture>& wallTex, double p, double shelfOffsetY) {
-    const auto& sp       = m_spaces[idx];
+    auto&       sp       = m_spaces[idx];
     const float scale    = monitor->m_scale;
     const bool  hovered  = (m_hoveredSpace == static_cast<int>(idx));
     const bool  dropOver = (m_dragging && hovered);
@@ -502,68 +505,231 @@ void CMissionControl::renderSpaceThumb(Render::CRenderContext& ctx, const PHLMON
     const CBox tbPx   = tbLogical.copy().scale(scale).round();
     const int  roundR = std::max(2, static_cast<int>(std::lround(5.0 * scale)));
 
-    pushRoundedBackdrop(ctx, wallTex, tbPx, roundR, static_cast<float>(p), CHyprColor(0.14, 0.17, 0.23, 0.92));
+    const auto ws           = sp.workspace.lock();
+    const bool allowPrivate = ctx.shouldRenderContent(true);
 
-    // Render miniature live windows inside this Space thumbnail (including multi-subsurface apps like Firefox).
-    if (const auto ws = sp.workspace.lock()) {
+    // Always collect redaction rects in monitor-local coordinates for screenshare masking.
+    if (ws) {
         const double scaleX = tbPx.w / std::max(1.0, monitor->m_size.x);
         const double scaleY = tbPx.h / std::max(1.0, monitor->m_size.y);
-
         for (const auto& w : Desktop::windowState()->windows()) {
             if (!w || !w->mapped() || w->isHidden() || w->isMinimized() || w->m_workspace != ws)
                 continue;
-            if (!w->wlSurface() || !w->wlSurface()->resource())
+            if (!(w->m_ruleApplicator && w->m_ruleApplicator->noScreenShare().valueOrDefault()))
                 continue;
-
             const auto wPos  = w->positionAnimation()->value() - monitor->m_position;
             const auto wSize = w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
             if (wSize.x < 10.0 || wSize.y < 10.0)
                 continue;
-
-            const CBox winClip{
-                std::round(tbPx.x + wPos.x * scaleX),
-                std::round(tbPx.y + wPos.y * scaleY),
-                std::max(6.0, std::round(wSize.x * scaleX)),
-                std::max(5.0, std::round(wSize.y * scaleY)),
-            };
+            const CBox winClip{std::round(tbPx.x + wPos.x * scaleX), std::round(tbPx.y + wPos.y * scaleY), std::max(6.0, std::round(wSize.x * scaleX)),
+                               std::max(5.0, std::round(wSize.y * scaleY))};
             const CBox clampedClip = winClip.intersection(tbPx);
-            if (clampedClip.empty())
-                continue;
+            if (!clampedClip.empty())
+                m_renderedRedactions.push_back({.boxPx = clampedClip, .rounded = false});
+        }
+    }
 
-            const bool noScreenShare = w->m_ruleApplicator && w->m_ruleApplicator->noScreenShare().valueOrDefault();
-            if (noScreenShare) {
-                m_renderedRedactions.push_back({
-                    .boxPx   = clampedClip,
-                    .rounded = false,
-                });
-                if (!ctx.shouldRenderContent(true))
+    const auto GL       = g_pHyprRenderer->glBackend();
+    const int  baseW    = std::max(1, static_cast<int>(std::lround(sp.box.w * scale)));
+    const int  baseH    = std::max(1, static_cast<int>(std::lround(sp.box.h * scale)));
+    bool       useCache = false;
+
+    if (GL && !ctx.readOnlyEffects()) {
+        auto     mixHash = [](uint64_t& h, uint64_t v) { h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2); };
+        uint64_t sig     = 0x517cc1b727220a95ULL;
+        mixHash(sig, wallTex ? wallTex->m_texID : 0ULL);
+        mixHash(sig, wallTex ? wallTex->m_generation : 0ULL);
+        mixHash(sig, allowPrivate ? 1ULL : 0ULL);
+        if (ws) {
+            for (const auto& w : Desktop::windowState()->windows()) {
+                if (!w || !w->mapped() || w->isHidden() || w->isMinimized() || w->m_workspace != ws)
                     continue;
+                if (!w->wlSurface() || !w->wlSurface()->resource())
+                    continue;
+                const bool noScreenShare = w->m_ruleApplicator && w->m_ruleApplicator->noScreenShare().valueOrDefault();
+                if (noScreenShare && !allowPrivate)
+                    continue;
+                const auto wPos  = w->positionAnimation()->value() - monitor->m_position;
+                const auto wSize = w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+                mixHash(sig, reinterpret_cast<uintptr_t>(w.get()));
+                mixHash(sig, static_cast<uint64_t>(std::lround(wPos.x)));
+                mixHash(sig, static_cast<uint64_t>(std::lround(wPos.y)));
+                mixHash(sig, static_cast<uint64_t>(std::lround(wSize.x)));
+                mixHash(sig, static_cast<uint64_t>(std::lround(wSize.y)));
+                w->wlSurface()->resource()->breadthfirst(
+                    [&](SP<CWLSurfaceResource> s, const Vector2D&, void*) {
+                        if (!s || !s->m_current.texture)
+                            return;
+                        mixHash(sig, s->commitSerial());
+                        mixHash(sig, s->m_current.texture->m_texID);
+                        mixHash(sig, s->m_current.texture->m_generation);
+                    },
+                    nullptr);
             }
+        }
 
-            const auto geom    = w->backend().geometry().box;
-            const auto mainRes = w->wlSurface()->resource();
+        const Vector2D targetSize{static_cast<double>(baseW), static_cast<double>(baseH)};
+        if (!sp.cacheFB || !sp.cacheValid || sp.cacheSig != sig || sp.cacheFB->m_size != targetSize) {
+            if (!sp.cacheFB)
+                sp.cacheFB = makeShared<Render::GL::CGLFramebuffer>();
+            if (!sp.cacheFB->isAllocated() || sp.cacheFB->m_size != targetSize)
+                sp.cacheFB->alloc(baseW, baseH, DRM_FORMAT_ABGR8888);
 
-            mainRes->breadthfirst(
-                [&](SP<CWLSurfaceResource> s, const Vector2D& offset, void*) {
-                    if (!s || !s->m_current.texture || !s->m_current.texture->ok())
-                        return;
-                    if (s->m_current.size.x < 1 || s->m_current.size.y < 1)
-                        return;
+            if (sp.cacheFB->isAllocated()) {
+                const auto prevFbSize   = ctx.m_data.fbSize;
+                const auto prevDamage   = ctx.m_data.damage;
+                const auto prevClip     = ctx.m_data.clipBox;
+                const auto prevTransDmg = ctx.m_data.transformDamage;
+                const auto prevProjType = ctx.m_data.projectionType;
+                const auto prevModif    = ctx.m_data.renderModif;
+                const bool prevBlend    = GL->blendEnabled();
+                {
+                    auto guard                 = g_pHyprRenderer->bindTempFB(ctx, sp.cacheFB);
+                    ctx.m_data.fbSize          = targetSize;
+                    ctx.m_data.projectionType  = Render::RPT_FB;
+                    ctx.m_data.transformDamage = false;
+                    ctx.m_data.clipBox         = {};
+                    ctx.m_data.renderModif     = {};
+                    ctx.m_data.damage          = CRegion{0, 0, baseW, baseH};
+                    GL->setViewport(0, 0, baseW, baseH);
+                    GL->disableScissor();
 
-                    const bool                   isMain = (s == mainRes);
-                    const Vector2D               sPos   = isMain ? wPos : (wPos + offset - geom.pos());
-                    const Vector2D               sSize  = isMain ? wSize : s->m_current.size;
+                    const CBox fullThumb{0.0, 0.0, static_cast<double>(baseW), static_cast<double>(baseH)};
+                    GL->blend(false);
+                    if (wallTex)
+                        GL->renderTexture(ctx, wallTex, fullThumb, {.damage = &ctx.m_data.damage, .a = 1.0F});
+                    else
+                        GL->renderRect(ctx, fullThumb, CHyprColor(0.14, 0.17, 0.23, 0.92), {.damage = &ctx.m_data.damage});
 
-                    CTexPassElement::SRenderData mtd;
-                    mtd.tex     = s->m_current.texture;
-                    mtd.box     = {std::round(tbPx.x + sPos.x * scaleX), std::round(tbPx.y + sPos.y * scaleY), std::max(2.0, std::round(sSize.x * scaleX)),
-                                   std::max(2.0, std::round(sSize.y * scaleY))};
-                    mtd.clipBox = clampedClip;
-                    mtd.a       = static_cast<float>(p);
-                    mtd.round   = std::max(1, static_cast<int>(std::lround(2.0 * scale)));
-                    g_pHyprRenderer->addPassElement(ctx, makeUnique<CTexPassElement>(std::move(mtd)));
-                },
-                nullptr);
+                    GL->blend(true);
+                    if (ws) {
+                        const double scaleX = fullThumb.w / std::max(1.0, monitor->m_size.x);
+                        const double scaleY = fullThumb.h / std::max(1.0, monitor->m_size.y);
+                        for (const auto& w : Desktop::windowState()->windows()) {
+                            if (!w || !w->mapped() || w->isHidden() || w->isMinimized() || w->m_workspace != ws)
+                                continue;
+                            if (!w->wlSurface() || !w->wlSurface()->resource())
+                                continue;
+                            const bool noScreenShare = w->m_ruleApplicator && w->m_ruleApplicator->noScreenShare().valueOrDefault();
+                            if (noScreenShare && !allowPrivate)
+                                continue;
+
+                            const auto wPos  = w->positionAnimation()->value() - monitor->m_position;
+                            const auto wSize = w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+                            if (wSize.x < 10.0 || wSize.y < 10.0)
+                                continue;
+
+                            const CBox winClip{std::round(wPos.x * scaleX), std::round(wPos.y * scaleY), std::max(6.0, std::round(wSize.x * scaleX)),
+                                               std::max(5.0, std::round(wSize.y * scaleY))};
+                            const CBox clampedClip = winClip.intersection(fullThumb);
+                            if (clampedClip.empty())
+                                continue;
+
+                            ctx.m_data.clipBox = clampedClip;
+                            const auto geom    = w->backend().geometry().box;
+                            const auto mainRes = w->wlSurface()->resource();
+                            mainRes->breadthfirst(
+                                [&](SP<CWLSurfaceResource> s, const Vector2D& offset, void*) {
+                                    if (!s || !s->m_current.texture || !s->m_current.texture->ok())
+                                        return;
+                                    if (s->m_current.size.x < 1 || s->m_current.size.y < 1)
+                                        return;
+
+                                    const bool     isMain = (s == mainRes);
+                                    const Vector2D sPos   = isMain ? wPos : (wPos + offset - geom.pos());
+                                    const Vector2D sSize  = isMain ? wSize : s->m_current.size;
+                                    const CBox     sBox{std::round(sPos.x * scaleX), std::round(sPos.y * scaleY), std::max(2.0, std::round(sSize.x * scaleX)),
+                                                        std::max(2.0, std::round(sSize.y * scaleY))};
+                                    GL->renderTexture(ctx, s->m_current.texture, sBox,
+                                                      {.damage = &ctx.m_data.damage, .a = 1.0F, .round = std::max(1, static_cast<int>(std::lround(2.0 * scale)))});
+                                },
+                                nullptr);
+                        }
+                    }
+                    GL->disableScissor();
+                }
+                ctx.m_data.fbSize          = prevFbSize;
+                ctx.m_data.damage          = prevDamage;
+                ctx.m_data.clipBox         = prevClip;
+                ctx.m_data.transformDamage = prevTransDmg;
+                ctx.m_data.projectionType  = prevProjType;
+                ctx.m_data.renderModif     = prevModif;
+                GL->blend(prevBlend);
+
+                sp.cacheSig   = sig;
+                sp.cacheValid = true;
+            }
+        }
+
+        if (sp.cacheFB && sp.cacheFB->isAllocated() && sp.cacheFB->getTexture() && sp.cacheFB->getTexture()->ok()) {
+            CTexPassElement::SRenderData ctd;
+            ctd.tex   = sp.cacheFB->getTexture();
+            ctd.box   = tbPx;
+            ctd.a     = static_cast<float>(p);
+            ctd.round = roundR;
+            g_pHyprRenderer->addPassElement(ctx, makeUnique<CTexPassElement>(std::move(ctd)));
+            useCache = true;
+        }
+    }
+
+    if (!useCache) {
+        pushRoundedBackdrop(ctx, wallTex, tbPx, roundR, static_cast<float>(p), CHyprColor(0.14, 0.17, 0.23, 0.92));
+
+        // Render miniature live windows inside this Space thumbnail (including multi-subsurface apps like Firefox).
+        if (ws) {
+            const double scaleX = tbPx.w / std::max(1.0, monitor->m_size.x);
+            const double scaleY = tbPx.h / std::max(1.0, monitor->m_size.y);
+
+            for (const auto& w : Desktop::windowState()->windows()) {
+                if (!w || !w->mapped() || w->isHidden() || w->isMinimized() || w->m_workspace != ws)
+                    continue;
+                if (!w->wlSurface() || !w->wlSurface()->resource())
+                    continue;
+
+                const auto wPos  = w->positionAnimation()->value() - monitor->m_position;
+                const auto wSize = w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+                if (wSize.x < 10.0 || wSize.y < 10.0)
+                    continue;
+
+                const CBox winClip{
+                    std::round(tbPx.x + wPos.x * scaleX),
+                    std::round(tbPx.y + wPos.y * scaleY),
+                    std::max(6.0, std::round(wSize.x * scaleX)),
+                    std::max(5.0, std::round(wSize.y * scaleY)),
+                };
+                const CBox clampedClip = winClip.intersection(tbPx);
+                if (clampedClip.empty())
+                    continue;
+
+                const bool noScreenShare = w->m_ruleApplicator && w->m_ruleApplicator->noScreenShare().valueOrDefault();
+                if (noScreenShare && !allowPrivate)
+                    continue;
+
+                const auto geom    = w->backend().geometry().box;
+                const auto mainRes = w->wlSurface()->resource();
+
+                mainRes->breadthfirst(
+                    [&](SP<CWLSurfaceResource> s, const Vector2D& offset, void*) {
+                        if (!s || !s->m_current.texture || !s->m_current.texture->ok())
+                            return;
+                        if (s->m_current.size.x < 1 || s->m_current.size.y < 1)
+                            return;
+
+                        const bool                   isMain = (s == mainRes);
+                        const Vector2D               sPos   = isMain ? wPos : (wPos + offset - geom.pos());
+                        const Vector2D               sSize  = isMain ? wSize : s->m_current.size;
+
+                        CTexPassElement::SRenderData mtd;
+                        mtd.tex     = s->m_current.texture;
+                        mtd.box     = {std::round(tbPx.x + sPos.x * scaleX), std::round(tbPx.y + sPos.y * scaleY), std::max(2.0, std::round(sSize.x * scaleX)),
+                                       std::max(2.0, std::round(sSize.y * scaleY))};
+                        mtd.clipBox = clampedClip;
+                        mtd.a       = static_cast<float>(p);
+                        mtd.round   = std::max(1, static_cast<int>(std::lround(2.0 * scale)));
+                        g_pHyprRenderer->addPassElement(ctx, makeUnique<CTexPassElement>(std::move(mtd)));
+                    },
+                    nullptr);
+            }
         }
     }
 
