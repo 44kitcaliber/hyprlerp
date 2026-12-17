@@ -754,8 +754,14 @@ void CLiquidBlurMaterial::prepare(CRenderContext& ctx, const SBlurMaterialContex
     const float                effBezel       = std::max(cfg.bezelWidth * sizeScale * scales.monitor, 1.0F);
     const float                maxDistance    = liquidMaxDistance(effBezel);
 
+    float                      sdfStep = cfg.sdfStep;
+    if (sdfStep < 1.0F && ctx.m_data.pMonitor && ctx.m_data.pMonitor->m_scale >= 1.75F) {
+        const auto autoGeom = computeLiquidSdfGeometry(context.blurContext.liquidBox, 0.0F);
+        sdfStep             = std::max(autoGeom.texelPx, std::floor(sc<float>(ctx.m_data.pMonitor->m_scale)));
+    }
+
     buildLiquidSdfMask(m_impl, *context.blurContext.liquidMaskCache, context.blurContext.liquidSurfaceTex, context.blurContext.liquidBox, maxDistance, alphaThreshold,
-                       coverageAlpha, context.blurContext.liquidCommitRev, liquidKey, cfg.sdfStep, context.blurContext.liquidSurfaceBox);
+                       coverageAlpha, context.blurContext.liquidCommitRev, liquidKey, sdfStep, context.blurContext.liquidSurfaceBox);
 }
 
 void CLiquidBlurMaterial::bindFinish(CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context) const {

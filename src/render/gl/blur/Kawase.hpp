@@ -39,7 +39,8 @@ namespace Render::GL {
         struct SMonitorBlurPyramid {
             PHLMONITORREF                     monitor;
             Vector2D                          monitorSize;
-            DRMFormat                         format = DRM_FORMAT_INVALID;
+            DRMFormat                         format    = DRM_FORMAT_INVALID;
+            int                               baseShift = 0;
             std::array<SP<CGLFramebuffer>, 9> levels;
             SP<CGLFramebuffer>                halfUp;
             SP<CGLFramebuffer>                halfFinish;

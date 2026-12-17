@@ -411,7 +411,7 @@ namespace Render {
                                         eFadeoutFilter filter = eFadeoutFilter::ALL);
         bool             bindOffMain(CRenderContext& ctx);
         void             bindBackOnMain(CRenderContext& ctx);
-        SP<IFramebuffer> acquireSnapshotFB(PHLMONITOR pMonitor, DRMFormat fmt, const char* name, bool usePool);
+        SP<IFramebuffer> acquireSnapshotFB(PHLMONITOR pMonitor, const Vector2D& size, DRMFormat fmt, const char* name, bool usePool);
     };
 
 }

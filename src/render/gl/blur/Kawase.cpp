@@ -35,6 +35,16 @@ namespace {
         fb->release();
         fb.reset();
     }
+
+    // Keep the pyramid base <= 1280px on the long edge (e.g. 960x540 on both 1080p and 4K),
+    // so 4K/5K HiDPI outputs avoid spending 4x fill-rate blurring redundant sub-pixels.
+    int pyramidBaseShift(int monW, int monH) {
+        int       shift   = 0;
+        const int maxSide = std::max(monW, monH);
+        while ((maxSide >> (shift + 1)) > 1280 && shift < 3)
+            ++shift;
+        return shift;
+    }
 }
 
 SKawaseCacheStats Render::GL::kawaseCacheStats() {
@@ -128,8 +138,11 @@ CDualKawaseBlurProvider::SMonitorBlurPyramid* CDualKawaseBlurProvider::acquirePy
         found = &m_pyramids.back();
     }
 
-    const Vector2D monSize = pMonitor->m_transformedSize;
-    if (found->monitorSize != monSize || found->format != format) {
+    const Vector2D monSize   = pMonitor->m_transformedSize;
+    const int      monW      = std::max(1, sc<int>(monSize.x));
+    const int      monH      = std::max(1, sc<int>(monSize.y));
+    const int      baseShift = pyramidBaseShift(monW, monH);
+    if (found->monitorSize != monSize || found->format != format || found->baseShift != baseShift) {
         for (auto& lvl : found->levels)
             lvl.reset();
         found->halfUp.reset();
@@ -138,10 +151,9 @@ CDualKawaseBlurProvider::SMonitorBlurPyramid* CDualKawaseBlurProvider::acquirePy
         found->paramsHash  = 0;
         found->monitorSize = monSize;
         found->format      = format;
+        found->baseShift   = baseShift;
     }
 
-    const int monW     = std::max(1, sc<int>(monSize.x));
-    const int monH     = std::max(1, sc<int>(monSize.y));
     const int clamped  = std::clamp<int>(sc<int>(maxLevel), 0, 8);
     auto      ensureFB = [&](SP<CGLFramebuffer>& fb, const std::string& name, int w, int h) -> bool {
         if (!fb)
@@ -156,16 +168,18 @@ CDualKawaseBlurProvider::SMonitorBlurPyramid* CDualKawaseBlurProvider::acquirePy
     };
 
     for (int i = 1; i <= clamped; ++i) {
-        const int lvlW = std::max(1, (monW + (1 << i) - 1) >> i);
-        const int lvlH = std::max(1, (monH + (1 << i) - 1) >> i);
+        const int shift = i + baseShift;
+        const int lvlW  = std::max(1, (monW + (1 << shift) - 1) >> shift);
+        const int lvlH  = std::max(1, (monH + (1 << shift) - 1) >> shift);
         if (!ensureFB(found->levels[i], "kawase-mip-" + std::to_string(i), lvlW, lvlH))
             return nullptr;
     }
     for (int i = clamped + 1; i < sc<int>(found->levels.size()); ++i)
         releaseBlurFB(found->levels[i]);
 
-    const int halfW = std::max(1, (monW + 1) >> 1);
-    const int halfH = std::max(1, (monH + 1) >> 1);
+    const int baseDiv = 1 << (1 + baseShift);
+    const int halfW   = std::max(1, (monW + baseDiv - 1) >> (1 + baseShift));
+    const int halfH   = std::max(1, (monH + baseDiv - 1) >> (1 + baseShift));
     if (needHalfUp) {
         if (!ensureFB(found->halfUp, "kawase-half-up", halfW, halfH))
             return nullptr;
@@ -195,20 +209,23 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     m_impl.blend(false);
     m_impl.setCapStatus(GL_STENCIL_TEST, false);
 
-    CBox        MONITORBOX = {0, 0, m_renderData.pMonitor->m_transformedSize.x, m_renderData.pMonitor->m_transformedSize.y};
-    const auto& glMatrix   = Render::renderer()->projectBoxToTarget(ctx, MONITORBOX);
+    CBox          MONITORBOX = {0, 0, m_renderData.pMonitor->m_transformedSize.x, m_renderData.pMonitor->m_transformedSize.y};
+    const auto&   glMatrix   = Render::renderer()->projectBoxToTarget(ctx, MONITORBOX);
 
-    static auto PBLURSIZE             = CConfigValue<Config::INTEGER>("decoration:blur:size");
-    static auto PBLURPASSES           = CConfigValue<Config::INTEGER>("decoration:blur:passes");
-    static auto PBLURVIBRANCY         = CConfigValue<Config::FLOAT>("decoration:blur:vibrancy");
-    static auto PBLURVIBRANCYDARKNESS = CConfigValue<Config::FLOAT>("decoration:blur:vibrancy_darkness");
-    static auto PBLURCONTRAST         = CConfigValue<Config::FLOAT>("decoration:blur:contrast");
-    static auto PBLURBRIGHTNESS       = CConfigValue<Config::FLOAT>("decoration:blur:brightness");
+    static auto   PBLURSIZE             = CConfigValue<Config::INTEGER>("decoration:blur:size");
+    static auto   PBLURPASSES           = CConfigValue<Config::INTEGER>("decoration:blur:passes");
+    static auto   PBLURVIBRANCY         = CConfigValue<Config::FLOAT>("decoration:blur:vibrancy");
+    static auto   PBLURVIBRANCYDARKNESS = CConfigValue<Config::FLOAT>("decoration:blur:vibrancy_darkness");
+    static auto   PBLURCONTRAST         = CConfigValue<Config::FLOAT>("decoration:blur:contrast");
+    static auto   PBLURBRIGHTNESS       = CConfigValue<Config::FLOAT>("decoration:blur:brightness");
 
-    const auto  BLUR_PASSES = std::clamp<int64_t>(m_material->blurPasses(ctx, *PBLURPASSES), 0, 8);
-    const float BLUR_RADIUS = m_material->blurSize(ctx, *PBLURSIZE, strength);
+    const int     BASE_SHIFT  = pyramidBaseShift(monW, monH);
+    const int64_t RAW_PASSES  = std::clamp<int64_t>(m_material->blurPasses(ctx, *PBLURPASSES), 0, 8);
+    const auto    BLUR_PASSES = RAW_PASSES > 0 ? std::max<int64_t>(1, RAW_PASSES - BASE_SHIFT) : 0;
+    const float   RAW_RADIUS  = m_material->blurSize(ctx, *PBLURSIZE, strength);
+    const float   BLUR_RADIUS = (RAW_PASSES > 0 && RAW_PASSES <= BASE_SHIFT) ? (RAW_RADIUS / sc<float>(1 << (BASE_SHIFT + 1 - RAW_PASSES))) : RAW_RADIUS;
 
-    CRegion     outputDamage{originalDamage};
+    CRegion       outputDamage{originalDamage};
     outputDamage.intersect(MONITORBOX);
 
     const SBlurMaterialContext materialContext{
@@ -283,6 +300,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     if (canUseCache) {
         uint64_t paramsHash = BH::SEED;
         BH::mix(paramsHash, sc<uint64_t>(BLUR_PASSES));
+        BH::mix(paramsHash, sc<uint64_t>(BASE_SHIFT));
         BH::mixFloat(paramsHash, BLUR_RADIUS);
         BH::mix(paramsHash, (skipPrepare ? 1ULL : 0ULL) | (RAW_BACKDROP ? 2ULL : 0ULL) | (skipCM ? 4ULL : 0ULL));
         if (!RAW_BACKDROP) {
@@ -402,7 +420,10 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
                 shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, levelProj.getMatrix());
                 shader->setUniformFloat(SHADER_RADIUS, BLUR_RADIUS * radiusScale);
                 if (frag == SH_FRAG_BLUR1) {
-                    shader->setUniformFloat2(SHADER_HALFPIXEL, 1.0f / srcW, 1.0f / srcH);
+                    if (srcW > sc<float>(dstW) * 2.5F)
+                        shader->setUniformFloat2(SHADER_HALFPIXEL, 0.5f / sc<float>(dstW), 0.5f / sc<float>(dstH));
+                    else
+                        shader->setUniformFloat2(SHADER_HALFPIXEL, 1.0f / srcW, 1.0f / srcH);
                     shader->setUniformInt(SHADER_PASSES, sc<int>(BLUR_PASSES));
                     shader->setUniformFloat(SHADER_VIBRANCY, RAW_BACKDROP ? 0.0F : *PBLURVIBRANCY);
                     shader->setUniformFloat(SHADER_VIBRANCY_DARKNESS, RAW_BACKDROP ? 0.0F : *PBLURVIBRANCYDARKNESS);
