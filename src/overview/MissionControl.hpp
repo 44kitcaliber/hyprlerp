@@ -170,14 +170,29 @@ class CMissionControl {
     bool                     m_hoveredAdd   = false;
 
     // Drag-window-to-Space state
-    bool                                                             m_pointerDown = false;
-    bool                                                             m_dragging    = false;
-    int                                                              m_dragCard    = -1;
-    Hyprutils::Math::Vector2D                                        m_dragStartPos;
-    Hyprutils::Math::Vector2D                                        m_cursorLocal;
-    std::string                                                      m_lastCursorShape;
+    bool                      m_pointerDown = false;
+    bool                      m_dragging    = false;
+    int                       m_dragCard    = -1;
+    Hyprutils::Math::Vector2D m_dragStartPos;
+    Hyprutils::Math::Vector2D m_cursorLocal;
+    std::string               m_lastCursorShape;
+
+    struct SSpaceThumbCache {
+        SP<Render::IFramebuffer> fb;
+        uint64_t                 sig   = 0;
+        bool                     valid = false;
+    };
+
+    struct SShelfBlurCache {
+        SP<Render::IFramebuffer> fb;
+        PHLMONITORREF            monitor;
+        uint64_t                 sig   = 0;
+        bool                     valid = false;
+    };
 
     std::unordered_map<STextKey, SP<Render::ITexture>, STextKeyHash> m_textCache;
+    std::unordered_map<uint32_t, SSpaceThumbCache>                   m_spaceFBCache;
+    SShelfBlurCache                                                  m_shelfBlurCache;
 
     PHLMONITORREF                                                    m_renderedMonitor;
     std::vector<SRedactionRect>                                      m_renderedRedactions;

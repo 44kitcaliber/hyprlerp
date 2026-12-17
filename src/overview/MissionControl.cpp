@@ -349,9 +349,18 @@ void CMissionControl::toggle(eMode mode) {
 
 void CMissionControl::cleanupAfterClose() {
     clearListeners();
+    // Retain m_textCache, m_spaceFBCache, and m_shelfBlurCache across opens so
+    // re-entering Mission Control skips FBO allocations, Pango/Cairo text rasterization,
+    // and frosted-shelf re-blurs on Frame 1.
+    for (const auto& sp : m_spaces) {
+        if (sp.cacheFB && sp.cacheFB->isAllocated()) {
+            if (m_spaceFBCache.size() >= 16 && !m_spaceFBCache.contains(sp.id))
+                m_spaceFBCache.clear();
+            m_spaceFBCache[sp.id] = {.fb = sp.cacheFB, .sig = sp.cacheSig, .valid = sp.cacheValid};
+        }
+    }
     m_cards.clear();
     m_spaces.clear();
-    m_textCache.clear();
     m_mode      = eMode::NONE;
     m_scrubbing = false;
     m_monitor.reset();
@@ -495,8 +504,12 @@ void CMissionControl::installListeners() {
 
     m_listeners.removeMonitor = Event::bus()->m_events.monitor.removed.listen([this](PHLMONITOR mon) {
         clearRenderedFrame(mon);
-        if (mon && mon == m_monitor.lock())
+        if (mon && m_shelfBlurCache.monitor.lock() == mon)
+            m_shelfBlurCache = {};
+        if (mon && mon == m_monitor.lock()) {
+            m_spaceFBCache.clear();
             close(false);
+        }
     });
 }
 

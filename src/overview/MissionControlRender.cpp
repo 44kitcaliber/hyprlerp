@@ -1,6 +1,7 @@
 #include "MissionControl.hpp"
 #include "MissionControlLayout.hpp"
 
+#include "../config/ConfigValue.hpp"
 #include "../config/shared/complex/ComplexDataTypes.hpp"
 #include "../desktop/rule/windowRule/WindowRuleApplicator.hpp"
 #include "../desktop/state/FocusState.hpp"
@@ -22,7 +23,6 @@
 #include "../render/decorations/DecorationPositioner.hpp"
 #include "../render/decorations/IHyprWindowDecoration.hpp"
 #include "../render/pass/BorderPassElement.hpp"
-#include "../render/pass/PreBlurElement.hpp"
 #include "../render/pass/RectPassElement.hpp"
 #include "../render/pass/RendererHintsPassElement.hpp"
 #include "../render/pass/TexPassElement.hpp"
@@ -130,6 +130,101 @@ namespace {
         td.a = alpha;
         Render::renderer()->addPassElement(ctx, makeUnique<CTexPassElement>(std::move(td)));
     }
+
+    // Bakes ONLY the top shelf strip (e.g. 3840x204 -> 1280x68 = 340 KB) from mainFB
+    // right after wallpaper + bottom layers render, avoiding full-4K CPreBlurElement (33 MB).
+    class CShelfPreBlurPass : public IPassElement {
+      public:
+        CShelfPreBlurPass(SP<Render::IFramebuffer> dstFB, int shelfHPx, uint64_t sig, uint64_t* outSig, bool* outValid) :
+            m_dstFB(std::move(dstFB)), m_shelfHPx(shelfHPx), m_sig(sig), m_outSig(outSig), m_outValid(outValid) {}
+
+        std::vector<UP<IPassElement>> draw(Render::CRenderContext& ctx) override {
+            if (ctx.readOnlyEffects() || !m_dstFB || !m_dstFB->isAllocated())
+                return {};
+            const auto GL      = Render::renderer()->glBackend();
+            const auto monitor = ctx.m_data.pMonitor.lock();
+            if (!GL || !monitor || m_shelfHPx <= 0)
+                return {};
+
+            const int     monW = static_cast<int>(monitor->m_transformedSize.x);
+            const int     monH = static_cast<int>(monitor->m_transformedSize.y);
+            const int     shPx = std::clamp(m_shelfHPx, 1, std::max(1, monH));
+
+            const auto    prevFbSize   = ctx.m_data.fbSize;
+            const auto    prevDamage   = ctx.m_data.damage;
+            const auto    prevClip     = ctx.m_data.clipBox;
+            const auto    prevTransDmg = ctx.m_data.transformDamage;
+            const auto    prevProjType = ctx.m_data.projectionType;
+            const auto    prevModif    = ctx.m_data.renderModif;
+            const bool    prevBlend    = GL->blendEnabled();
+
+            const CRegion stripDamage{0, 0, monW, shPx};
+            ctx.m_data.renderModif = {};
+            ctx.m_data.clipBox     = {};
+            ctx.m_data.damage      = stripDamage;
+
+            const auto blurredFB  = Render::renderer()->blurMainFramebuffer(ctx, 1.0F, stripDamage);
+            const auto blurredTex = blurredFB ? blurredFB->getTexture() : nullptr;
+
+            if (blurredTex && blurredTex->ok()) {
+                const int    dstW   = static_cast<int>(m_dstFB->m_size.x);
+                const int    dstH   = static_cast<int>(m_dstFB->m_size.y);
+                const double scaleX = m_dstFB->m_size.x / std::max(1.0, monitor->m_transformedSize.x);
+                const double scaleY = m_dstFB->m_size.y / static_cast<double>(shPx);
+                const CBox   srcDst{0.0, 0.0, monitor->m_transformedSize.x * scaleX, monitor->m_transformedSize.y * scaleY};
+                {
+                    auto guard = Render::renderer()->bindTempFB(ctx, m_dstFB);
+                    Render::renderer()->setProjectionType(ctx, m_dstFB->m_size);
+                    ctx.m_data.transformDamage = false;
+                    ctx.m_data.clipBox         = {};
+                    ctx.m_data.renderModif     = {};
+                    ctx.m_data.damage          = CRegion{0, 0, dstW, dstH};
+                    GL->setViewport(0, 0, dstW, dstH);
+                    GL->disableScissor();
+                    GL->blend(false);
+                    GL->renderTexture(ctx, blurredTex, srcDst, {.damage = &ctx.m_data.damage, .a = 1.0F});
+                    GL->disableScissor();
+                }
+                if (m_outSig)
+                    *m_outSig = m_sig;
+                if (m_outValid)
+                    *m_outValid = true;
+            }
+
+            ctx.m_data.fbSize          = prevFbSize;
+            ctx.m_data.damage          = prevDamage;
+            ctx.m_data.clipBox         = prevClip;
+            ctx.m_data.transformDamage = prevTransDmg;
+            Render::renderer()->setProjectionType(ctx, prevProjType);
+            ctx.m_data.renderModif = prevModif;
+            GL->setViewport(0, 0, static_cast<GLsizei>(monitor->m_transformedSize.x), static_cast<GLsizei>(monitor->m_transformedSize.y));
+            GL->blend(prevBlend);
+            return {};
+        }
+
+        bool needsLiveBlur(Render::CRenderContext&) override {
+            return false;
+        }
+        bool needsPrecomputeBlur(Render::CRenderContext&) override {
+            return false;
+        }
+        bool undiscardable(Render::CRenderContext&) override {
+            return true;
+        }
+        const char* passName() override {
+            return "CShelfPreBlurPass";
+        }
+        ePassElementType type() override {
+            return EK_CUSTOM;
+        }
+
+      private:
+        SP<Render::IFramebuffer> m_dstFB;
+        int                      m_shelfHPx = 0;
+        uint64_t                 m_sig      = 0;
+        uint64_t*                m_outSig   = nullptr;
+        bool*                    m_outValid = nullptr;
+    };
 }
 
 size_t CMissionControl::STextKeyHash::operator()(const STextKey& k) const noexcept {
@@ -184,6 +279,11 @@ double CMissionControl::dockReserveLogical(const PHLMONITOR& monitor) const {
 }
 
 void CMissionControl::rebuildSpaces(const PHLMONITOR& monitor) {
+    // Preserve allocated thumbnail FBOs across rebuilds/reopens to avoid Frame-1 allocs and redraws.
+    for (const auto& sp : m_spaces) {
+        if (sp.cacheFB && sp.cacheFB->isAllocated())
+            m_spaceFBCache[sp.id] = {.fb = sp.cacheFB, .sig = sp.cacheSig, .valid = sp.cacheValid};
+    }
     m_spaces.clear();
     if (!monitor)
         return;
@@ -228,13 +328,19 @@ void CMissionControl::rebuildSpaces(const PHLMONITOR& monitor) {
 
     m_spaces.reserve(raw.size());
     for (const auto& r : raw) {
-        m_spaces.push_back({
+        SSpaceThumb thumb{
             .workspace = r.ws,
             .id        = r.id,
             .label     = single ? "Desktop" : std::format("Desktop {}", r.id),
             .box       = {curX, thumbY, thumbW, thumbH},
             .active    = (r.ws == monitor->m_activeWorkspace),
-        });
+        };
+        if (const auto it = m_spaceFBCache.find(r.id); it != m_spaceFBCache.end()) {
+            thumb.cacheFB    = it->second.fb;
+            thumb.cacheSig   = it->second.sig;
+            thumb.cacheValid = it->second.valid;
+        }
+        m_spaces.push_back(std::move(thumb));
         curX += thumbW + THUMB_SPACING;
     }
 }
@@ -569,7 +675,12 @@ void CMissionControl::renderSpaceThumb(Render::CRenderContext& ctx, const PHLMON
         }
 
         const Vector2D targetSize{static_cast<double>(baseW), static_cast<double>(baseH)};
-        if (!sp.cacheFB || !sp.cacheValid || sp.cacheSig != sig || sp.cacheFB->m_size != targetSize) {
+        const bool     hasSizedFB = sp.cacheFB && sp.cacheFB->isAllocated() && sp.cacheFB->m_size == targetSize;
+        const bool     animating  = m_progress && m_progress->isBeingAnimated();
+        // Skip re-baking already-valid thumbnails mid-animation so live-updating windows
+        // (terminals, browsers, video) don't trigger extra offscreen FBO passes every frame.
+        const bool needsBake = !hasSizedFB || !sp.cacheValid || (!animating && sp.cacheSig != sig);
+        if (needsBake) {
             if (!sp.cacheFB)
                 sp.cacheFB = makeShared<Render::GL::CGLFramebuffer>();
             if (!sp.cacheFB->isAllocated() || sp.cacheFB->m_size != targetSize)
@@ -794,16 +905,27 @@ void CMissionControl::renderTopShelf(Render::CRenderContext& ctx, const PHLMONIT
     if (p <= 0.005)
         return;
 
-    const float                 scale   = monitor->m_scale;
-    const double                shelfH  = shelfHeightLogical(m_mode);
-    const CBox                  shelfPx = {0.0, std::round(shelfOffsetY * scale), monitor->m_transformedSize.x, std::round(shelfH * scale)};
+    const float  scale          = monitor->m_scale;
+    const double shelfH         = shelfHeightLogical(m_mode);
+    const double shelfHPx       = std::round(shelfH * scale);
+    const CBox   shelfFullPx    = {0.0, 0.0, monitor->m_transformedSize.x, shelfHPx};
+    const CBox   shelfPx        = {0.0, std::round(shelfOffsetY * scale), monitor->m_transformedSize.x, shelfHPx};
+    const CBox   visibleShelfPx = shelfPx.intersection(shelfFullPx);
+
+    static auto  PBLUR = CConfigValue<Config::BOOL>("decoration:blur:enabled");
+    if (*PBLUR && !visibleShelfPx.empty() && m_shelfBlurCache.fb && m_shelfBlurCache.fb->isAllocated() && m_shelfBlurCache.fb->getTexture() &&
+        m_shelfBlurCache.fb->getTexture()->ok()) {
+        CTexPassElement::SRenderData btd;
+        btd.tex     = m_shelfBlurCache.fb->getTexture();
+        btd.box     = shelfFullPx;
+        btd.clipBox = visibleShelfPx;
+        btd.a       = static_cast<float>(p);
+        Render::renderer()->addPassElement(ctx, makeUnique<CTexPassElement>(std::move(btd)));
+    }
 
     CRectPassElement::SRectData shelfBg;
     shelfBg.box   = shelfPx;
     shelfBg.color = CHyprColor(0.08, 0.09, 0.13, 0.42 * p);
-    shelfBg.blur  = true;
-    shelfBg.xray  = true;
-    shelfBg.blurA = static_cast<float>(p);
     Render::renderer()->addPassElement(ctx, makeUnique<CRectPassElement>(shelfBg));
 
     const double                hairlineH = std::max(1.0, std::round(static_cast<double>(scale)));
@@ -881,8 +1003,57 @@ void CMissionControl::render(Render::CRenderContext& ctx, const PHLMONITOR& moni
     for (const auto& lsRef : monitor->m_layerSurfaceLayers[ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM])
         Render::renderer()->renderLayer(ctx, lsRef.lock(), monitor, now);
 
-    if (Render::renderer()->preBlurQueued(ctx))
-        Render::renderer()->addPassElement(ctx, makeUnique<CPreBlurElement>());
+    static auto PBLUR        = CConfigValue<Config::BOOL>("decoration:blur:enabled");
+    static auto PBLURSIZE    = CConfigValue<Config::INTEGER>("decoration:blur:size");
+    static auto PBLURPASSES  = CConfigValue<Config::INTEGER>("decoration:blur:passes");
+    static auto PBLURVARIANT = CConfigValue<Config::INTEGER>("decoration:blur:variant");
+    if (*PBLUR && p > 0.005 && !ctx.readOnlyEffects() && Render::renderer()->glBackend()) {
+        const int    shelfHPx = std::clamp(static_cast<int>(std::lround(shelfHeightLogical(m_mode) * scale)), 1, static_cast<int>(monitor->m_transformedSize.y));
+        const double monW     = monitor->m_transformedSize.x;
+        const double ds       = monW > 1280.0 ? (1280.0 / monW) : 1.0;
+        const int    stripW   = std::max(1, static_cast<int>(std::lround(monW * ds)));
+        const int    stripH   = std::max(1, static_cast<int>(std::lround(shelfHPx * ds)));
+
+        auto         mixHash  = [](uint64_t& h, uint64_t v) { h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2); };
+        uint64_t     shelfSig = 0x243f6a8885a308d3ULL;
+        mixHash(shelfSig, reinterpret_cast<uintptr_t>(monitor.get()));
+        mixHash(shelfSig, static_cast<uint64_t>(monitor->m_transformedSize.x));
+        mixHash(shelfSig, static_cast<uint64_t>(monitor->m_transformedSize.y));
+        mixHash(shelfSig, static_cast<uint64_t>(shelfHPx));
+        mixHash(shelfSig, static_cast<uint64_t>(*PBLURSIZE));
+        mixHash(shelfSig, static_cast<uint64_t>(*PBLURPASSES));
+        mixHash(shelfSig, static_cast<uint64_t>(*PBLURVARIANT));
+        if (const auto wallTex = findWallpaperTexture(monitor)) {
+            mixHash(shelfSig, wallTex->m_texID);
+            mixHash(shelfSig, wallTex->m_generation);
+        }
+        for (const auto& lsRef : monitor->m_layerSurfaceLayers[ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM]) {
+            const auto ls = lsRef.lock();
+            if (!ls || !ls->mapped() || !ls->wlSurface() || !ls->wlSurface()->resource())
+                continue;
+            const auto res = ls->wlSurface()->resource();
+            mixHash(shelfSig, res->commitSerial());
+            if (res->m_current.texture) {
+                mixHash(shelfSig, res->m_current.texture->m_texID);
+                mixHash(shelfSig, res->m_current.texture->m_generation);
+            }
+        }
+
+        const Vector2D stripSize{static_cast<double>(stripW), static_cast<double>(stripH)};
+        const bool     sameMon   = m_shelfBlurCache.monitor.lock() == monitor;
+        const bool     hasFB     = m_shelfBlurCache.fb && m_shelfBlurCache.fb->isAllocated() && m_shelfBlurCache.fb->m_size == stripSize;
+        const bool     needsBake = !sameMon || !hasFB || !m_shelfBlurCache.valid || m_shelfBlurCache.sig != shelfSig;
+        if (needsBake) {
+            if (!m_shelfBlurCache.fb)
+                m_shelfBlurCache.fb = makeShared<Render::GL::CGLFramebuffer>();
+            if (!m_shelfBlurCache.fb->isAllocated() || m_shelfBlurCache.fb->m_size != stripSize)
+                m_shelfBlurCache.fb->alloc(stripW, stripH, DRM_FORMAT_ABGR8888);
+            m_shelfBlurCache.monitor = monitor;
+            m_shelfBlurCache.valid   = false;
+            if (m_shelfBlurCache.fb->isAllocated())
+                Render::renderer()->addPassElement(ctx, makeUnique<CShelfPreBlurPass>(m_shelfBlurCache.fb, shelfHPx, shelfSig, &m_shelfBlurCache.sig, &m_shelfBlurCache.valid));
+        }
+    }
 
     if (m_mode == eMode::EXPOSE && p > 0.01) {
         CRectPassElement::SRectData scrim;

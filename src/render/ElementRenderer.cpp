@@ -409,13 +409,32 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
                         }),
 
                         surfaceDamage());
-        } else if (SURFACE_OPAQUE && ALPHA >= 1.F && OVERALL_ALPHA >= 1.F && rounding.isRounded() && !HAS_RENDER_MODIF && !m_renderData.renderingTransformedSource &&
-                   !m_data.roundingBox.has_value() && m_data.surfaceCounter == 0) {
+        } else if (SURFACE_OPAQUE && ALPHA >= 1.F && OVERALL_ALPHA >= 1.F && rounding.isRounded() && !m_renderData.renderingTransformedSource && !m_data.roundingBox.has_value() &&
+                   m_data.surfaceCounter == 0 && (!HAS_RENDER_MODIF || std::ranges::none_of(m_renderData.renderModif.modifs, [](const auto& m) {
+                       return m.first == SRenderModifData::RMOD_TYPE_ROTATE || m.first == SRenderModifData::RMOD_TYPE_ROTATECENTER;
+                   }))) {
             // Split opaque rounded surfaces into an unblended interior draw (no rounding/discard)
-            // and a blended corner-only draw so ~98% of pixels avoid framebuffer DRAM reads.
-            const CRegion fullDmg  = surfaceDamage();
-            CRegion       interior = fullDmg.copy();
-            subtractRoundedCorners(interior, windowBox, rounding.clamped(windowBox.size()));
+            // and a blended corner-only draw so ~97% of pixels avoid framebuffer DRAM reads,
+            // including axis-aligned scale+translate cards (Mission Control / workspace zoom).
+            const CRegion fullDmg = surfaceDamage();
+            CBox          modBox  = windowBox;
+            auto          modRnd  = rounding;
+            if (HAS_RENDER_MODIF) {
+                m_renderData.renderModif.applyToBox(modBox);
+                modRnd = rounding * m_renderData.renderModif.combinedScale();
+            }
+            CRegion interior = fullDmg.copy();
+            subtractRoundedCorners(interior, modBox, modRnd.clamped(modBox.size()), 1.0, HAS_RENDER_MODIF ? 2.0 : 1.0);
+            if (HAS_RENDER_MODIF) {
+                const double ix1 = std::ceil(modBox.x) + 1.0;
+                const double iy1 = std::ceil(modBox.y) + 1.0;
+                const double ix2 = std::floor(modBox.x + modBox.width) - 1.0;
+                const double iy2 = std::floor(modBox.y + modBox.height) - 1.0;
+                if (ix2 > ix1 && iy2 > iy1)
+                    interior.intersect(CBox{ix1, iy1, ix2 - ix1, iy2 - iy1});
+                else
+                    interior.clear();
+            }
 
             CRegion corners = fullDmg.copy().subtract(interior);
 
