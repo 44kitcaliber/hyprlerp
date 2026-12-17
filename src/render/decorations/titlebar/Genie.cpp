@@ -12,6 +12,7 @@
 #include <hyprutils/animation/BezierCurve.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 using namespace TitleBarDecor;
@@ -61,25 +62,67 @@ namespace {
     }
 
     void appendMesh(std::vector<SMeshRenderVertex>& out, const CBox& source, const CBox& frame, const CBox& target, const Vector2D& output, double progress) {
-        constexpr int STRIPS = 20;
-        const double  NECK   = smoothstep(0, 0.4, progress);
-        const double  FALL   = smoothstep(0.35, 1, progress);
-        const double  END    = target.y + target.h / 2;
-        const double  TOP    = std::lerp(frame.y, END, FALL);
-        const double  BOTTOM = std::lerp(frame.y + frame.h, END, NECK);
-        const auto    VERTEX = [&](double u, double v) -> SMeshRenderVertex {
-            const double X = source.x + source.w * u, Y = source.y + source.h * v;
-            const double V     = (Y - frame.y) / frame.h;
-            const double PULL  = FALL + (1 - FALL) * NECK * smoothstep(0, 1, V);
-            const double LEFT  = std::lerp(frame.x, target.x, PULL);
-            const double RIGHT = std::lerp(frame.x + frame.w, target.x + target.w, PULL);
-            return {sc<float>(std::lerp(LEFT, RIGHT, (X - frame.x) / frame.w) / output.x), sc<float>(std::lerp(TOP, BOTTOM, V) / output.y), sc<float>(X / output.x),
-                    sc<float>(Y / output.y)};
+        constexpr int                COLS   = 24;
+        constexpr int                STRIPS = 32;
+        const double                 NECK   = smoothstep(0, 0.4, progress);
+        const double                 FALL   = smoothstep(0.35, 1, progress);
+        const double                 END    = target.y + target.h / 2;
+        const double                 TOP    = std::lerp(frame.y, END, FALL);
+        const double                 BOTTOM = std::lerp(frame.y + frame.h, END, NECK);
+        const double                 INV_OX = 1.0 / output.x;
+        const double                 INV_OY = 1.0 / output.y;
+
+        std::array<double, COLS + 1> colT{}, colU{};
+        for (int c = 0; c <= COLS; ++c) {
+            const double X = source.x + source.w * (sc<double>(c) / COLS);
+            colT[c]        = (X - frame.x) / frame.w;
+            colU[c]        = X * INV_OX;
+        }
+
+        struct SRow {
+            double left, right, yPos, vUv;
         };
-        for (int i = 0; i < STRIPS; ++i) {
-            const double A = sc<double>(i) / STRIPS, B = sc<double>(i + 1) / STRIPS;
-            for (const auto& point : {VERTEX(0, A), VERTEX(0, B), VERTEX(1, A), VERTEX(1, A), VERTEX(0, B), VERTEX(1, B)})
-                out.push_back(point);
+        std::array<SRow, STRIPS + 1> rows{};
+        for (int r = 0; r <= STRIPS; ++r) {
+            const double Y    = source.y + source.h * (sc<double>(r) / STRIPS);
+            const double V    = (Y - frame.y) / frame.h;
+            const double PULL = FALL + (1 - FALL) * NECK * smoothstep(0, 1, V);
+            rows[r]           = {
+                .left  = std::lerp(frame.x, target.x, PULL),
+                .right = std::lerp(frame.x + frame.w, target.x + target.w, PULL),
+                .yPos  = std::lerp(TOP, BOTTOM, V) * INV_OY,
+                .vUv   = Y * INV_OY,
+            };
+        }
+
+        const auto vertex = [&](int c, int r) -> SMeshRenderVertex {
+            const auto& ROW = rows[r];
+            return {sc<float>(std::lerp(ROW.left, ROW.right, colT[c]) * INV_OX), sc<float>(ROW.yPos), sc<float>(colU[c]), sc<float>(ROW.vUv)};
+        };
+
+        out.reserve(out.size() + sc<size_t>(COLS) * STRIPS * 6);
+        for (int r = 0; r < STRIPS; ++r) {
+            for (int c = 0; c < COLS; ++c) {
+                const auto P00 = vertex(c, r);
+                const auto P01 = vertex(c, r + 1);
+                const auto P10 = vertex(c + 1, r);
+                const auto P11 = vertex(c + 1, r + 1);
+                if (((r + c) & 1) == 0) {
+                    out.push_back(P00);
+                    out.push_back(P01);
+                    out.push_back(P10);
+                    out.push_back(P10);
+                    out.push_back(P01);
+                    out.push_back(P11);
+                } else {
+                    out.push_back(P00);
+                    out.push_back(P01);
+                    out.push_back(P11);
+                    out.push_back(P00);
+                    out.push_back(P11);
+                    out.push_back(P10);
+                }
+            }
         }
     }
 
@@ -88,8 +131,6 @@ namespace {
         CGeniePass(SP<Render::IFramebuffer> snapshot, const CBox& source, const CBox& frame, const CBox& target, const Vector2D& output, float progress,
                    const Render::GL::CHyprOpenGLImpl::STextureRenderData::SGenieBlurData& genieBlur, bool privateContent) :
             m_snapshot(snapshot), m_genieBlur(genieBlur), m_private(privateContent) {
-            constexpr size_t VERTS = 20 * 6;
-            m_vertices.reserve(VERTS);
             appendMesh(m_vertices, source, frame, target, output, progress);
             m_bounds = poseBounds(source, frame, target, progress).intersection({0, 0, output.x, output.y});
         }
@@ -228,8 +269,8 @@ void CGenie::paint(Render::CRenderContext& ctx) const {
 
             const double   curH   = std::max(1.0, std::abs(botCur.y - topCur.y));
             const double   scaleY = m_source.h / curH;
-            const double   maxY   = 44.0 / OUT.y;
-            const double   maxX   = 32.0 / OUT.x;
+            const double   maxY   = 22.0 / OUT.y;
+            const double   maxX   = 16.0 / OUT.x;
             const double   velTop = std::clamp((topCur.y - topEar.y) * scaleY / OUT.y, -maxY, maxY);
             const double   velBot = std::clamp((botCur.y - botEar.y) * scaleY / OUT.y, -maxY, maxY);
             const double   velX   = std::clamp((botCur.x - botEar.x) / OUT.x, -maxX, maxX);
