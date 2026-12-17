@@ -1,4 +1,5 @@
 #include "ElementRenderer.hpp"
+#include "OcclusionCull.hpp"
 #include "../desktop/rule/BlurRuleEffects.hpp"
 #include "SceneResources.hpp"
 #include "Renderer.hpp"
@@ -412,21 +413,9 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
                    !m_data.roundingBox.has_value() && m_data.surfaceCounter == 0) {
             // Split opaque rounded surfaces into an unblended interior draw (no rounding/discard)
             // and a blended corner-only draw so ~98% of pixels avoid framebuffer DRAM reads.
-            const auto    clampedR = rounding.clamped(windowBox.size());
             const CRegion fullDmg  = surfaceDamage();
             CRegion       interior = fullDmg.copy();
-            const double  x0 = windowBox.x, y0 = windowBox.y;
-            const double  x1 = windowBox.x + windowBox.w, y1 = windowBox.y + windowBox.h;
-            const auto    cutCorner = [&](float r, double cx, double cy) {
-                if (r <= 0.F)
-                    return;
-                const double pad = std::ceil(sc<double>(r) + 1.0);
-                interior.subtract(CBox{cx, cy, pad, pad});
-            };
-            cutCorner(clampedR.topLeft, x0, y0);
-            cutCorner(clampedR.topRight, x1 - std::ceil(sc<double>(clampedR.topRight) + 1.0), y0);
-            cutCorner(clampedR.bottomRight, x1 - std::ceil(sc<double>(clampedR.bottomRight) + 1.0), y1 - std::ceil(sc<double>(clampedR.bottomRight) + 1.0));
-            cutCorner(clampedR.bottomLeft, x0, y1 - std::ceil(sc<double>(clampedR.bottomLeft) + 1.0));
+            subtractRoundedCorners(interior, windowBox, rounding.clamped(windowBox.size()));
 
             CRegion corners = fullDmg.copy().subtract(interior);
 

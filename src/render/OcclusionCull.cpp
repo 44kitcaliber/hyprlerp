@@ -19,6 +19,37 @@ namespace {
     }
 }
 
+void Render::subtractRoundedCorners(CRegion& region, const CBox& box, const Math::SCornerRadii& physRadii, double scale, double aaMargin) {
+    if (region.empty() || !physRadii.isRounded())
+        return;
+
+    const double invScale = scale > 0.0 ? (1.0 / scale) : 1.0;
+    const auto   padR     = [&](float r) -> double {
+        if (r <= 0.F)
+            return 0.0;
+        return std::ceil((sc<double>(r) + aaMargin) * invScale);
+    };
+
+    const double tl = padR(physRadii.topLeft);
+    const double tr = padR(physRadii.topRight);
+    const double br = padR(physRadii.bottomRight);
+    const double bl = padR(physRadii.bottomLeft);
+
+    const double x0 = std::floor(box.x);
+    const double y0 = std::floor(box.y);
+    const double x1 = std::ceil(box.x + box.w);
+    const double y1 = std::ceil(box.y + box.h);
+
+    if (tl > 0.0)
+        region.subtract(CBox{x0, y0, tl, tl});
+    if (tr > 0.0)
+        region.subtract(CBox{x1 - tr, y0, tr, tr});
+    if (br > 0.0)
+        region.subtract(CBox{x1 - br, y1 - br, br, br});
+    if (bl > 0.0)
+        region.subtract(CBox{x0, y1 - bl, bl, bl});
+}
+
 void Render::cullOccludedWindowDamage(const PHLWINDOW& owner, const PHLMONITOR& m, CRegion& pixelDamage) {
     if (pixelDamage.empty() || !owner || !m || !owner->mapped() || (owner->m_state & WINDOW_STATE_PINNED))
         return;
@@ -69,22 +100,7 @@ void Render::cullOccludedWindowDamage(const PHLWINDOW& owner, const PHLMONITOR& 
 
         CRegion    opaqueAbove{aboveBox};
         const auto r = (pres.surfaceRounding() * m->m_scale).clamped(aboveBox.size());
-        if (r.isRounded()) {
-            const double x0  = aboveBox.x;
-            const double y0  = aboveBox.y;
-            const double x1  = aboveBox.x + aboveBox.w;
-            const double y1  = aboveBox.y + aboveBox.h;
-            const auto   cut = [&](float rad, double cx, double cy) {
-                if (rad <= 0.F)
-                    return;
-                const double pad = std::ceil(sc<double>(rad) + 1.0);
-                opaqueAbove.subtract(CBox{cx, cy, pad, pad});
-            };
-            cut(r.topLeft, x0, y0);
-            cut(r.topRight, x1 - std::ceil(sc<double>(r.topRight) + 1.0), y0);
-            cut(r.bottomRight, x1 - std::ceil(sc<double>(r.bottomRight) + 1.0), y1 - std::ceil(sc<double>(r.bottomRight) + 1.0));
-            cut(r.bottomLeft, x0, y1 - std::ceil(sc<double>(r.bottomLeft) + 1.0));
-        }
+        subtractRoundedCorners(opaqueAbove, aboveBox, r);
 
         pixelDamage.subtract(opaqueAbove);
         if (pixelDamage.empty())
