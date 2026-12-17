@@ -431,6 +431,39 @@ void CHyprAnimationManager::requestTick() {
         scheduleTick();
 }
 
+bool CHyprAnimationManager::hasActiveAnimationFor(PHLMONITOR pMonitor, bool ignoreFullscreenSuppression) const {
+    if (!pMonitor || !pMonitor->m_enabled || !pMonitor->m_output || m_vActiveAnimatedVariables.empty())
+        return false;
+
+    const auto WORKSPACE = pMonitor->getCurrentWorkspace();
+    if (!ignoreFullscreenSuppression && Fullscreen::controller()->getPresentedFullscreenWindow(WORKSPACE, Fullscreen::FSMODE_FULLSCREEN))
+        return false;
+
+    for (const auto& PAV : m_vActiveAnimatedVariables) {
+        if (!PAV)
+            continue;
+
+        const auto& ctx = getContext(PAV.get());
+        if (auto w = ctx.pWindow.lock()) {
+            if (w->presentation().monitor() == pMonitor)
+                return true;
+        } else if (auto ws = ctx.pWorkspace.lock()) {
+            if (ws->m_monitor.lock() == pMonitor)
+                return true;
+        } else if (auto ls = ctx.pLayer.lock()) {
+            const auto mon =
+                State::monitorState()->query().vec(ls->position(Desktop::View::IGeometric::GEOMETRIC_GOAL) + ls->size(Desktop::View::IGeometric::GEOMETRIC_GOAL) / 2.F).run();
+            if (mon == pMonitor)
+                return true;
+        } else {
+            // Unowned AVARDAMAGE_NONE animations (Genie, Mission Control, ShowDesktop, fadeouts).
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void CHyprAnimationManager::scheduleTick() {
     if (m_inFrameTick)
         return;

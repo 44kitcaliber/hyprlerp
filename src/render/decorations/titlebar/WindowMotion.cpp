@@ -243,6 +243,11 @@ namespace {
 CWindowMotion::CWindowMotion() {
     auto& events = Event::bus()->m_events;
     g_listeners.emplace_back(events.render.preChecks.listen(beforeFrame));
+    g_listeners.emplace_back(events.tick.listen([] {
+        const bool ENABLED = Style::motionEnabled();
+        std::erase_if(g_effects, [ENABLED](const auto& entry) { return entry.first.expired() || !ENABLED || !entry.second->valid() || entry.second->finished(); });
+        std::erase_if(g_closing, [ENABLED](const auto& effect) { return !ENABLED || !effect->valid() || effect->finished(); });
+    }));
     g_listeners.emplace_back(events.render.stage.listen(paint));
     g_listeners.emplace_back(events.window.openLate.listen([](PHLWINDOW w) {
         if (!w->positionAnimation()->isBeingAnimated())

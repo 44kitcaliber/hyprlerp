@@ -22,6 +22,7 @@ namespace Animation {
 
         void         tick(PHLMONITOR pMonitor = nullptr);
         void         frameTick(PHLMONITOR pMonitor = nullptr);
+        bool         hasActiveAnimationFor(PHLMONITOR pMonitor, bool ignoreFullscreenSuppression = false) const;
         void         requestTick();
         virtual void scheduleTick();
         virtual void onTicked();
