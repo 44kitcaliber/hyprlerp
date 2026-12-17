@@ -19,7 +19,9 @@ float doubleCircleSigmoid(float x, float a) {
     if (x <= a) {
         y = a - sqrt(a * a - x * x);
     } else {
-        y = a + sqrt(pow(1. - a, 2.) - pow(x - 1., 2.));
+        float oa = 1.0 - a;
+        float ox = x - 1.0;
+        y        = a + sqrt(max(oa * oa - ox * ox, 0.0));
     }
     return y;
 }
@@ -125,7 +127,9 @@ vec4 blur1(vec2 v_texcoord, sampler2D tex, float radius, vec2 halfpixel, int pas
         float perceivedBrightness = doubleCircleSigmoid(sqrt(color.r * color.r * Pr + color.g * color.g * Pg + color.b * color.b * Pb), 0.8 * vibrancy_darkness1);
 
         float b1        = b * vibrancy_darkness1;
-        float boostBase = hsl[1] > 0.0 ? smoothstep(b1 - c * 0.5, b1 + c * 0.5, 1.0 - (pow(1.0 - hsl[1] * cos(a), 2.0) + pow(1.0 - perceivedBrightness * sin(a), 2.0))) : 0.0;
+        float du        = 1.0 - hsl[1] * 0.59783398;
+        float dv        = 1.0 - perceivedBrightness * 0.80161994;
+        float boostBase = hsl[1] > 0.0 ? smoothstep(b1 - c * 0.5, b1 + c * 0.5, 1.0 - (du * du + dv * dv)) : 0.0;
 
         float saturation = clamp(hsl[1] + (boostBase * vibrancy) / float(passes), 0.0, 1.0);
 

@@ -337,11 +337,11 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
         return renderDamage;
     };
 
-    // check for fractional scale surfaces misaligning the buffer size
-    // in those cases it's better to just force nearest neighbor
-    // as long as the window is not animated. During those it'd look weird.
-    // UV will fixup it as well
-    if (MISALIGNEDFSV1)
+    // Use nearest sampling for exact 1:1 untransformed pixel-aligned buffers (or misaligned FSV1).
+    const bool EXACT_1TO1 = !HAS_RENDER_MODIF && m_data.surface->m_current.transform == WL_OUTPUT_TRANSFORM_NORMAL && !m_data.surface->m_current.viewport.hasSource &&
+        windowBox.size() == m_data.surface->m_current.bufferSize && (!m_data.pWindow || (!m_data.pWindow->sizeAnimation()->isBeingAnimated() && !INTERACTIVERESIZEINPROGRESS)) &&
+        (!m_data.pLS || !m_data.pLS->sizeAnimation()->isBeingAnimated());
+    if (MISALIGNEDFSV1 || EXACT_1TO1)
         m_renderData.useNearestNeighbor = true;
 
     auto  rounding      = m_data.rounding;
@@ -356,7 +356,9 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
 
     const bool WINDOWOPAQUE =
         m_data.pWindow && m_data.pWindow->wlSurface()->resource() == m_data.surface ? m_data.pWindow->presentation().opaque(m_data.workspacePresentation) : false;
-    const bool CANDISABLEBLEND = ALPHA >= 1.f && OVERALL_ALPHA >= 1.f && !rounding.isRounded() && WINDOWOPAQUE;
+    const bool FORCE_RGBX      = m_data.pWindow && !m_data.popup && m_data.mainSurface && m_data.pWindow->m_ruleApplicator->RGBX().valueOrDefault();
+    const bool SURFACE_OPAQUE  = WINDOWOPAQUE || TEXTURE->m_opaque || FORCE_RGBX;
+    const bool CANDISABLEBLEND = ALPHA >= 1.f && OVERALL_ALPHA >= 1.f && !rounding.isRounded() && SURFACE_OPAQUE;
 
     if (CANDISABLEBLEND)
         g_pHyprRenderer->blend(false);
@@ -406,6 +408,56 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
                         }),
 
                         surfaceDamage());
+        } else if (SURFACE_OPAQUE && ALPHA >= 1.F && OVERALL_ALPHA >= 1.F && rounding.isRounded() && !HAS_RENDER_MODIF && !m_renderData.renderingTransformedSource &&
+                   !m_data.roundingBox.has_value() && m_data.surfaceCounter == 0) {
+            // Split opaque rounded surfaces into an unblended interior draw (no rounding/discard)
+            // and a blended corner-only draw so ~98% of pixels avoid framebuffer DRAM reads.
+            const auto    clampedR = rounding.clamped(windowBox.size());
+            const CRegion fullDmg  = surfaceDamage();
+            CRegion       interior = fullDmg.copy();
+            const double  x0 = windowBox.x, y0 = windowBox.y;
+            const double  x1 = windowBox.x + windowBox.w, y1 = windowBox.y + windowBox.h;
+            const auto    cutCorner = [&](float r, double cx, double cy) {
+                if (r <= 0.F)
+                    return;
+                const double pad = std::ceil(sc<double>(r) + 1.0);
+                interior.subtract(CBox{cx, cy, pad, pad});
+            };
+            cutCorner(clampedR.topLeft, x0, y0);
+            cutCorner(clampedR.topRight, x1 - std::ceil(sc<double>(clampedR.topRight) + 1.0), y0);
+            cutCorner(clampedR.bottomRight, x1 - std::ceil(sc<double>(clampedR.bottomRight) + 1.0), y1 - std::ceil(sc<double>(clampedR.bottomRight) + 1.0));
+            cutCorner(clampedR.bottomLeft, x0, y1 - std::ceil(sc<double>(clampedR.bottomLeft) + 1.0));
+
+            CRegion corners = fullDmg.copy().subtract(interior);
+
+            auto    makeSurfaceTexData = [&](Math::SCornerRadii r) {
+                return makeShared<CTexPassElement>(CTexPassElement::SRenderData{
+                    .tex                   = TEXTURE,
+                    .box                   = windowBox,
+                    .a                     = ALPHA * OVERALL_ALPHA,
+                    .round                 = r,
+                    .roundingPower         = roundingPower,
+                    .discardActive         = false,
+                    .allowCustomUV         = true,
+                    .surface               = m_data.surface,
+                    .wrapX                 = m_data.wrapX,
+                    .wrapY                 = m_data.wrapY,
+                    .discardMode           = m_data.discardMode,
+                    .discardOpacity        = m_data.discardOpacity,
+                    .clipRegion            = clipRegion,
+                    .currentLS             = m_data.pLS,
+                    .workspacePresentation = m_data.workspacePresentation,
+                });
+            };
+
+            if (!interior.empty()) {
+                g_pHyprRenderer->blend(false);
+                drawElement(ctx, makeSurfaceTexData(Math::SCornerRadii{}), interior);
+            }
+            if (!corners.empty()) {
+                g_pHyprRenderer->blend(true);
+                drawElement(ctx, makeSurfaceTexData(rounding), corners);
+            }
         } else
             drawElement(ctx,
                         makeShared<CTexPassElement>(CTexPassElement::SRenderData{

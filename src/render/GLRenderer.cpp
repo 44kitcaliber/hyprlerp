@@ -33,6 +33,8 @@
 #include <cstdint>
 #include <ranges>
 #include <hyprutils/memory/SharedPtr.hpp>
+#include <linux/sync_file.h>
+#include <sys/ioctl.h>
 #include <hyprutils/memory/UniquePtr.hpp>
 #include <hyprutils/utils/ScopeGuard.hpp>
 using namespace Hyprutils::Utils;
@@ -168,6 +170,15 @@ SRenderResult CHyprGLRenderer::endRender(const std::function<void()>& renderingD
         const bool asyncReleaseReady = completionFD.isValid() && attachSurfaceBufferReleaseFences(completedBuffers, eglSync->fd());
         if (mode == RENDER_MODE_NORMAL) {
             PMONITOR->m_inFence = eglSync->takeFd();
+#ifdef SYNC_IOC_SET_DEADLINE
+            if (PMONITOR->m_inFence.isValid() && PMONITOR->m_refreshRate > 0.F) {
+                const int64_t     nowNs      = std::chrono::duration_cast<std::chrono::nanoseconds>(Time::steadyNow().time_since_epoch()).count();
+                const int64_t     intervalNs = sc<int64_t>(1e9 / std::max(PMONITOR->m_refreshRate, 1.F));
+                const int64_t     deadlineNs = std::max<int64_t>(0, nowNs + intervalNs - 1'000'000LL);
+                sync_set_deadline args{.deadline_ns = sc<uint64_t>(deadlineNs), .pad = 0};
+                ioctl(PMONITOR->m_inFence.get(), SYNC_IOC_SET_DEADLINE, &args);
+            }
+#endif
             PMONITOR->m_output->state->setExplicitInFence(PMONITOR->m_inFence.get());
         }
 

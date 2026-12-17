@@ -2,6 +2,7 @@
 
 uniform mat3 proj;
 uniform vec4 color;
+uniform vec4 texUVRect;
 
 in vec2 pos;
 in vec2 texcoord;
@@ -14,6 +15,6 @@ out vec2 v_texcoordMatte;
 void main() {
     gl_Position = vec4(proj * vec3(pos, 1.0), 1.0);
     v_color = color;
-    v_texcoord = texcoord;
+    v_texcoord = texUVRect.xy + texcoord * (vec2(1.0) + texUVRect.zw);
     v_texcoordMatte = texcoordMatte;
 }

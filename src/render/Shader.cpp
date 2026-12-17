@@ -148,6 +148,7 @@ void CShader::getUniformLocations() {
     m_uniformLocations[SHADER_BLURRED_BG]               = getUniform("blurredBG");
     m_uniformLocations[SHADER_UV_SIZE]                  = getUniform("uvSize");
     m_uniformLocations[SHADER_UV_OFFSET]                = getUniform("uvOffset");
+    m_uniformLocations[SHADER_TEX_UV_RECT]              = getUniform("texUVRect");
     m_uniformLocations[SHADER_MOTION_PREV_BOX]          = getUniform("motionPrevBox");
     m_uniformLocations[SHADER_MOTION_CURR_BOX]          = getUniform("motionCurrBox");
     m_uniformLocations[SHADER_MOTION_SOURCE_BOX]        = getUniform("motionSourceBox");

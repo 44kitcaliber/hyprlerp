@@ -1075,7 +1075,24 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
                 if (!elemData.mainSurface && !elemData.dontRound && elemData.rounding.isRounded()) {
                     CBox parentBox = {renderdata.pos.x - elemData.pMonitor->m_position.x, renderdata.pos.y - elemData.pMonitor->m_position.y, renderdata.w, renderdata.h};
                     parentBox.scale(elemData.pMonitor->m_scale).round();
-                    elemData.roundingBox = parentBox;
+
+                    // Skip rounding shader on interior subsurfaces that don't touch any rounded corner.
+                    CBox subBox = {elemData.pos.x + elemData.localPos.x - elemData.pMonitor->m_position.x, elemData.pos.y + elemData.localPos.y - elemData.pMonitor->m_position.y,
+                                   s->m_current.size.x, s->m_current.size.y};
+                    subBox.scale(elemData.pMonitor->m_scale).round();
+                    const auto r    = elemData.rounding.clamped(parentBox.size());
+                    const auto hits = [&](float rad, double cx, double cy) {
+                        return rad > 0.F && !subBox.intersection(CBox{cx, cy, std::ceil(rad + 1.0), std::ceil(rad + 1.0)}).empty();
+                    };
+                    const double px1 = parentBox.x + parentBox.w;
+                    const double py1 = parentBox.y + parentBox.h;
+                    if (hits(r.topLeft, parentBox.x, parentBox.y) || hits(r.topRight, px1 - std::ceil(r.topRight + 1.0), parentBox.y) ||
+                        hits(r.bottomRight, px1 - std::ceil(r.bottomRight + 1.0), py1 - std::ceil(r.bottomRight + 1.0)) ||
+                        hits(r.bottomLeft, parentBox.x, py1 - std::ceil(r.bottomLeft + 1.0))) {
+                        elemData.roundingBox = parentBox;
+                    } else {
+                        elemData.dontRound = true;
+                    }
                 }
 
                 addPassElement(ctx, makeUnique<CSurfacePassElement>(elemData));
@@ -3971,6 +3988,24 @@ static DRMFormat snapshotFormat(PHLMONITOR monitor) {
     return monitor->useFP16() ? DRM_FORMAT_ABGR16161616F : DRM_FORMAT_ABGR8888;
 }
 
+SP<IFramebuffer> IHyprRenderer::acquireSnapshotFB(PHLMONITOR pMonitor, DRMFormat fmt, const char* name, bool usePool) {
+    if (usePool) {
+        for (auto& pooled : m_snapshotFBPool) {
+            if (pooled && pooled.strongRef() == 1 && pooled->isAllocated() && pooled->m_size == pMonitor->m_transformedSize && pooled->m_drmFormat == fmt)
+                return pooled;
+        }
+    }
+    auto fb = createFB(name);
+    if (!fb->alloc(pMonitor->m_transformedSize.x, pMonitor->m_transformedSize.y, fmt))
+        return nullptr;
+    if (usePool) {
+        std::erase_if(m_snapshotFBPool, [&](const auto& e) { return !e || (e.strongRef() == 1 && (e->m_size != pMonitor->m_transformedSize || e->m_drmFormat != fmt)); });
+        if (m_snapshotFBPool.size() < 4)
+            m_snapshotFBPool.push_back(fb);
+    }
+    return fb;
+}
+
 SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow) {
     return makeSnapshotFB(pWindow, eSceneMode::MONITOR);
 }
@@ -3997,26 +4032,10 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mod
     // Damage the full monitor so pooled FBOs are completely cleared before rendering.
     CRegion          fakeDamage{0, 0, sc<int>(PMONITOR->m_transformedSize.x), sc<int>(PMONITOR->m_transformedSize.y)};
 
-    const DRMFormat  fmt = WORKSPACE ? DRM_FORMAT_ARGB8888 : snapshotFormat(PMONITOR);
-    SP<IFramebuffer> PFRAMEBUFFER;
-    if (!WORKSPACE) {
-        for (auto& pooled : m_snapshotFBPool) {
-            if (pooled && pooled.strongRef() == 1 && pooled->isAllocated() && pooled->m_size == PMONITOR->m_transformedSize && pooled->m_drmFormat == fmt) {
-                PFRAMEBUFFER = pooled;
-                break;
-            }
-        }
-    }
-    if (!PFRAMEBUFFER) {
-        PFRAMEBUFFER = createFB(WORKSPACE ? "workspace window snapshot" : "window snapshot");
-        if (!PFRAMEBUFFER->alloc(PMONITOR->m_transformedSize.x, PMONITOR->m_transformedSize.y, fmt))
-            return nullptr;
-        if (!WORKSPACE) {
-            std::erase_if(m_snapshotFBPool, [&](const auto& fb) { return !fb || (fb.strongRef() == 1 && (fb->m_size != PMONITOR->m_transformedSize || fb->m_drmFormat != fmt)); });
-            if (m_snapshotFBPool.size() < 4)
-                m_snapshotFBPool.push_back(PFRAMEBUFFER);
-        }
-    }
+    const DRMFormat  fmt          = WORKSPACE ? DRM_FORMAT_ARGB8888 : snapshotFormat(PMONITOR);
+    SP<IFramebuffer> PFRAMEBUFFER = acquireSnapshotFB(PMONITOR, fmt, WORKSPACE ? "workspace window snapshot" : "window snapshot", !WORKSPACE);
+    if (!PFRAMEBUFFER)
+        return nullptr;
     PFRAMEBUFFER->setImageDescription(WORKSPACE ? DEFAULT_SRGB_IMAGE_DESCRIPTION : PMONITOR->workBufferImageDescription());
 
     SRenderOptions options;
@@ -4071,9 +4090,9 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLLS pLayer) {
     // this is temporary, doesn't mess with the actual damage
     CRegion    fakeDamage{0, 0, sc<int>(PMONITOR->m_transformedSize.x), sc<int>(PMONITOR->m_transformedSize.y)};
 
-    const auto PFRAMEBUFFER = createFB("layer snapshot");
-
-    PFRAMEBUFFER->alloc(PMONITOR->m_transformedSize.x, PMONITOR->m_transformedSize.y, snapshotFormat(PMONITOR));
+    const auto PFRAMEBUFFER = acquireSnapshotFB(PMONITOR, snapshotFormat(PMONITOR), "layer snapshot", true);
+    if (!PFRAMEBUFFER)
+        return nullptr;
     PFRAMEBUFFER->setImageDescription(PMONITOR->workBufferImageDescription());
 
     if (!beginFullFakeRender(PMONITOR, fakeDamage, PFRAMEBUFFER))
@@ -4130,9 +4149,9 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(WP<Desktop::View::CPopup> popup, 
 
     CRegion    fakeDamage{0, 0, PMONITOR->m_transformedSize.x, PMONITOR->m_transformedSize.y};
 
-    const auto PFRAMEBUFFER = createFB(WORKSPACE ? "workspace popup snapshot" : "popup shapshot");
-
-    if (!PFRAMEBUFFER->alloc(PMONITOR->m_transformedSize.x, PMONITOR->m_transformedSize.y, WORKSPACE ? DRM_FORMAT_ARGB8888 : snapshotFormat(PMONITOR)))
+    const auto PFRAMEBUFFER =
+        acquireSnapshotFB(PMONITOR, WORKSPACE ? DRM_FORMAT_ARGB8888 : snapshotFormat(PMONITOR), WORKSPACE ? "workspace popup snapshot" : "popup snapshot", !WORKSPACE);
+    if (!PFRAMEBUFFER)
         return nullptr;
     PFRAMEBUFFER->setImageDescription(WORKSPACE ? DEFAULT_SRGB_IMAGE_DESCRIPTION : PMONITOR->workBufferImageDescription());
 

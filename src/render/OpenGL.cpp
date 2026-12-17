@@ -1778,35 +1778,18 @@ void CHyprOpenGLImpl::renderTextureInternal(CRenderContext& ctx, SP<ITexture> te
 
     shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
     shader->setUniformInt(SHADER_TEX, 0);
-    const bool  CUSTOMUV   = data.allowCustomUV && data.primarySurfaceUVTopLeft != Vector2D(-1, -1);
-    const GLint CUSTOM_VAO = shader->getUniformLocation(SHADER_SHADER_UV_VAO);
+    const bool CUSTOMUV = data.allowCustomUV && data.primarySurfaceUVTopLeft != Vector2D(-1, -1);
 
-    if (CUSTOMUV && CUSTOM_VAO) {
-        GLCALL(glBindVertexArray(CUSTOM_VAO));
-        bindArrayBuffer(shader->getUniformLocation(SHADER_SHADER_UV_VBO));
-
-        // Keep the old block available to previous draws while custom UVs update.
-        glBufferData(GL_ARRAY_BUFFER, sizeof(fullVerts), nullptr, GL_DYNAMIC_DRAW);
-
-        auto        verts = fullVerts;
-
+    if (CUSTOMUV) {
         const float u0 = data.primarySurfaceUVTopLeft.x;
         const float v0 = data.primarySurfaceUVTopLeft.y;
         const float u1 = data.primarySurfaceUVBottomRight.x;
         const float v1 = data.primarySurfaceUVBottomRight.y;
-
-        verts[0].u = u0;
-        verts[0].v = v0;
-        verts[1].u = u0;
-        verts[1].v = v1;
-        verts[2].u = u1;
-        verts[2].v = v0;
-        verts[3].u = u1;
-        verts[3].v = v1;
-
-        glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(verts), verts.data());
+        shader->setUniformFloat4(SHADER_TEX_UV_RECT, u0, v0, (u1 - u0) - 1.0F, (v1 - v0) - 1.0F);
     } else
-        GLCALL(glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO)));
+        shader->setUniformFloat4(SHADER_TEX_UV_RECT, 0.0F, 0.0F, 0.0F, 0.0F);
+
+    GLCALL(glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO)));
 
     if (!ctx.m_data.clipBox.empty() || !data.clipRegion.empty()) {
         CRegion damageClip = ctx.m_data.clipBox;
@@ -1871,6 +1854,7 @@ void CHyprOpenGLImpl::renderTextureMesh(CRenderContext& ctx, SP<ITexture> tex, c
 
     shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
     shader->setUniformInt(SHADER_TEX, 0);
+    shader->setUniformFloat4(SHADER_TEX_UV_RECT, 0.0F, 0.0F, 0.0F, 0.0F);
     GLCALL(glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_UV_VAO)));
     bindArrayBuffer(shader->getUniformLocation(SHADER_SHADER_UV_VBO));
 
@@ -2406,17 +2390,23 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
     if (!grad1.m_colors.empty())
         color = grad1.m_colors[0];
 
-    const auto converted = g_pHyprRenderer->getConvertedColor(ctx, color.stripA());
+    const auto converted     = g_pHyprRenderer->getConvertedColor(ctx, color.stripA());
+    const bool isSolidShadow = grad1.m_colorsOkLabA.size() <= 4 && grad2.m_colorsOkLabA.empty();
     shader->setUniformFloat4(SHADER_COLOR, converted.r, converted.g, converted.b, color.a);
     shader->setUniformFloat4(SHADER_COLOR_SRGB, color.r, color.g, color.b, color.a);
 
-    shader->setUniform4fv(SHADER_GRADIENT, grad1.m_colorsOkLabA.size() / 4, grad1.m_colorsOkLabA);
-    shader->setUniformInt(SHADER_GRADIENT_LENGTH, grad1.m_colorsOkLabA.size() / 4);
-    shader->setUniformFloat(SHADER_ANGLE, sc<int>(grad1.m_angle / (std::numbers::pi / 180.0)) % 360 * (std::numbers::pi / 180.0));
-    if (!grad2.m_colorsOkLabA.empty())
-        shader->setUniform4fv(SHADER_GRADIENT2, grad2.m_colorsOkLabA.size() / 4, grad2.m_colorsOkLabA);
-    shader->setUniformInt(SHADER_GRADIENT2_LENGTH, grad2.m_colorsOkLabA.size() / 4);
-    shader->setUniformFloat(SHADER_ANGLE2, sc<int>(grad2.m_angle / (std::numbers::pi / 180.0)) % 360 * (std::numbers::pi / 180.0));
+    if (isSolidShadow) {
+        shader->setUniformInt(SHADER_GRADIENT_LENGTH, 0);
+        shader->setUniformInt(SHADER_GRADIENT2_LENGTH, 0);
+    } else {
+        shader->setUniform4fv(SHADER_GRADIENT, grad1.m_colorsOkLabA.size() / 4, grad1.m_colorsOkLabA);
+        shader->setUniformInt(SHADER_GRADIENT_LENGTH, grad1.m_colorsOkLabA.size() / 4);
+        shader->setUniformFloat(SHADER_ANGLE, sc<int>(grad1.m_angle / (std::numbers::pi / 180.0)) % 360 * (std::numbers::pi / 180.0));
+        if (!grad2.m_colorsOkLabA.empty())
+            shader->setUniform4fv(SHADER_GRADIENT2, grad2.m_colorsOkLabA.size() / 4, grad2.m_colorsOkLabA);
+        shader->setUniformInt(SHADER_GRADIENT2_LENGTH, grad2.m_colorsOkLabA.size() / 4);
+        shader->setUniformFloat(SHADER_ANGLE2, sc<int>(grad2.m_angle / (std::numbers::pi / 180.0)) % 360 * (std::numbers::pi / 180.0));
+    }
     shader->setUniformFloat(SHADER_ALPHA, a);
     shader->setUniformFloat(SHADER_GRADIENT_LERP, lerp);
 

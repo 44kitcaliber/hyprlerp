@@ -10,20 +10,34 @@
 #include "cm_helpers.glsl"
 #include "gradient.glsl"
 
+float shadowFalloff(float t, float shadowPower) {
+    if (abs(shadowPower - 1.0) < 1e-3)
+        return t;
+    if (abs(shadowPower - 2.0) < 1e-3)
+        return t * t;
+    if (abs(shadowPower - 3.0) < 1e-3)
+        return t * t * t;
+    if (abs(shadowPower - 4.0) < 1e-3) {
+        float t2 = t * t;
+        return t2 * t2;
+    }
+    return pow(t, shadowPower);
+}
+
 float pixAlphaRoundedDistance(float distanceToCorner, float radius, float range, float shadowPower) {
     if (distanceToCorner > radius) {
         return 0.0;
     }
 
     if (distanceToCorner > radius - range) {
-        return pow((range - (distanceToCorner - radius + range)) / range, shadowPower); // i think?
+        return shadowFalloff((range - (distanceToCorner - radius + range)) / range, shadowPower);
     }
 
     return 1.0;
 }
 
 float modifiedLength(vec2 a, float roundingPower) {
-    return pow(pow(abs(a.x), roundingPower) + pow(abs(a.y), roundingPower), 1.0 / roundingPower);
+    return distanceWithRounding(abs(a), roundingPower);
 }
 
 bool pointInRoundedRect(vec2 pixCoord, vec2 tl, vec2 br, vec4 radii, float roundingPower) {
@@ -117,7 +131,7 @@ vec4
 
         if (smallest < range) {
             // between border and max shadow distance
-            pixColor[3] = pixColor[3] * pow((smallest / range), shadowPower);
+            pixColor[3] = pixColor[3] * shadowFalloff(smallest / range, shadowPower);
         }
     }
 
