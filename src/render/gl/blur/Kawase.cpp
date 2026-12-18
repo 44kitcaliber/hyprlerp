@@ -161,11 +161,15 @@ CDualKawaseBlurProvider::SBlurParams CDualKawaseBlurProvider::resolveBlurParams(
     const float rawSample = m_material->sampleRadius(ctx);
     params.samplePad      = rawSample > 0.F ? (std::ceil(rawSample) + 2.F) : 0.F;
 
-    const auto req               = m_material->requirements();
+    static auto PBLURCONTRAST   = CConfigValue<Config::FLOAT>("decoration:blur:contrast");
+    static auto PBLURBRIGHTNESS = CConfigValue<Config::FLOAT>("decoration:blur:brightness");
+
+    const auto  req              = m_material->requirements();
     params.requiresPreparedInput = req.preparedInput;
     params.rawBackdrop           = req.rawBackdrop;
     params.skipCM                = !m_impl.m_cmSupported || !Render::renderer()->workBufferImageDescription(ctx)->needsCM(getDefaultImageDescription());
-    params.skipPrepare           = params.rawBackdrop && params.skipCM && !params.requiresPreparedInput;
+    const bool identityPrepare   = params.rawBackdrop || (*PBLURCONTRAST == 1.0F && *PBLURBRIGHTNESS <= 1.0F);
+    params.skipPrepare           = identityPrepare && params.skipCM && !params.requiresPreparedInput;
     params.cacheableMaterial     = (params.rawBackdrop || req.finishFragment == SH_FRAG_BLURFINISH) && !params.requiresPreparedInput;
     return params;
 }
@@ -191,6 +195,7 @@ uint64_t CDualKawaseBlurProvider::computeCacheParamsHash(const SBlurParams& para
     static auto PBLURVIBRANCYDARKNESS = CConfigValue<Config::FLOAT>("decoration:blur:vibrancy_darkness");
     static auto PBLURCONTRAST         = CConfigValue<Config::FLOAT>("decoration:blur:contrast");
     static auto PBLURBRIGHTNESS       = CConfigValue<Config::FLOAT>("decoration:blur:brightness");
+    static auto PBLURNOISE            = CConfigValue<Config::FLOAT>("decoration:blur:noise");
 
     uint64_t    paramsHash = BH::SEED;
     BH::mix(paramsHash, sc<uint64_t>(params.blurPasses));
@@ -323,6 +328,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     static auto PBLURVIBRANCYDARKNESS = CConfigValue<Config::FLOAT>("decoration:blur:vibrancy_darkness");
     static auto PBLURCONTRAST         = CConfigValue<Config::FLOAT>("decoration:blur:contrast");
     static auto PBLURBRIGHTNESS       = CConfigValue<Config::FLOAT>("decoration:blur:brightness");
+    static auto PBLURNOISE            = CConfigValue<Config::FLOAT>("decoration:blur:noise");
 
     CRegion     outputDamage{originalDamage};
     outputDamage.intersect(MONITORBOX);
@@ -344,8 +350,12 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     const bool        skipPrepare             = PARAMS.skipPrepare;
     const bool        halfResFinish           = PARAMS.cacheableMaterial && BLUR_PASSES >= 1;
     const bool        singlePassHalfUp        = halfResFinish && BLUR_PASSES == 1;
-    const bool        directFinish            = context.skipFinish && RAW_BACKDROP && skipCM && halfResFinish && !outputDamage.empty();
-    const bool halfResOutput = !directFinish && halfResFinish && !RAW_BACKDROP && skipCM && MATERIAL_REQUIREMENTS.finishFragment == SH_FRAG_BLURFINISH && !outputDamage.empty();
+    const bool        liquidDirectFinish      = context.skipFinish && RAW_BACKDROP && skipCM && halfResFinish && !outputDamage.empty();
+    const bool        identityFinish          = !RAW_BACKDROP && skipCM && halfResFinish && !outputDamage.empty() && MATERIAL_REQUIREMENTS.finishFragment == SH_FRAG_BLURFINISH &&
+        *PBLURNOISE <= 0.0F && *PBLURBRIGHTNESS >= 1.0F;
+    const bool directFinish   = liquidDirectFinish || identityFinish;
+    const bool halfResOutput  = !directFinish && halfResFinish && !RAW_BACKDROP && skipCM && MATERIAL_REQUIREMENTS.finishFragment == SH_FRAG_BLURFINISH && !outputDamage.empty();
+    const bool needHalfFinish = halfResOutput || (identityFinish && !skipPrepare);
 
     SP<CGLFramebuffer> POUTPUTFB;
     if (!directFinish && !halfResOutput) {
@@ -358,7 +368,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     const bool      wantCache =
         ctx.m_backdropHash != 0 && halfResFinish && !ctx.readOnlyEffects() && ctx.m_mode == RENDER_MODE_NORMAL && source == ctx.m_data.currentFB && !outputDamage.empty();
 
-    SMonitorBlurPyramid* pyramid = BLUR_PASSES > 0 ? acquirePyramid(ctx, pyramidFormat, BLUR_PASSES, singlePassHalfUp, halfResOutput) : nullptr;
+    SMonitorBlurPyramid* pyramid = BLUR_PASSES > 0 ? acquirePyramid(ctx, pyramidFormat, BLUR_PASSES, singlePassHalfUp, needHalfFinish) : nullptr;
     if (BLUR_PASSES == 0 && ctx.m_data.pMonitor) {
         if (auto* p = findPyramid(ctx.m_data.pMonitor.lock())) {
             for (auto& lvl : p->levels)
@@ -437,8 +447,8 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
             workingDamage.expand(kRad + 4.F);
         workingDamage.intersect(MONITORBOX);
 
+        const bool halfResPrepare = needHalfFinish && !skipPrepare && pyramid && pyramid->halfFinish;
         if (!skipPrepare) {
-            const bool halfResPrepare = halfResOutput && pyramid && pyramid->halfFinish;
             if (halfResPrepare) {
                 PPREPAREDFB = pyramid->halfFinish;
             } else {
@@ -530,7 +540,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
             auto downShader = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR1));
             for (int64_t i = 1; i <= BLUR_PASSES; ++i) {
                 const auto& srcFB       = (i == 1) ? currentRenderToFB : pyramid->levels[i - 1];
-                const float radiusScale = (i == 1 && halfResOutput && !skipPrepare) ? 0.5F : 1.0F;
+                const float radiusScale = (i == 1 && halfResPrepare) ? 0.5F : 1.0F;
                 runMipPass(downShader, SH_FRAG_BLUR1, srcFB, pyramid->levels[i], workingDamage, radiusScale);
             }
 
@@ -594,7 +604,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     }
 
     if (directFinish) {
-        if (context.skippedFinishOut)
+        if (liquidDirectFinish && context.skippedFinishOut)
             *context.skippedFinishOut = true;
         if (currentRenderToFB && currentRenderToFB->getTexture()) {
             m_impl.setActiveTexture(GL_TEXTURE0);
@@ -604,10 +614,8 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     }
 
     {
-        static auto PBLURNOISE = CConfigValue<Config::FLOAT>("decoration:blur:noise");
-
-        const int   outW = std::max(1, sc<int>(POUTPUTFB->m_size.x));
-        const int   outH = std::max(1, sc<int>(POUTPUTFB->m_size.y));
+        const int outW = std::max(1, sc<int>(POUTPUTFB->m_size.x));
+        const int outH = std::max(1, sc<int>(POUTPUTFB->m_size.y));
 
         POUTPUTFB->bind();
         if (!halfResOutput)

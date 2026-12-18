@@ -18,7 +18,8 @@ bool CGLFramebuffer::internalAlloc(int w, int h, uint32_t drmFormat) {
     CFramebufferBindingGuard bindings{Render::GL::gl()};
     m_tempBuf = false;
 
-    if (!m_tex) {
+    const bool createdTex = !m_tex;
+    if (createdTex) {
         m_tex = Render::renderer()->createTexture();
         m_tex->allocate({w, h}, drmFormat);
         m_tex->bind();
@@ -26,6 +27,8 @@ bool CGLFramebuffer::internalAlloc(int w, int h, uint32_t drmFormat) {
         m_tex->setTexParameter(GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         m_tex->setTexParameter(GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         m_tex->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        const auto format = getPixelFormatFromDRM(drmFormat);
+        glTexImage2D(GL_TEXTURE_2D, 0, format->glInternalFormat ? format->glInternalFormat : format->glFormat, w, h, 0, format->glFormat, format->glType, nullptr);
     }
 
     if (!m_fbAllocated) {
@@ -33,9 +36,6 @@ bool CGLFramebuffer::internalAlloc(int w, int h, uint32_t drmFormat) {
         m_fbAllocated = true;
     }
 
-    const auto format = getPixelFormatFromDRM(drmFormat);
-    m_tex->bind();
-    glTexImage2D(GL_TEXTURE_2D, 0, format->glInternalFormat ? format->glInternalFormat : format->glFormat, w, h, 0, format->glFormat, format->glType, nullptr);
     Render::GL::gl()->bindFramebuffer(GL_FRAMEBUFFER, m_fb);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_tex->m_texID, 0);
 
@@ -54,8 +54,12 @@ bool CGLFramebuffer::internalAlloc(int w, int h, uint32_t drmFormat) {
     }
 
     if (m_stencilTex && m_stencilTex->ok()) {
-        m_stencilTex->bind();
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, w, h, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
+        if (m_stencilTex->m_size != Vector2D{w, h}) {
+            m_stencilTex->bind();
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, w, h, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
+            m_stencilTex->m_size = {w, h};
+            m_stencilTex->unbind();
+        }
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, m_stencilTex->m_texID, 0);
 
         glDisable(GL_DEPTH_TEST);
@@ -65,9 +69,6 @@ bool CGLFramebuffer::internalAlloc(int w, int h, uint32_t drmFormat) {
 
     auto status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
     RASSERT((status == GL_FRAMEBUFFER_COMPLETE), "Framebuffer incomplete, couldn't create! (FB status: {}, GL Error: 0x{:x})", status, sc<int>(glGetError()));
-
-    if (m_stencilTex && m_stencilTex->ok())
-        m_stencilTex->unbind();
 
     LOG(Log::DEBUG, "Framebuffer \"{}\" created, status {}", m_name, status);
 
@@ -226,10 +227,14 @@ bool CGLFramebuffer::readPixels(CHLBufferReference buffer, uint32_t offsetX, uin
     } else if (glFormat == GL_RGBA)
         glFormat = GL_BGRA_EXT;
 
-    // This could be optimized by using a pixel buffer object to make this async,
-    // but really clients should just use a dma buffer anyways.
+    // Use core GLES 3.0 GL_PACK_ROW_LENGTH so strided/subregion readbacks finish in one call.
+    const auto pixelBytes = pixelsPerBlock(PFORMAT) == 1 ? sc<size_t>(PFORMAT->bytesPerBlock) : 0;
     if (rowOffset == 0 && rowBytes == strideBytes) {
         glReadPixels(offsetX, offsetY, readWidth, readHeight, glFormat, PFORMAT->glType, pixelData + sc<size_t>(offsetY) * strideBytes);
+    } else if (pixelBytes > 0 && strideBytes % pixelBytes == 0) {
+        glPixelStorei(GL_PACK_ROW_LENGTH, sc<GLint>(strideBytes / pixelBytes));
+        glReadPixels(offsetX, offsetY, readWidth, readHeight, glFormat, PFORMAT->glType, pixelData + sc<size_t>(offsetY) * strideBytes + rowOffset);
+        glPixelStorei(GL_PACK_ROW_LENGTH, 0);
     } else {
         for (uint32_t i = 0; i < readHeight; ++i) {
             const auto y = offsetY + i;

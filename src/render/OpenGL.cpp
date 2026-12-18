@@ -641,11 +641,6 @@ void CHyprOpenGLImpl::initDRMFormats() {
         // EGL can always do implicit modifiers.
         mods.push_back(DRM_FORMAT_MOD_INVALID);
 
-        dmaFormats.push_back(SDRMFormat{
-            .drmFormat = fmt,
-            .modifiers = mods,
-        });
-
         std::vector<std::pair<uint64_t, std::string>> modifierData;
         // reserve number of elements to avoid reallocations
         modifierData.reserve(mods.size());
@@ -659,19 +654,27 @@ void CHyprOpenGLImpl::initDRMFormats() {
         }
         free(fmtName); // NOLINT(cppcoreguidelines-no-malloc)
 
-        mods.clear();
-        std::ranges::sort(modifierData, [](const auto& a, const auto& b) {
-            if (a.first == 0)
-                return false;
-            if (a.second.contains("DCC"))
-                return false;
-            return true;
-        });
+        auto modRank = [](const std::pair<uint64_t, std::string>& m) -> int {
+            if (m.first == DRM_FORMAT_MOD_INVALID)
+                return 3;
+            if (m.first == DRM_FORMAT_MOD_LINEAR)
+                return 2;
+            if (m.second.contains("DCC"))
+                return 1;
+            return 0;
+        };
+        std::ranges::stable_sort(modifierData, [&](const auto& a, const auto& b) { return modRank(a) < modRank(b); });
 
+        mods.clear();
         for (auto const& [m, name] : modifierData) {
             LOG(Log::DEBUG, "EGL: | with modifier {} (0x{:x})", name, m);
             mods.emplace_back(m);
         }
+
+        dmaFormats.push_back(SDRMFormat{
+            .drmFormat = fmt,
+            .modifiers = std::move(mods),
+        });
     }
 
     LOG(Log::DEBUG, "EGL: {} formats found in total. Some modifiers may be omitted as they are external-only.", dmaFormats.size());
@@ -1368,7 +1371,10 @@ void CHyprOpenGLImpl::renderRectWithDamageInternal(CRenderContext& ctx, const CB
     CBox newBox = box;
     ctx.m_data.renderModif.applyToBox(newBox);
 
-    const auto  ROUNDING = data.round.clamped(newBox.size());
+    const auto ROUNDING     = data.round.clamped(newBox.size());
+    const bool BLEND_BEFORE = m_blend;
+    if (col.a >= 1.F && !ROUNDING.isRounded())
+        blend(false);
     const auto& glMatrix = Render::renderer()->projectBoxToTarget(ctx, newBox);
 
     auto        shader = useShader(getShaderVariant(SH_FRAG_QUAD, (ROUNDING.isRounded() ? SH_FEAT_ROUNDING : SH_FEAT_UNKNOWN) | globalFeatures(ctx)));
@@ -1404,6 +1410,7 @@ void CHyprOpenGLImpl::renderRectWithDamageInternal(CRenderContext& ctx, const CB
 
     glBindVertexArray(0);
     disableScissor();
+    blend(BLEND_BEFORE);
 }
 
 void CHyprOpenGLImpl::renderTexture(CRenderContext& ctx, SP<ITexture> tex, const CBox& box, STextureRenderData data) {

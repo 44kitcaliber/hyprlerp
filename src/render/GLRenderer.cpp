@@ -189,9 +189,10 @@ void CHyprGLRenderer::submitBufferUses(std::vector<SSurfaceBufferUse> uses, PHLM
             inFenceMonitor->m_inFence = eglSync->takeFd();
 #ifdef SYNC_IOC_SET_DEADLINE
             if (inFenceMonitor->m_inFence.isValid() && inFenceMonitor->m_refreshRate > 0.F) {
-                const int64_t     nowNs      = std::chrono::duration_cast<std::chrono::nanoseconds>(Time::steadyNow().time_since_epoch()).count();
-                const int64_t     intervalNs = sc<int64_t>(1e9 / std::max(inFenceMonitor->m_refreshRate, 1.F));
-                const int64_t     deadlineNs = std::max<int64_t>(0, nowNs + intervalNs - 1'000'000LL);
+                const auto        now        = Time::steadyNow();
+                const auto        target     = inFenceMonitor->predictNextPresentTime(now);
+                const auto        deadline   = std::max(now, target - std::chrono::nanoseconds(1'000'000));
+                const int64_t     deadlineNs = std::max<int64_t>(0, std::chrono::duration_cast<std::chrono::nanoseconds>(deadline.time_since_epoch()).count());
                 sync_set_deadline args{.deadline_ns = sc<uint64_t>(deadlineNs), .pad = 0};
                 ioctl(inFenceMonitor->m_inFence.get(), SYNC_IOC_SET_DEADLINE, &args);
             }
@@ -264,6 +265,9 @@ SP<ITexture> CHyprGLRenderer::createStencilTexture(const int width, const int he
     Render::GL::gl()->makeEGLCurrent();
     auto tex = makeShared<CGLTexture>();
     tex->allocate({width, height});
+    tex->bind();
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, width, height, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
+    tex->unbind();
 
     return tex;
 }

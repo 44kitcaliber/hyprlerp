@@ -18,6 +18,8 @@ void CGpuFrameTimer::init(std::string_view extensions) {
     m_glGetQueryObject64 = rc<PFNGLGETQUERYOBJECTUI64VEXTPROC>(eglGetProcAddress("glGetQueryObjectui64vEXT"));
 
     if (m_glQueryCounter && m_glGetQueryObjectiv && m_glGetQueryObject64) {
+        GLint disjoint = 0;
+        glGetIntegerv(GL_GPU_DISJOINT_EXT, &disjoint);
         m_supported = true;
         LOG(Log::DEBUG, "GL_EXT_disjoint_timer_query enabled for non-blocking GPU frame timing");
     }
@@ -27,7 +29,18 @@ void CGpuFrameTimer::beginFrame(PHLMONITOR pMonitor) {
     if (!m_supported || !pMonitor)
         return;
 
-    auto& state = m_monitors[pMonitor];
+    auto& state    = m_monitors[pMonitor];
+    GLint disjoint = 0;
+    glGetIntegerv(GL_GPU_DISJOINT_EXT, &disjoint);
+    if (disjoint != 0) {
+        for (auto& [mon, monState] : m_monitors) {
+            for (auto& slot : monState.ring) {
+                if (slot.pending)
+                    slot.disjoint = true;
+            }
+        }
+    }
+
     if (pMonitor->m_frameScheduler) {
         const auto NOW = std::chrono::steady_clock::now();
         for (auto& slot : state.ring) {
@@ -39,8 +52,10 @@ void CGpuFrameTimer::beginFrame(PHLMONITOR pMonitor) {
                 continue;
             GLuint64 gpuEndNs = 0;
             m_glGetQueryObject64(slot.query, GL_QUERY_RESULT, &gpuEndNs);
-            slot.pending = false;
-            if (gpuEndNs >= slot.gpuStartNs) {
+            const bool isDisjoint = slot.disjoint;
+            slot.pending          = false;
+            slot.disjoint         = false;
+            if (!isDisjoint && gpuEndNs >= slot.gpuStartNs) {
                 const auto gpuDur = std::chrono::nanoseconds(static_cast<int64_t>(gpuEndNs - slot.gpuStartNs));
                 pMonitor->m_frameScheduler->recordRenderTime(std::max(gpuDur, slot.cpuDuration), NOW, true);
             }
@@ -79,6 +94,7 @@ void CGpuFrameTimer::endFrame(PHLMONITOR pMonitor) {
     slot.cpuStart    = state.activeCpuStart;
     slot.cpuDuration = std::chrono::steady_clock::now() - state.activeCpuStart;
     slot.pending     = true;
+    slot.disjoint    = false;
     state.nextSlot   = (state.nextSlot + 1) % state.ring.size();
 }
 

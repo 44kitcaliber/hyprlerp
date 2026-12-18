@@ -409,13 +409,15 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
                         }),
 
                         surfaceDamage());
-        } else if (SURFACE_OPAQUE && ALPHA >= 1.F && OVERALL_ALPHA >= 1.F && rounding.isRounded() && !m_renderData.renderingTransformedSource && !m_data.roundingBox.has_value() &&
-                   m_data.surfaceCounter == 0 && (!HAS_RENDER_MODIF || std::ranges::none_of(m_renderData.renderModif.modifs, [](const auto& m) {
+        } else if (ALPHA >= 1.F && OVERALL_ALPHA >= 1.F && m_data.discardMode == 0 && !m_renderData.renderingTransformedSource && !m_data.roundingBox.has_value() &&
+                   m_data.surfaceCounter == 0 &&
+                   ((SURFACE_OPAQUE && rounding.isRounded()) || (!SURFACE_OPAQUE && !m_data.liquid && m_data.surface && !m_data.surface->m_current.opaque.empty())) &&
+                   (!HAS_RENDER_MODIF || std::ranges::none_of(m_renderData.renderModif.modifs, [](const auto& m) {
                        return m.first == SRenderModifData::RMOD_TYPE_ROTATE || m.first == SRenderModifData::RMOD_TYPE_ROTATECENTER;
                    }))) {
-            // Split opaque rounded surfaces into an unblended interior draw (no rounding/discard)
-            // and a blended corner-only draw so ~97% of pixels avoid framebuffer DRAM reads,
-            // including axis-aligned scale+translate cards (Mission Control / workspace zoom).
+            // Split opaque regions of rounded or partial-opaque (CSD) surfaces into an unblended
+            // interior draw (no rounding/discard) and a blended remainder draw so the bulk of
+            // window pixels avoid framebuffer DRAM reads, including axis-aligned scale+translate cards.
             const CRegion fullDmg = surfaceDamage();
             CBox          modBox  = windowBox;
             auto          modRnd  = rounding;
@@ -423,22 +425,84 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
                 m_renderData.renderModif.applyToBox(modBox);
                 modRnd = rounding * m_renderData.renderModif.combinedScale();
             }
-            CRegion interior = fullDmg.copy();
-            subtractRoundedCorners(interior, modBox, modRnd.clamped(modBox.size()), 1.0, HAS_RENDER_MODIF ? 2.0 : 1.0);
-            if (HAS_RENDER_MODIF) {
-                const double ix1 = std::ceil(modBox.x) + 1.0;
-                const double iy1 = std::ceil(modBox.y) + 1.0;
-                const double ix2 = std::floor(modBox.x + modBox.width) - 1.0;
-                const double iy2 = std::floor(modBox.y + modBox.height) - 1.0;
-                if (ix2 > ix1 && iy2 > iy1)
-                    interior.intersect(CBox{ix1, iy1, ix2 - ix1, iy2 - iy1});
-                else
-                    interior.clear();
+
+            CRegion interior;
+            if (SURFACE_OPAQUE) {
+                interior = fullDmg.copy();
+                if (HAS_RENDER_MODIF) {
+                    const double ix1 = std::ceil(modBox.x) + 1.0;
+                    const double iy1 = std::ceil(modBox.y) + 1.0;
+                    const double ix2 = std::floor(modBox.x + modBox.width) - 1.0;
+                    const double iy2 = std::floor(modBox.y + modBox.height) - 1.0;
+                    if (ix2 > ix1 && iy2 > iy1)
+                        interior.intersect(CBox{ix1, iy1, ix2 - ix1, iy2 - iy1});
+                    else
+                        interior.clear();
+                }
+            } else {
+                std::optional<CBox> srcBox;
+                if (m_data.mainSurface && m_data.pWindow) {
+                    if (const auto CROP = m_data.pWindow->clientGeometryCrop(); CROP.has_value() && CROP->w > 0 && CROP->h > 0)
+                        srcBox = *CROP;
+                }
+                if (!srcBox.has_value() && m_data.surface->m_current.size == PROJSIZEUNSCALED && PROJSIZEUNSCALED.x > 0 && PROJSIZEUNSCALED.y > 0)
+                    srcBox = CBox{{}, PROJSIZEUNSCALED};
+
+                if (srcBox.has_value() && modBox.width > 2.0 && modBox.height > 2.0) {
+                    const Vector2D scale = modBox.size() / srcBox->size();
+                    const double   pad   = HAS_RENDER_MODIF ? 2.0 : 1.0;
+                    auto           rects = m_data.surface->m_current.opaque.getRects();
+                    size_t         count = 0;
+                    for (const auto& rect : rects) {
+                        auto box = CBox(rect.x1, rect.y1, rect.x2 - rect.x1, rect.y2 - rect.y1).intersection(*srcBox);
+                        if (box.empty())
+                            continue;
+
+                        box.translate(-srcBox->pos()).scale(scale).translate(modBox.pos());
+                        const double ix1 = std::ceil(box.x) + pad;
+                        const double iy1 = std::ceil(box.y) + pad;
+                        const double ix2 = std::floor(box.x + box.width) - pad;
+                        const double iy2 = std::floor(box.y + box.height) - pad;
+                        if (ix2 <= ix1 || iy2 <= iy1)
+                            continue;
+
+                        rects[count++] = {
+                            .x1 = sc<int32_t>(ix1),
+                            .y1 = sc<int32_t>(iy1),
+                            .x2 = sc<int32_t>(ix2),
+                            .y2 = sc<int32_t>(iy2),
+                        };
+                    }
+
+                    if (count > 0) {
+                        pixman_region32_t opaquePix = {};
+                        if (pixman_region32_init_rects(&opaquePix, rects.data(), sc<int>(count))) {
+                            interior = CRegion{&opaquePix};
+                            pixman_region32_fini(&opaquePix);
+                            interior.intersect(fullDmg);
+                        }
+                    }
+                }
             }
+
+            if (!interior.empty() && rounding.isRounded())
+                subtractRoundedCorners(interior, modBox, modRnd.clamped(modBox.size()), 1.0, HAS_RENDER_MODIF ? 2.0 : 1.0);
 
             CRegion corners = fullDmg.copy().subtract(interior);
 
-            auto    makeSurfaceTexData = [&](Math::SCornerRadii r) {
+            // For partial-opaque surfaces that still need a blended pass, only pay for a 2nd draw
+            // when the unblended interior is large enough to meaningfully save framebuffer bandwidth.
+            if (!SURFACE_OPAQUE && !interior.empty() && !corners.empty()) {
+                int64_t opaquePixels = 0;
+                for (const auto& r : interior.getRects())
+                    opaquePixels += sc<int64_t>(r.x2 - r.x1) * sc<int64_t>(r.y2 - r.y1);
+                if (opaquePixels < 4096) {
+                    interior.clear();
+                    corners = fullDmg;
+                }
+            }
+
+            auto makeSurfaceTexData = [&](Math::SCornerRadii r) {
                 return makeShared<CTexPassElement>(CTexPassElement::SRenderData{
                     .tex                   = TEXTURE,
                     .box                   = windowBox,

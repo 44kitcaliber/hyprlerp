@@ -30,7 +30,8 @@ namespace Render::GL {
             uint64_t                              gpuStartNs = 0;
             std::chrono::steady_clock::time_point cpuStart{};
             std::chrono::nanoseconds              cpuDuration{0};
-            bool                                  pending = false;
+            bool                                  pending  = false;
+            bool                                  disjoint = false;
         };
 
         struct SMonitorState {
