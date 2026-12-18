@@ -723,41 +723,21 @@ ActionResult Actions::center(std::optional<PHLWINDOW> w) {
 
 ActionResult Actions::snapWindow(Layout::eFloatingSnap snap, std::optional<PHLWINDOW> w) {
     auto window = xtract(w);
-    if (!window)
-        return {};
-
-    const auto TARGET = window->layoutTarget();
-    const auto SPACE  = TARGET ? TARGET->space() : nullptr;
-
-    if (window->isFloating()) {
+    if (window && window->isFloating()) {
+        const auto TARGET = window->layoutTarget();
+        const auto SPACE  = TARGET ? TARGET->space() : nullptr;
         if (SPACE && SPACE->algorithm() && SPACE->algorithm()->floatingAlgo())
             SPACE->algorithm()->floatingAlgo()->snapTarget(TARGET, snap);
         return {};
     }
 
     switch (snap) {
-        case Layout::FLOATING_SNAP_UP:
-            if (Fullscreen::controller()->getFullscreenModes(window).internal != Fullscreen::FSMODE_MAXIMIZED)
-                Fullscreen::controller()->setFullscreenMode(window, Fullscreen::FSMODE_MAXIMIZED, std::nullopt, std::nullopt);
-            break;
-        case Layout::FLOATING_SNAP_DOWN:
-            if (Fullscreen::controller()->isFullscreen(window))
-                Fullscreen::controller()->setFullscreenMode(window, Fullscreen::FSMODE_NONE, std::nullopt, std::nullopt);
-            else
-                window->setMinimized(true);
-            break;
-        case Layout::FLOATING_SNAP_LEFT:
-            if (TARGET)
-                Layout::mgr()->moveInDirection(TARGET, "l");
-            break;
-        case Layout::FLOATING_SNAP_RIGHT:
-            if (TARGET)
-                Layout::mgr()->moveInDirection(TARGET, "r");
-            break;
-        default: break;
+        case Layout::FLOATING_SNAP_LEFT: return moveFocus(Math::DIRECTION_LEFT);
+        case Layout::FLOATING_SNAP_RIGHT: return moveFocus(Math::DIRECTION_RIGHT);
+        case Layout::FLOATING_SNAP_UP: return moveFocus(Math::DIRECTION_UP);
+        case Layout::FLOATING_SNAP_DOWN: return moveFocus(Math::DIRECTION_DOWN);
+        default: return {};
     }
-
-    return {};
 }
 
 ActionResult Actions::moveCursorToCorner(int corner, std::optional<PHLWINDOW> w) {
