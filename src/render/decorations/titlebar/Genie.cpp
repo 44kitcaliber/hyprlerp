@@ -21,16 +21,23 @@ namespace {
     struct SGeniePose {
         double dockY        = 0.0;
         double bend         = 0.0;
+        double stretch      = 0.0;
         double slide        = 0.0;
-        double yShift       = 0.0;
+        double topFrameY    = 0.0;
+        double frameY       = 0.0;
+        double yScale       = 1.0;
         double visY0        = 0.0;
         double visY1        = 0.0;
         double funnelOrigin = 0.0;
         double funnelSpan   = 1.0;
         bool   downward     = true;
 
-        bool   visible() const {
-            return visY1 > visY0 + 0.5;
+        double screenY(double sourceY) const {
+            return topFrameY + (sourceY - frameY) * yScale;
+        }
+
+        bool visible() const {
+            return yScale > 1e-4 && (visY1 - visY0) * yScale > 0.5;
         }
     };
 
@@ -40,49 +47,62 @@ namespace {
         double screenY = 0.0;
     };
 
-    // Funnel bend finishes over the first 52% of progress while the window slides through the dock slot
-    // at 1:1 vertical proportions (clipped past the slot rather than squashed).
+    double cosEase(double t) {
+        const double C = std::clamp(t, 0.0, 1.0);
+        return 0.5 - 0.5 * std::cos(M_PI * C);
+    }
+
+    // Two-stage macOS Genie curve driven by linear progress:
+    // Stage 1 pins the leading edge while pinching the sides into a cosine S-curve funnel and
+    // stretching the trailing edge into the dock slot. Stage 2 slides the leading edge through
+    // that fixed screen-space funnel while proportionally foreshortening the window content.
     SGeniePose computePose(const CBox& source, const CBox& frame, const CBox& target, double progress) {
-        const double P      = std::clamp(progress, 0.0, 1.0);
-        const double BEND_U = std::clamp(P / 0.52, 0.0, 1.0);
-        const double BEND   = BEND_U * BEND_U * (3.0 - 2.0 * BEND_U);
-        const double SLIDE  = std::pow(P, 1.15);
-        const double DOCK_Y = target.y + target.h * 0.5;
+        const double P       = std::clamp(progress, 0.0, 1.0);
+        const double BEND    = cosEase(P / 0.68);
+        const double STRETCH = cosEase(P / 0.50);
+        const double SLIDE_U = std::clamp((P - 0.40) / 0.60, 0.0, 1.0);
+        const double SLIDE   = cosEase(std::pow(SLIDE_U, 1.15));
+        const double DOCK_Y  = target.y + target.h * 0.5;
+        const double FRAME_H = std::max(1.0, frame.h);
 
         SGeniePose   pose{
             .dockY    = DOCK_Y,
             .bend     = BEND,
+            .stretch  = STRETCH,
             .slide    = SLIDE,
+            .frameY   = frame.y,
             .downward = DOCK_Y >= frame.y + 1.0,
         };
 
         if (pose.downward) {
-            const double TOP_START = std::min(frame.y, source.y);
-            const double TRAVEL    = std::max(1.0, DOCK_Y - TOP_START);
-            pose.yShift            = SLIDE * TRAVEL;
-            const double CLIP_Y    = std::max(DOCK_Y, std::lerp(source.y + source.h, DOCK_Y, std::clamp(SLIDE * 4.0, 0.0, 1.0)));
-            pose.visY0             = source.y;
-            pose.visY1             = std::min(source.y + source.h, CLIP_Y - pose.yShift);
-            pose.funnelOrigin      = frame.y;
-            pose.funnelSpan        = std::max(1.0, DOCK_Y - frame.y);
+            const double TOP_Y = std::lerp(frame.y, DOCK_Y, SLIDE);
+            const double BOT_Y = std::max(TOP_Y, std::lerp(frame.y + frame.h, DOCK_Y, STRETCH));
+            pose.topFrameY     = TOP_Y;
+            pose.yScale        = (BOT_Y - TOP_Y) / FRAME_H;
+            const double CLIP  = std::max(DOCK_Y, std::lerp(source.y + source.h, DOCK_Y, std::clamp(STRETCH * 1.5, 0.0, 1.0)));
+            pose.visY0         = source.y;
+            pose.visY1         = pose.yScale > 1e-4 ? std::min(source.y + source.h, frame.y + (CLIP - TOP_Y) / pose.yScale) : source.y;
+            pose.funnelOrigin  = frame.y;
+            pose.funnelSpan    = std::max(1.0, DOCK_Y - frame.y);
         } else {
-            const double BOT_START = std::max(frame.y + frame.h, source.y + source.h);
-            const double TRAVEL    = std::max(1.0, BOT_START - DOCK_Y);
-            pose.yShift            = -SLIDE * TRAVEL;
-            const double CLIP_Y    = std::min(DOCK_Y, std::lerp(source.y, DOCK_Y, std::clamp(SLIDE * 4.0, 0.0, 1.0)));
-            pose.visY0             = std::max(source.y, CLIP_Y - pose.yShift);
-            pose.visY1             = source.y + source.h;
-            pose.funnelOrigin      = frame.y + frame.h;
-            pose.funnelSpan        = std::max(1.0, pose.funnelOrigin - DOCK_Y);
+            const double BOT_Y = std::lerp(frame.y + frame.h, DOCK_Y, SLIDE);
+            const double TOP_Y = std::min(BOT_Y, std::lerp(frame.y, DOCK_Y, STRETCH));
+            pose.topFrameY     = TOP_Y;
+            pose.yScale        = (BOT_Y - TOP_Y) / FRAME_H;
+            const double CLIP  = std::min(DOCK_Y, std::lerp(source.y, DOCK_Y, std::clamp(STRETCH * 1.5, 0.0, 1.0)));
+            pose.visY0         = pose.yScale > 1e-4 ? std::max(source.y, frame.y + (CLIP - TOP_Y) / pose.yScale) : source.y + source.h;
+            pose.visY1         = source.y + source.h;
+            pose.funnelOrigin  = frame.y + frame.h;
+            pose.funnelSpan    = std::max(1.0, pose.funnelOrigin - DOCK_Y);
         }
         return pose;
     }
 
     SRowEdges rowEdges(const SGeniePose& pose, const CBox& frame, const CBox& target, double sourceY) {
-        const double SCREEN_Y = sourceY + pose.yShift;
+        const double SCREEN_Y = pose.screenY(sourceY);
         const double RAW_S    = pose.downward ? (SCREEN_Y - pose.funnelOrigin) / pose.funnelSpan : (pose.funnelOrigin - SCREEN_Y) / pose.funnelSpan;
         const double S        = std::clamp(RAW_S, 0.0, 1.0);
-        const double FUNNEL   = 0.5 - 0.5 * std::cos(M_PI * std::pow(S, 0.94));
+        const double FUNNEL   = 0.5 - 0.5 * std::cos(M_PI * S);
         const double PULL     = pose.bend * FUNNEL;
         return {
             .left    = std::lerp(frame.x, target.x, PULL),
@@ -200,8 +220,8 @@ namespace {
         const double x11  = std::lerp(bot.left, bot.right, colT.back());
         const double minX = std::min({x00, x10, x01, x11});
         const double maxX = std::max({x00, x10, x01, x11});
-        const double minY = pose.visY0 + pose.yShift;
-        const double maxY = pose.visY1 + pose.yShift;
+        const double minY = pose.screenY(pose.visY0);
+        const double maxY = pose.screenY(pose.visY1);
         return {minX, minY, maxX - minX, maxY - minY};
     }
 
@@ -355,14 +375,13 @@ void CGenie::paint(Render::CRenderContext& ctx) const {
         const auto   earPose  = computePose(m_source, m_frame, m_target, EARLIEST);
         const double TRAIL_PX = maxCornerTravelPx(curPose, earPose, m_source, m_frame, m_target, MONITOR->m_scale);
         if (TRAIL_PX >= 2.0) {
-            const Vector2D OUT  = MONITOR->m_size;
-            const double   maxY = 56.0 / OUT.y;
-            const double   maxX = 40.0 / OUT.x;
-            const double   velY = std::clamp((curPose.yShift - earPose.yShift) / OUT.y, -maxY, maxY);
-
+            const Vector2D OUT       = MONITOR->m_size;
+            const double   maxY      = 56.0 / OUT.y;
+            const double   maxX      = 40.0 / OUT.x;
             const double   sampleY   = std::lerp(curPose.visY0, curPose.visY1, curPose.downward ? 0.85 : 0.15);
             const auto     rowCur    = rowEdges(curPose, m_frame, m_target, sampleY);
             const auto     rowEar    = rowEdges(earPose, m_frame, m_target, sampleY);
+            const double   velY      = std::clamp((rowCur.screenY - rowEar.screenY) / OUT.y, -maxY, maxY);
             const double   midCur    = 0.5 * (rowCur.left + rowCur.right);
             const double   midEar    = 0.5 * (rowEar.left + rowEar.right);
             const double   halfCur   = std::max(8.0, 0.5 * (rowCur.right - rowCur.left));

@@ -149,7 +149,11 @@ Style::Buttons Style::buttons() {
 
 SP<Style::Config> Style::minimize() {
     auto& v = vals();
-    return animConfig(v.minimizeConfig, *v.minimize, v.standard, "windowsMove");
+    // Genie computes its own symmetric two-stage macOS easing inside computePose(), so drive
+    // progress linearly to avoid double-easing and keep minimize/unminimize exact mirrors.
+    auto cfg            = animConfig(v.minimizeConfig, *v.minimize, v.standard, "windowsMove");
+    cfg->internalBezier = "linear";
+    return cfg;
 }
 
 SP<Style::Config> Style::hover() {
