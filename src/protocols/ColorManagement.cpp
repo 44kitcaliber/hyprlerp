@@ -40,10 +40,9 @@ CColorManager::CColorManager(SP<CWpColorManagerV1> resource) : m_resource(resour
     m_resource->sendSupportedPrimariesNamed(WP_COLOR_MANAGER_V1_PRIMARIES_ADOBE_RGB);
     m_resource->sendSupportedPrimariesNamed(WP_COLOR_MANAGER_V1_PRIMARIES_CIE1931_XYZ);
 
-    if (m_resource->version() == 1) {
+    if (m_resource->version() == 1)
         m_resource->sendSupportedTfNamed(WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_SRGB);
-        m_resource->sendSupportedTfNamed(WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_EXT_SRGB);
-    } else
+    else
         m_resource->sendSupportedTfNamed(WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_COMPOUND_POWER_2_4);
 
     m_resource->sendSupportedTfNamed(WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_GAMMA22);
@@ -288,15 +287,16 @@ CColorManagementSurface::CColorManagementSurface(SP<CWpColorManagementSurfaceV1>
     if UNLIKELY (!good())
         return;
 
-    m_client           = m_resource->client();
-    m_imageDescription = getDefaultImageDescription();
+    m_client = m_resource->client();
 
     m_resource->setDestroy([this](CWpColorManagementSurfaceV1* r) {
         LOG(Log::TRACE, "Destroy wp cm surface {}", (uintptr_t)m_surface.get());
+        setPendingImageDescription(0);
         PROTO::colorManagement->destroyResource(this);
     });
     m_resource->setOnDestroy([this](CWpColorManagementSurfaceV1* r) {
         LOG(Log::TRACE, "Destroy wp cm surface {}", (uintptr_t)m_surface.get());
+        setPendingImageDescription(0);
         PROTO::colorManagement->destroyResource(this);
     });
 
@@ -330,8 +330,7 @@ CColorManagementSurface::CColorManagementSurface(SP<CWpColorManagementSurfaceV1>
             return;
         }
 
-        setHasImageDescription(true);
-        m_imageDescription = imageDescription->get()->m_settings;
+        setPendingImageDescription(imageDescription->get()->m_settings->id());
     });
     m_resource->setUnsetImageDescription([this](CWpColorManagementSurfaceV1* r) {
         LOG(Log::TRACE, "Unset image description for surface={}", (uintptr_t)r);
@@ -341,8 +340,7 @@ CColorManagementSurface::CColorManagementSurface(SP<CWpColorManagementSurfaceV1>
             return;
         }
 
-        m_imageDescription = getDefaultImageDescription();
-        setHasImageDescription(false);
+        setPendingImageDescription(0);
     });
 }
 
@@ -360,16 +358,23 @@ const SImageDescription& CColorManagementSurface::imageDescription() {
         return getDefaultImageDescription()->value(); // JIC default settings change
     }
 
-    return m_imageDescription->value();
+    return imageDescriptionPtr()->value();
+}
+
+PImageDescription CColorManagementSurface::imageDescriptionPtr() {
+    return hasImageDescription() ? CImageDescription::from(m_surface->m_current.imageDescriptionId) : getDefaultImageDescription();
 }
 
 bool CColorManagementSurface::hasImageDescription() {
-    return m_hasImageDescription;
+    return m_surface && m_surface->m_current.imageDescriptionId != 0;
 }
 
-void CColorManagementSurface::setHasImageDescription(bool has) {
-    m_hasImageDescription = has;
-    m_needsNewMetadata    = true;
+void CColorManagementSurface::setPendingImageDescription(uint64_t id) {
+    if (!m_surface)
+        return;
+
+    m_surface->m_pending.imageDescriptionId           = id;
+    m_surface->m_pending.updated.bits.colorManagement = true;
 }
 
 const hdr_output_metadata& CColorManagementSurface::hdrMetadata() {
@@ -378,29 +383,25 @@ const hdr_output_metadata& CColorManagementSurface::hdrMetadata() {
 
 void CColorManagementSurface::setHDRMetadata(const hdr_output_metadata& metadata) {
     m_hdrMetadata          = metadata;
-    m_lastImageDescription = m_imageDescription;
-    m_needsNewMetadata     = false;
+    m_lastImageDescription = imageDescriptionPtr();
 }
 
 bool CColorManagementSurface::needsHdrMetadataUpdate() {
-    if (!m_needsNewMetadata)
-        return false;
-    if (m_imageDescription == m_lastImageDescription)
-        m_needsNewMetadata = false;
-    return m_needsNewMetadata;
+    return imageDescriptionPtr() != m_lastImageDescription;
 }
 
 bool CColorManagementSurface::isHDR() {
-    return m_imageDescription->value().transferFunction == CM_TRANSFER_FUNCTION_ST2084_PQ || m_imageDescription->value().transferFunction == CM_TRANSFER_FUNCTION_HLG ||
-        isWindowsScRGB();
+    const auto TF = imageDescriptionPtr()->value().transferFunction;
+    return TF == CM_TRANSFER_FUNCTION_ST2084_PQ || TF == CM_TRANSFER_FUNCTION_HLG || isWindowsScRGB();
 }
 
 bool CColorManagementSurface::isWindowsScRGB() {
-    return m_imageDescription->value().primariesNamed == CM_PRIMARIES_SRGB && m_imageDescription->value().transferFunction == CM_TRANSFER_FUNCTION_EXT_LINEAR;
+    const auto& DESC = imageDescriptionPtr()->value();
+    return DESC.primariesNamed == CM_PRIMARIES_SRGB && DESC.transferFunction == CM_TRANSFER_FUNCTION_EXT_LINEAR;
 }
 
 bool CColorManagementSurface::isScanoutable() {
-    const auto TF = m_imageDescription->value().transferFunction;
+    const auto TF = imageDescriptionPtr()->value().transferFunction;
     return TF != CM_TRANSFER_FUNCTION_EXT_LINEAR && TF != CM_TRANSFER_FUNCTION_HLG;
 }
 
@@ -589,6 +590,9 @@ CColorManagementParametricCreator::CColorManagementParametricCreator(SP<CWpImage
 
         // FIXME actually check support
 
+        if (!(m_valuesSet & PC_LUMINANCES) && m_settings.transferFunction == CM_TRANSFER_FUNCTION_BT1886)
+            m_settings.luminances = {.min = 0.01F, .max = 100, .reference = 100};
+
         if ((m_valuesSet & PC_TF) && !(m_valuesSet & PC_LUMINANCES)) {
             m_settings.luminances = {
                 .min       = m_settings.getTFMinLuminance(),
@@ -614,6 +618,16 @@ CColorManagementParametricCreator::CColorManagementParametricCreator(SP<CWpImage
             return;
         }
 
+        const bool IS_V1 = r->version() == 1;
+        if (!IS_V1 && tf == WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_SRGB) {
+            r->error(WP_IMAGE_DESCRIPTION_CREATOR_PARAMS_V1_ERROR_INVALID_TF, "Transfer function is deprecated since version 2");
+            return;
+        }
+        if (IS_V1 && tf == WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_COMPOUND_POWER_2_4) {
+            r->error(WP_IMAGE_DESCRIPTION_CREATOR_PARAMS_V1_ERROR_INVALID_TF, "Transfer function requires version 2");
+            return;
+        }
+
         switch (tf) {
             case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_SRGB: break;
             case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ: break;
@@ -626,7 +640,6 @@ CColorManagementParametricCreator::CColorManagementParametricCreator(SP<CWpImage
             case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_LOG_100: break;
             case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_LOG_316: break;
             case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_XVYCC: break;
-            case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_EXT_SRGB: break;
             case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST428: break;
             case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_COMPOUND_POWER_2_4: break;
             default: r->error(WP_IMAGE_DESCRIPTION_CREATOR_PARAMS_V1_ERROR_INVALID_TF, "Unsupported transfer function"); return;

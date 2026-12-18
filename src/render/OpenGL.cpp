@@ -1449,8 +1449,11 @@ void CHyprOpenGLImpl::passCMUniforms(WP<CShader> shader, const NColorManagement:
                                      const SCMSettings& settings) {
     shader->setUniformFloat2(SHADER_SRC_TF_RANGE, settings.srcTFRange.min, settings.srcTFRange.max);
     shader->setUniformFloat2(SHADER_DST_TF_RANGE, settings.dstTFRange.min, settings.dstTFRange.max);
+    shader->setUniformFloat(SHADER_BT1886_BLACK, settings.bt1886Black);
     shader->setUniformFloat(SHADER_DST_REF_LUMINANCE, settings.dstRefLuminance);
     shader->setUniformFloat(SHADER_MIRROR_SDR_WHITE, sc<float>(std::max(1, sdrMaxLuminance)));
+    shader->setUniformFloat(SHADER_MIRROR_SDR_BLACK, std::max(0.F, sdrMinLuminance));
+    shader->setUniformInt(SHADER_MIRROR_TF, settings.mirrorTF);
     shader->setUniformFloat(SHADER_MAX_LUMINANCE, settings.maxLuminance);
     shader->setUniformFloat(SHADER_DST_MAX_LUMINANCE, settings.dstMaxLuminance);
     shader->setUniformInt(SHADER_TONEMAP_MODE, settings.tonemapMode);
@@ -1458,8 +1461,9 @@ void CHyprOpenGLImpl::passCMUniforms(WP<CShader> shader, const NColorManagement:
     shader->setUniformFloat(SHADER_SDR_BRIGHTNESS, settings.sdrBrightnessMultiplier);
 
     if (!targetImageDescription->value().icc.present) {
-        const auto cacheKey = std::pair{imageDescription->id(), targetImageDescription->id()};
-        if (!primariesConversionCache.contains(cacheKey)) {
+        const auto cacheKey = std::pair{imageDescription->getPrimaries()->id(), targetImageDescription->getPrimaries()->id()};
+        auto       cached   = primariesConversionCache.find(cacheKey);
+        if (cached == primariesConversionCache.end()) {
             const auto& mat = settings.convertMatrix;
             // clang-format off
             const std::array<GLfloat, 9> glConvertMatrix = {
@@ -1468,9 +1472,9 @@ void CHyprOpenGLImpl::passCMUniforms(WP<CShader> shader, const NColorManagement:
                 mat[0][2], mat[1][2], mat[2][2], //
             };
             // clang-format on
-            primariesConversionCache.emplace(cacheKey, glConvertMatrix);
+            cached = primariesConversionCache.emplace(cacheKey, glConvertMatrix).first;
         }
-        shader->setUniformMatrix3fv(SHADER_CONVERT_MATRIX, 1, false, primariesConversionCache[cacheKey]);
+        shader->setUniformMatrix3fv(SHADER_CONVERT_MATRIX, 1, false, cached->second);
 
         const auto mat = settings.dstPrimaries2XYZ;
         // clang-format off
@@ -1615,7 +1619,7 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
 
         // if valid CM surface, use that as a source
         if (surface.valid() && surface->m_colorManagement.valid())
-            return CImageDescription::from(surface->m_colorManagement->imageDescription());
+            return surface->m_colorManagement->imageDescriptionPtr();
 
         if (data.cmBackToSRGB)
             return tex->m_imageDescription ? tex->m_imageDescription : WORK_BUFFER_IMAGE_DESCRIPTION;
@@ -1672,10 +1676,24 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         shaderFeatures |= SH_FEAT_LIQUID_FINISH;
 
     const bool EXPLICIT_SCENE = ctx.sceneResources() && ctx.sceneResources()->bufferDescription().has_value();
-    const bool skipCM         = !*PENABLECM || !m_cmSupported           /* CM unsupported or disabled */
+    bool       skipCM         = !*PENABLECM || !m_cmSupported           /* CM unsupported or disabled */
         || (!EXPLICIT_SCENE && ctx.m_data.pMonitor->doesNoShaderCM())   /* monitor-only optimization */
         || !SOURCE_IMAGE_DESCRIPTION->needsCM(TARGET_IMAGE_DESCRIPTION) /* Source and target have matching image descriptions */
         ;
+
+    SCMSettings settings          = {};
+    bool        mirrorOnlyTonemap = false;
+    if (!skipCM) {
+        settings = Render::renderer()->getCMSettings(ctx, SOURCE_IMAGE_DESCRIPTION, TARGET_IMAGE_DESCRIPTION, surface.valid() ? surface.lock() : nullptr, true,
+                                                     ctx.m_data.pMonitor->m_sdrMinLuminance, ctx.m_data.pMonitor->m_sdrMaxLuminance, true);
+
+        // the unmodified SDR copy of HDR content always needs an HDR -> SDR tonemap, even if the main target doesn't
+        const bool SRC_IS_HDR =
+            settings.sourceTF == CM_TRANSFER_FUNCTION_ST2084_PQ || settings.sourceTF == CM_TRANSFER_FUNCTION_HLG || settings.sourceTF == CM_TRANSFER_FUNCTION_EXT_LINEAR;
+        mirrorOnlyTonemap = !TARGET_IMAGE_DESCRIPTION->value().icc.present && !settings.needsTonemap && SRC_IS_HDR && (globalFeatures(ctx) & SH_FEAT_MIRROR);
+
+        skipCM = !mirrorOnlyTonemap && isNoOpConversion(SOURCE_IMAGE_DESCRIPTION, TARGET_IMAGE_DESCRIPTION, settings);
+    }
 
     if (ctx.m_data.pMonitor->needsACopyFB())
         LOG(Log::TRACE, "CM: render to FB skip={} {} -> {}", skipCM, SOURCE_IMAGE_DESCRIPTION->value(), TARGET_IMAGE_DESCRIPTION->value());
@@ -1701,26 +1719,16 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
     }
 
     if (!skipCM) {
-        const auto settings = Render::renderer()->getCMSettings(ctx, SOURCE_IMAGE_DESCRIPTION, TARGET_IMAGE_DESCRIPTION, surface.valid() ? surface.lock() : nullptr, true,
-                                                                ctx.m_data.pMonitor->m_sdrMinLuminance, ctx.m_data.pMonitor->m_sdrMaxLuminance, true);
-
         shaderFeatures |= SH_FEAT_CM;
 
-        // the unmodified SDR copy of HDR content always needs an HDR -> SDR tonemap, even if the main target doesn't
-        const bool SRC_IS_HDR = settings.sourceTF == CM_TRANSFER_FUNCTION_ST2084_PQ || settings.sourceTF == CM_TRANSFER_FUNCTION_HLG ||
-            settings.sourceTF == CM_TRANSFER_FUNCTION_EXT_LINEAR || settings.sourceTF == CM_TRANSFER_FUNCTION_EXT_SRGB;
-        const bool MIRROR_ONLY_TONEMAP = !TARGET_IMAGE_DESCRIPTION->value().icc.present && !settings.needsTonemap && SRC_IS_HDR && (globalFeatures(ctx) & SH_FEAT_MIRROR);
         // tonemap = off only applies to the main target, the mirror always needs the tonemap shader to clip
         const int MIRROR_TONEMAP_MODE = settings.tonemapMode == 0 ? 1 : settings.tonemapMode;
 
         if (TARGET_IMAGE_DESCRIPTION->value().icc.present)
             shaderFeatures |= SH_FEAT_ICC;
         else {
-            if (settings.needsTonemap || MIRROR_ONLY_TONEMAP) {
+            if (settings.needsTonemap || mirrorOnlyTonemap)
                 shaderFeatures |= SH_FEAT_TONEMAP;
-                if ((MIRROR_ONLY_TONEMAP ? MIRROR_TONEMAP_MODE : settings.tonemapMode) == 3)
-                    shaderFeatures |= SH_FEAT_ALT_TONEMAP;
-            }
 
             if (!data.finalMonitorCM && settings.needsSDRmod)
                 shaderFeatures |= SH_FEAT_SDR_MOD;
@@ -1733,7 +1741,7 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         passCMUniforms(shader, SOURCE_IMAGE_DESCRIPTION, TARGET_IMAGE_DESCRIPTION, true, ctx.m_data.pMonitor->m_sdrMinLuminance, ctx.m_data.pMonitor->m_sdrMaxLuminance, settings);
 
         // negative mode tells the shader to skip the main tonemap and only tonemap the mirror
-        if (MIRROR_ONLY_TONEMAP)
+        if (mirrorOnlyTonemap)
             shader->setUniformInt(SHADER_TONEMAP_MODE, -MIRROR_TONEMAP_MODE);
     } else {
         if (!shader)
@@ -2253,11 +2261,8 @@ static SShaderVariant getDecoVariant(CRenderContext& ctx) {
     if (IS_ICC)
         features |= SH_FEAT_ICC;
     else {
-        if (settings.needsTonemap) {
+        if (settings.needsTonemap)
             features |= SH_FEAT_TONEMAP;
-            if (settings.tonemapMode == 3)
-                features |= SH_FEAT_ALT_TONEMAP;
-        }
         if (settings.needsSDRmod)
             features |= SH_FEAT_SDR_MOD;
     }
@@ -2630,14 +2635,9 @@ bool CHyprOpenGLImpl::saveBufferForMirror(CRenderContext& ctx, const CBox& box) 
     auto              fb    = ctx.m_data.pMonitor->resources()->mirrorFB();
     auto              guard = Render::renderer()->bindTempFB(ctx, fb);
 
-    const auto        DESCRIPTION = TEX->m_imageDescription;
-    const CScopeGuard restoreDescription([&] { TEX->m_imageDescription = DESCRIPTION; });
-
-    // SDR white isn't at the reference luminance in HDR work buffers. Map it to the copy's white and let anything brighter clip.
-    if (!ctx.m_data.pMonitor->resources()->m_mirrorTex && ctx.m_data.pMonitor->m_imageDescription->value().transferFunction == CM_TRANSFER_FUNCTION_ST2084_PQ) {
-        const auto SDR_WHITE    = sc<uint32_t>(std::max(1, ctx.m_data.pMonitor->m_sdrMaxLuminance));
-        TEX->m_imageDescription = DESCRIPTION->with({.min = DESCRIPTION->value().luminances.min, .max = SDR_WHITE, .reference = SDR_WHITE});
-    }
+    const bool        OLD_CAPTURE_TONEMAP = ctx.m_captureTonemap;
+    const CScopeGuard restoreCaptureTonemap([&] { ctx.m_captureTonemap = OLD_CAPTURE_TONEMAP; });
+    ctx.m_captureTonemap = true;
 
     LOG(Log::TRACE, "CM: saveBufferForMirror {} -> {}", TEX->m_imageDescription->value(), ctx.m_data.currentFB->imageDescription()->value());
 

@@ -55,8 +55,8 @@ class CColorManagementSurface {
     WP<CWLSurfaceResource>                     m_surface;
 
     const NColorManagement::SImageDescription& imageDescription();
+    NColorManagement::PImageDescription        imageDescriptionPtr();
     bool                                       hasImageDescription();
-    void                                       setHasImageDescription(bool has);
     const hdr_output_metadata&                 hdrMetadata();
     void                                       setHDRMetadata(const hdr_output_metadata& metadata);
     bool                                       needsHdrMetadataUpdate();
@@ -65,12 +65,11 @@ class CColorManagementSurface {
     bool                                       isScanoutable(); // whether the TF can be signalled to a display
 
   private:
+    void                                setPendingImageDescription(uint64_t id);
+
     SP<CWpColorManagementSurfaceV1>     m_resource;
     wl_client*                          m_client = nullptr;
-    NColorManagement::PImageDescription m_imageDescription;
     NColorManagement::PImageDescription m_lastImageDescription;
-    bool                                m_hasImageDescription = false;
-    bool                                m_needsNewMetadata    = false;
     hdr_output_metadata                 m_hdrMetadata;
 };
 

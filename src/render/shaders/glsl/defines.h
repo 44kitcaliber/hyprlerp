@@ -8,7 +8,6 @@
 #define USE_ROUNDING     1
 #define USE_CM           1
 #define USE_TONEMAP      1
-#define USE_ALT_TONEMAP  0
 #define USE_SDR_MOD      1
 #define USE_BLUR         1
 #define USE_ICC          0

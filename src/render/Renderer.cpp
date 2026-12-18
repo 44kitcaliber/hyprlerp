@@ -2682,8 +2682,8 @@ SCMSettings IHyprRenderer::getCMSettings(CRenderContext& ctx, const NColorManage
     NColorManagement::eTransferFunction srcTF;
 
     int                                 tonemapMode = shouldUseSurface && ctx.m_data.currentWindow ? ctx.m_data.currentWindow->m_ruleApplicator->tonemap().valueOr(1) : 1;
-    if (ctx.m_clipTonemap)
-        tonemapMode = 2;
+    if (ctx.m_captureTonemap)
+        tonemapMode = 1;
 
     if (shouldUseSurface && ctx.m_data.surface.valid() &&
         (imageDescription->value().transferFunction == CM_TRANSFER_FUNCTION_GAMMA22 || imageDescription->value().transferFunction == CM_TRANSFER_FUNCTION_SRGB)) {
@@ -2719,21 +2719,41 @@ SCMSettings IHyprRenderer::getCMSettings(CRenderContext& ctx, const NColorManage
     // in HDR, we need to map the sources reference white onto the target by scaling srcTFRange
     const bool SRC_IS_HDR = srcTF == NColorManagement::CM_TRANSFER_FUNCTION_ST2084_PQ || srcTF == NColorManagement::CM_TRANSFER_FUNCTION_HLG ||
         srcTF == NColorManagement::CM_TRANSFER_FUNCTION_EXT_LINEAR;
-    // extended sRGB keeps its 80-nit encoding range, but carries a declared reference white like other HDR TFs
-    const bool  SRC_HAS_DECLARED_REF = SRC_IS_HDR || srcTF == NColorManagement::CM_TRANSFER_FUNCTION_EXT_SRGB;
-    const float SRC_REF            = SRC_HAS_DECLARED_REF ? sc<float>(std::max(1U, imageDescription->value().luminances.reference)) : imageDescription->value().getTFRefLuminance();
-    const float REF_SCALE          = needsSDRmod ? 1.F : sc<float>(targetImageDescription->value().luminances.reference) / SRC_REF;
-    const float SRC_MAX            = SRC_IS_HDR ? maxLuminance : (srcTF == NColorManagement::CM_TRANSFER_FUNCTION_EXT_SRGB ? std::max(srcTFMax, maxLuminance) : srcTFMax);
+    const float SRC_REF = SRC_IS_HDR ? sc<float>(std::max(1U, imageDescription->value().luminances.reference)) : imageDescription->value().getTFRefLuminance();
+
+    // HDR -> SDR captures of an HDR output: map the output's SDR black and white to the capture's, like the mirror copy
+    const auto& MON_DESC   = ctx.m_data.pMonitor->m_imageDescription->value();
+    const auto  DST_TF     = targetImageDescription->value().transferFunction;
+    const bool  ANCHOR_SDR = ctx.m_captureTonemap && SRC_IS_HDR && MON_DESC.transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_ST2084_PQ &&
+        (DST_TF == NColorManagement::CM_TRANSFER_FUNCTION_SRGB || DST_TF == NColorManagement::CM_TRANSFER_FUNCTION_GAMMA22);
+    const float SDR_WHITE          = sc<float>(std::max(1, sdrMaxLuminance));
+    const float DST_REF            = sc<float>(targetImageDescription->value().luminances.reference);
+    const float REF_SCALE          = needsSDRmod ? 1.F : ANCHOR_SDR ? sc<float>(std::max(1U, MON_DESC.luminances.reference)) / SRC_REF * DST_REF / SDR_WHITE : DST_REF / SRC_REF;
+    const float SRC_MAX            = SRC_IS_HDR ? maxLuminance : srcTFMax;
     const float scaledMaxLuminance = SRC_MAX * REF_SCALE;
 
     const bool  needsTonemap = scaledMaxLuminance >= dstMaxLuminance * 1.01;
 
-    auto        result = SCMSettings{
+    // map black and reference white to the output. Linear work buffers start at 0, use the black level of the final output there
+    const bool  IS_BT1886  = srcTF == NColorManagement::CM_TRANSFER_FUNCTION_BT1886;
+    const bool  MAP_BLACK  = !needsSDRmod && (IS_BT1886 || srcTF == NColorManagement::CM_TRANSFER_FUNCTION_SRGB || srcTF == NColorManagement::CM_TRANSFER_FUNCTION_GAMMA22);
+    const auto  BLACK_DESC = MAP_BLACK && targetImageDescription->value().transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_EXT_LINEAR ?
+        ctx.m_data.pMonitor->m_imageDescription :
+        targetImageDescription;
+    const float SRC_MIN    = MAP_BLACK ? BLACK_DESC->value().getTFMinLuminance() : srcTFMin * REF_SCALE;
+    const float SRC_MAX_NITS =
+        MAP_BLACK ? NColorManagement::mapBlackAndRefWhite(srcTFMin, srcTFMax, SRC_REF, SRC_MIN, targetImageDescription->value().luminances.reference) : srcTFMax * REF_SCALE;
+    const auto MIRROR_TEX = ctx.m_data.mainFB ? ctx.m_data.mainFB->getMirrorTexture() : nullptr;
+
+    auto       result = SCMSettings{
         .sourceTF        = srcTF,
         .targetTF        = targetImageDescription->value().transferFunction,
-        .srcTFRange      = {.min = srcTFMin * REF_SCALE, .max = srcTFMax * REF_SCALE},
-        .dstTFRange      = {.min = targetImageDescription->value().getTFMinLuminance(needsSDRmod ? sdrMinLuminance : -1),
+        .mirrorTF        = MIRROR_TEX && MIRROR_TEX->m_imageDescription ? MIRROR_TEX->m_imageDescription->value().transferFunction : NColorManagement::CM_TRANSFER_FUNCTION_SRGB,
+        .srcTFRange      = {.min = SRC_MIN, .max = SRC_MAX_NITS},
+        .dstTFRange      = {.min = ANCHOR_SDR ? std::max(0.F, sdrMinLuminance) * DST_REF / SDR_WHITE :
+                                                targetImageDescription->value().getTFMinLuminance(needsSDRmod ? sdrMinLuminance : -1),
                             .max = targetImageDescription->value().getTFMaxLuminance(needsSDRmod ? sdrMaxLuminance : -1)},
+        .bt1886Black     = IS_BT1886 ? std::pow(srcTFMin / srcTFMax, 1.F / 2.4F) : 0.F,
         .dstRefLuminance = targetImageDescription->value().luminances.reference,
         .convertMatrix   = matrix.mat(),
 
@@ -3300,14 +3320,18 @@ void IHyprRenderer::handleFullscreenSettings(PHLMONITOR pMonitor) {
     if (*PCT)
         pMonitor->m_output->state->setContentType(NContentType::toDRM(FULLSCREEN_WINDOW ? FULLSCREEN_WINDOW->getContentType() : CONTENT_TYPE_NONE));
 
-    if (FULLSCREEN_WINDOW != pMonitor->m_previousFSWindow || (!FULLSCREEN_WINDOW && pMonitor->m_noShaderCTM) || pMonitor->m_ctmUpdated) {
+    const auto FS_DESC    = FULLSCREEN_WINDOW ? pMonitor->getFSImageDescription() : std::nullopt;
+    const auto FS_DESC_ID = FS_DESC.has_value() ? FS_DESC.value()->id() : 0;
+
+    if (FULLSCREEN_WINDOW != pMonitor->m_previousFSWindow || FS_DESC_ID != pMonitor->m_previousFSDescId || (!FULLSCREEN_WINDOW && pMonitor->m_noShaderCTM) ||
+        pMonitor->m_ctmUpdated) {
         const bool INTEROP  = (*PNSINTEROP == 1 || (*PNSINTEROP == 2 && FULLSCREEN_WINDOW && FULLSCREEN_WINDOW->getContentType() == CONTENT_TYPE_NONE));
         bool       resetCTM = !FULLSCREEN_WINDOW;
         if (FULLSCREEN_WINDOW) {
             if (*PNONSHADER == CM_NS_IGNORE)
                 resetCTM = true;
-            else if (const auto FS_DESC = pMonitor->getFSImageDescription(); pMonitor->needsCM() && pMonitor->canNoShaderCM(!pMonitor->m_lastScanout.expired()) &&
-                     FS_DESC.has_value() && (*PNONSHADER != CM_NS_ONDEMAND || !pMonitor->m_lastScanout.expired())) {
+            else if (pMonitor->needsCM() && pMonitor->canNoShaderCM(!pMonitor->m_lastScanout.expired()) && FS_DESC.has_value() &&
+                     (*PNONSHADER != CM_NS_ONDEMAND || !pMonitor->m_lastScanout.expired())) {
                 LOG(Log::INFO, "[CM] Updating fullscreen CTM");
                 pMonitor->m_noShaderCTM = true;
                 pMonitor->m_ctmUpdated  = false;
@@ -3390,6 +3414,7 @@ void IHyprRenderer::handleFullscreenSettings(PHLMONITOR pMonitor) {
     }
 
     pMonitor->m_previousFSWindow = FULLSCREEN_WINDOW;
+    pMonitor->m_previousFSDescId = FS_DESC_ID;
 }
 
 bool IHyprRenderer::commitPendingAndDoExplicitSync(PHLMONITOR pMonitor, std::optional<Monitor::CDamageRing::CTransaction> damage, const CRegion& renderedDamage) {

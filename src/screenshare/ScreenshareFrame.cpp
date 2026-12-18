@@ -235,7 +235,6 @@ void CScreenshareFrame::renderMonitor(Render::CRenderContext& ctx) {
     Render::renderer()->startRenderPass(ctx);
     if (SCANOUT) {
         ctx.m_blockSurfaceFeedback = true; // ds already sent feedback for this buffer
-        ctx.m_clipTonemap          = true;
         Render::renderer()->renderWindow(ctx, SCANOUT, PMONITOR, SCANOUT->presentation().renderPresentation(nullptr), Time::steadyNow(), false, Render::RENDER_PASS_ALL, true,
                                          true);
     } else {
@@ -486,10 +485,11 @@ bool CScreenshareFrame::beginCopy(SP<Render::IFramebuffer> framebuffer) {
         return false;
 
     auto& ctx = Render::renderer()->context();
-    ctx.m_data.outFB->setImageDescription(NColorManagement::DEFAULT_SRGB_IMAGE_DESCRIPTION);
+    ctx.m_data.outFB->setImageDescription(NColorManagement::getDefaultImageDescription());
     ctx.m_data.blockScreenShader = true;
     ctx.m_renderingCapture       = WORKSPACE;
     ctx.m_blockSurfaceFeedback   = WORKSPACE;
+    ctx.m_captureTonemap         = true;
     return true;
 }
 
@@ -544,7 +544,7 @@ bool CScreenshareFrame::copyShm() {
     auto outFB = Render::renderer()->createFB();
     if (!outFB || !outFB->alloc(m_bufferSize.x, m_bufferSize.y, shm.format))
         return false;
-    outFB->setImageDescription(NColorManagement::DEFAULT_SRGB_IMAGE_DESCRIPTION);
+    outFB->setImageDescription(NColorManagement::getDefaultImageDescription());
 
     if (!beginCopy(outFB)) {
         LOG(Log::ERR, "Can't copy: failed to begin rendering");
@@ -595,7 +595,7 @@ void CScreenshareFrame::storeTempFB() {
     if (!m_session->m_tempFB)
         m_session->m_tempFB = Render::renderer()->createFB();
     m_session->m_tempFB->alloc(m_bufferSize.x, m_bufferSize.y);
-    m_session->m_tempFB->setImageDescription(NColorManagement::DEFAULT_SRGB_IMAGE_DESCRIPTION);
+    m_session->m_tempFB->setImageDescription(NColorManagement::getDefaultImageDescription());
 
     CRegion fakeDamage = {0, 0, m_bufferSize.x, m_bufferSize.y};
 
@@ -610,6 +610,7 @@ void CScreenshareFrame::storeTempFB() {
     });
 
     auto&                     ctx = Render::renderer()->context();
+    ctx.m_captureTonemap          = true;
     switch (m_session->m_type) {
         case SHARE_REGION: // TODO: could this be better? this is how screencopy works
         case SHARE_MONITOR: renderMonitor(ctx); break;

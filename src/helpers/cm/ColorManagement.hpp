@@ -269,7 +269,7 @@ namespace NColorManagement {
 
         bool     operator==(const SImageDescription& d2) const {
             if (icc.present || d2.icc.present)
-                return false;
+                return icc.present == d2.icc.present && rawICC == d2.rawICC;
 
             return isWindows == d2.isWindows && transferFunction == d2.transferFunction && transferFunctionPower == d2.transferFunctionPower &&
                 (primariesNameSet == d2.primariesNameSet && (primariesNameSet ? primariesNamed == d2.primariesNamed : primaries == d2.primaries)) &&
@@ -290,16 +290,15 @@ namespace NColorManagement {
                 case CM_TRANSFER_FUNCTION_EXT_LINEAR: return isWindows ? 0.0f : luminances.min;
                 case CM_TRANSFER_FUNCTION_ST2084_PQ:
                 case CM_TRANSFER_FUNCTION_HLG: return HDR_MIN_LUMINANCE;
-                case CM_TRANSFER_FUNCTION_BT1886: return 0.01;
-                case CM_TRANSFER_FUNCTION_GAMMA22:
+                case CM_TRANSFER_FUNCTION_BT1886: return luminances.min;
+                case CM_TRANSFER_FUNCTION_SRGB:
+                case CM_TRANSFER_FUNCTION_GAMMA22: return sdrMinLuminance >= 0 ? sdrMinLuminance : luminances.min;
                 case CM_TRANSFER_FUNCTION_GAMMA28:
                 case CM_TRANSFER_FUNCTION_ST240:
                 case CM_TRANSFER_FUNCTION_LOG_100:
                 case CM_TRANSFER_FUNCTION_LOG_316:
                 case CM_TRANSFER_FUNCTION_XVYCC:
-                case CM_TRANSFER_FUNCTION_EXT_SRGB:
                 case CM_TRANSFER_FUNCTION_ST428:
-                case CM_TRANSFER_FUNCTION_SRGB:
                 default: return sdrMinLuminance >= 0 ? sdrMinLuminance : SDR_MIN_LUMINANCE;
             }
         };
@@ -311,16 +310,15 @@ namespace NColorManagement {
                     return isWindows ? SDR_MAX_LUMINANCE : luminances.max;
                 case CM_TRANSFER_FUNCTION_ST2084_PQ: return HDR_MAX_LUMINANCE;
                 case CM_TRANSFER_FUNCTION_HLG: return HLG_MAX_LUMINANCE;
-                case CM_TRANSFER_FUNCTION_BT1886: return 100;
-                case CM_TRANSFER_FUNCTION_GAMMA22:
+                case CM_TRANSFER_FUNCTION_BT1886: return luminances.max;
+                case CM_TRANSFER_FUNCTION_SRGB:
+                case CM_TRANSFER_FUNCTION_GAMMA22: return sdrMaxLuminance >= 0 ? sdrMaxLuminance : luminances.max;
                 case CM_TRANSFER_FUNCTION_GAMMA28:
                 case CM_TRANSFER_FUNCTION_ST240:
                 case CM_TRANSFER_FUNCTION_LOG_100:
                 case CM_TRANSFER_FUNCTION_LOG_316:
                 case CM_TRANSFER_FUNCTION_XVYCC:
-                case CM_TRANSFER_FUNCTION_EXT_SRGB:
                 case CM_TRANSFER_FUNCTION_ST428:
-                case CM_TRANSFER_FUNCTION_SRGB:
                 default: return sdrMaxLuminance >= 0 ? sdrMaxLuminance : SDR_MAX_LUMINANCE;
             }
         };
@@ -330,16 +328,15 @@ namespace NColorManagement {
                 case CM_TRANSFER_FUNCTION_EXT_LINEAR: return isWindows ? HDR_REF_LUMINANCE : luminances.reference;
                 case CM_TRANSFER_FUNCTION_ST2084_PQ:
                 case CM_TRANSFER_FUNCTION_HLG: return HDR_REF_LUMINANCE;
-                case CM_TRANSFER_FUNCTION_BT1886: return 100;
-                case CM_TRANSFER_FUNCTION_GAMMA22:
+                case CM_TRANSFER_FUNCTION_BT1886: return luminances.reference;
+                case CM_TRANSFER_FUNCTION_SRGB:
+                case CM_TRANSFER_FUNCTION_GAMMA22: return sdrRefLuminance >= 0 ? sdrRefLuminance : luminances.reference;
                 case CM_TRANSFER_FUNCTION_GAMMA28:
                 case CM_TRANSFER_FUNCTION_ST240:
                 case CM_TRANSFER_FUNCTION_LOG_100:
                 case CM_TRANSFER_FUNCTION_LOG_316:
                 case CM_TRANSFER_FUNCTION_XVYCC:
-                case CM_TRANSFER_FUNCTION_EXT_SRGB:
                 case CM_TRANSFER_FUNCTION_ST428:
-                case CM_TRANSFER_FUNCTION_SRGB:
                 default: return sdrRefLuminance >= 0 ? sdrRefLuminance : SDR_REF_LUMINANCE;
             }
         };
@@ -392,6 +389,11 @@ namespace NColorManagement {
     CHyprColor        convertColor(const CHyprColor& color, PImageDescription srcDesc, PImageDescription dstDesc, const Render::SCMSettings& settings);
 
     PImageDescription getDefaultImageDescription();
+
+    // maps a source's black onto dstMin and its reference white onto dstRef, returns where the source's max lands (nits)
+    float             mapBlackAndRefWhite(float srcMin, float srcMax, float srcRef, float dstMin, float dstRef);
+    bool              luminanceNear(float a, float b);
+    bool              isNoOpConversion(PImageDescription srcDesc, PImageDescription dstDesc, const Render::SCMSettings& settings);
 
     inline const auto DEFAULT_GAMMA22_IMAGE_DESCRIPTION = CImageDescription::from(SImageDescription{
         .transferFunction = NColorManagement::CM_TRANSFER_FUNCTION_GAMMA22,
