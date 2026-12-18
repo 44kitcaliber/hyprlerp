@@ -214,13 +214,20 @@ void CTitleBar::sample(bool opening) {
     }
 
     st.sampledThisFrame = true;
-    m_sampleDue         = false;
-    m_sampled           = now;
-    if (const auto read = AppColor::top(w)) {
-        const bool changed = !m_appColor.has_value() || !sameColor(*read, *m_appColor);
+    const auto result   = AppColor::sampleAsync(w);
+    if (result.status == AppColor::eSampleStatus::PENDING) {
+        // Async PBO transfer is in flight; harvest next frame with zero GPU pipeline stall.
+        st.scheduleResample(now, std::chrono::milliseconds(16));
+        return;
+    }
+
+    m_sampleDue = false;
+    m_sampled   = now;
+    if (result.color) {
+        const bool changed = !m_appColor.has_value() || !sameColor(*result.color, *m_appColor);
         m_unchangedStreak  = changed ? 0 : std::min<uint8_t>(m_unchangedStreak + 1, FAST_STREAK);
         m_nullStreak       = 0;
-        m_appColor         = read;
+        m_appColor         = result.color;
     } else {
         m_unchangedStreak = std::min<uint8_t>(m_unchangedStreak + 1, FAST_STREAK);
         m_nullStreak      = std::min<uint8_t>(m_nullStreak + 1, NULL_STREAK);

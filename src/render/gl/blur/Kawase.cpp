@@ -236,6 +236,25 @@ bool CDualKawaseBlurProvider::hasCachedBackdrop(const CRenderContext& ctx, uint6
     return needed.copy().subtract(entry->validRegion).empty();
 }
 
+bool CDualKawaseBlurProvider::trimIdle(const PHLMONITOR& monitor, std::chrono::steady_clock::time_point now, std::chrono::seconds maxIdle, bool aggressive) {
+    std::erase_if(m_pyramids, [&](SMonitorBlurPyramid& p) {
+        if (p.monitor.expired())
+            return true;
+        if (monitor && p.monitor != monitor)
+            return false;
+        if (!aggressive && (now - p.lastUsed) < maxIdle)
+            return false;
+
+        for (auto& lvl : p.levels)
+            releaseBlurFB(lvl);
+        releaseBlurFB(p.halfUp);
+        releaseBlurFB(p.halfFinish);
+        p.entries.clear();
+        return true;
+    });
+    return !m_pyramids.empty();
+}
+
 CDualKawaseBlurProvider::SMonitorBlurPyramid* CDualKawaseBlurProvider::acquirePyramid(CRenderContext& ctx, DRMFormat format, int64_t maxLevel, bool needHalfUp,
                                                                                       bool needHalfFinish) {
     const auto pMonitor = ctx.m_data.pMonitor;
@@ -304,6 +323,8 @@ CDualKawaseBlurProvider::SMonitorBlurPyramid* CDualKawaseBlurProvider::acquirePy
     } else
         releaseBlurFB(found->halfFinish);
 
+    found->lastUsed = std::chrono::steady_clock::now();
+    m_impl.scheduleIdleVramTrim();
     return found;
 }
 

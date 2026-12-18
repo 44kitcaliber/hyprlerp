@@ -46,7 +46,85 @@ namespace {
     GLuint g_scratchTex = 0;
     int    g_scratchW   = 0;
 
-    bool   isWideFormat(uint32_t fmt) {
+    struct SPboSlice {
+        size_t                              offsetBytes = 0;
+        int                                 bx0         = 0;
+        int                                 width       = 0;
+        int                                 first       = 0;
+        int                                 last        = 0;
+        double                              x0          = 0.0;
+        double                              step        = 1.0;
+        double                              offsetX     = 0.0;
+        double                              surfW       = 1.0;
+        double                              srcX        = 0.0;
+        double                              srcW        = 1.0;
+        double                              scale       = 1.0;
+        double                              texW        = 1.0;
+        std::optional<std::array<GLint, 4>> swizzle;
+        bool                                opaque = false;
+    };
+
+    struct SAsyncJob {
+        PHLWINDOWREF           window;
+        GLuint                 pbo        = 0;
+        size_t                 pboBytes   = 0;
+        size_t                 totalBytes = 0;
+        GLsync                 fence      = nullptr;
+        bool                   inFlight   = false;
+        size_t                 spanCount  = 0;
+        std::vector<SPboSlice> slices;
+    };
+
+    constexpr size_t                           MAX_ASYNC_JOBS = 8;
+    std::unordered_map<const void*, SAsyncJob> g_asyncJobs;
+
+    void                                       destroyAsyncJob(SAsyncJob& job) {
+        if (job.fence) {
+            glDeleteSync(job.fence);
+            job.fence = nullptr;
+        }
+        if (job.pbo != 0) {
+            glDeleteBuffers(1, &job.pbo);
+            job.pbo = 0;
+        }
+        job.pboBytes   = 0;
+        job.totalBytes = 0;
+        job.inFlight   = false;
+        job.slices.clear();
+    }
+
+    void pruneExpiredJobs() {
+        for (auto it = g_asyncJobs.begin(); it != g_asyncJobs.end();) {
+            if (it->second.window.expired()) {
+                destroyAsyncJob(it->second);
+                it = g_asyncJobs.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+    std::optional<CHyprColor> computeDominantColor(const Shown& shown) {
+        // Bucket nearby colours (5 bits/channel) and average the dominant bucket.
+        std::unordered_map<uint32_t, std::pair<int, std::array<double, 3>>> groups;
+        for (const auto& c : shown) {
+            if (!c)
+                continue;
+            const auto key     = (sc<uint32_t>((*c)[0] * 255) >> 3) << 10 | (sc<uint32_t>((*c)[1] * 255) >> 3) << 5 | (sc<uint32_t>((*c)[2] * 255) >> 3);
+            auto& [count, sum] = groups[key];
+            ++count;
+            for (int ch = 0; ch < 3; ++ch)
+                sum[ch] += (*c)[ch];
+        }
+
+        const auto best = std::ranges::max_element(groups, {}, [](const auto& g) { return g.second.first; });
+        if (best == groups.end() || best->second.first < shown.size() * AGREEMENT)
+            return std::nullopt;
+        const auto& [count, sum] = best->second;
+        return CHyprColor{sc<float>(sum[0] / count), sc<float>(sum[1] / count), sc<float>(sum[2] / count), 1.F};
+    }
+
+    bool isWideFormat(uint32_t fmt) {
         switch (fmt) {
             case DRM_FORMAT_XRGB2101010:
             case DRM_FORMAT_XBGR2101010:
@@ -74,15 +152,21 @@ namespace {
         if (g_scratchTex == 0)
             glGenTextures(1, &g_scratchTex);
         if (width > g_scratchW) {
-            GLint prevTex = 0;
-            glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
-            glBindTexture(GL_TEXTURE_2D, g_scratchTex);
+            if (Render::GL::gl()) {
+                Render::GL::gl()->bindTexture(GL_TEXTURE_2D, g_scratchTex);
+            } else {
+                glBindTexture(GL_TEXTURE_2D, g_scratchTex);
+            }
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-            glBindTexture(GL_TEXTURE_2D, prevTex);
+            if (Render::GL::gl()) {
+                Render::GL::gl()->bindTexture(GL_TEXTURE_2D, 0);
+            } else {
+                glBindTexture(GL_TEXTURE_2D, 0);
+            }
             if (glGetError() != GL_NO_ERROR)
                 return false;
             g_scratchW = width;
@@ -330,32 +414,240 @@ std::optional<CHyprColor> TitleBarDecor::AppColor::top(PHLWINDOW window) {
     Shown shown(span->count);
     root->breadthfirst([&](SP<CWLSurfaceResource> surface, const Vector2D& offset, void*) { lay(surface, offset, span->x0, span->y, span->step, shown); }, nullptr);
 
-    // Bucket nearby colours (5 bits/channel) and average the dominant bucket.
-    std::unordered_map<uint32_t, std::pair<int, std::array<double, 3>>> groups;
-    for (const auto& c : shown) {
-        if (!c)
-            continue;
-        const auto key     = (sc<uint32_t>((*c)[0] * 255) >> 3) << 10 | (sc<uint32_t>((*c)[1] * 255) >> 3) << 5 | (sc<uint32_t>((*c)[2] * 255) >> 3);
-        auto& [count, sum] = groups[key];
-        ++count;
-        for (int ch = 0; ch < 3; ++ch)
-            sum[ch] += (*c)[ch];
+    return computeDominantColor(shown);
+}
+
+TitleBarDecor::AppColor::SSampleResult TitleBarDecor::AppColor::sampleAsync(PHLWINDOW window) {
+    const auto root = window ? window->resource() : nullptr;
+    if (!root || root->m_current.size.x <= 0 || root->m_current.size.y <= 0 || !Render::GL::gl())
+        return {eSampleStatus::READY, std::nullopt};
+
+    pruneExpiredJobs();
+
+    const void* key = window.get();
+    auto        it  = g_asyncJobs.find(key);
+
+    // 1. If a previous async PBO transfer is in flight for this window, poll its fence
+    //    without stalling the GPU pipeline.
+    if (it != g_asyncJobs.end() && it->second.inFlight) {
+        auto& job = it->second;
+        if (job.fence) {
+            const GLenum wait = glClientWaitSync(job.fence, 0, 0);
+            if (wait == GL_TIMEOUT_EXPIRED)
+                return {eSampleStatus::PENDING, std::nullopt};
+
+            glDeleteSync(job.fence);
+            job.fence = nullptr;
+
+            if (wait == GL_WAIT_FAILED) {
+                job.inFlight = false;
+                return {eSampleStatus::READY, std::nullopt};
+            }
+        }
+
+        job.inFlight = false;
+        if (job.pbo == 0 || job.totalBytes == 0 || job.spanCount == 0)
+            return {eSampleStatus::READY, std::nullopt};
+
+        Shown shown(job.spanCount);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, job.pbo);
+        const auto* mapped = rc<const uint8_t*>(glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, sc<GLsizeiptr>(job.totalBytes), GL_MAP_READ_BIT));
+        if (mapped) {
+            for (const auto& s : job.slices) {
+                const uint8_t* row = mapped + s.offsetBytes;
+                for (int i = s.first; i < s.last; ++i) {
+                    const double lx  = s.x0 + (sc<double>(i) + 0.5) * s.step - s.offsetX;
+                    const double pxD = std::floor((s.srcX + lx * (s.srcW / s.surfW)) * s.scale);
+                    if (!std::isfinite(pxD))
+                        continue;
+                    const int bx = sc<int>(std::clamp(pxD, -1.0, s.texW)) - s.bx0;
+                    if (bx < 0 || bx >= s.width)
+                        continue;
+                    const auto c = swizzled(row + sc<size_t>(bx) * 4, s.swizzle, s.opaque);
+                    if (c[3] >= 0.98)
+                        shown[i] = std::array<double, 3>{c[0], c[1], c[2]};
+                }
+            }
+            glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+        }
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+
+        return {eSampleStatus::READY, computeDominantColor(shown)};
     }
 
-    const auto best = std::ranges::max_element(groups, {}, [](const auto& g) { return g.second.first; });
-    if (best == groups.end() || best->second.first < shown.size() * AGREEMENT)
-        return std::nullopt;
-    const auto& [count, sum] = best->second;
-    return CHyprColor{sc<float>(sum[0] / count), sc<float>(sum[1] / count), sc<float>(sum[2] / count), 1.F};
+    // 2. Collect all surface slices intersecting the top sample row.
+    const auto span = computeSampleSpan(root->m_current.size, clientGeometryOf(window));
+    if (!span)
+        return {eSampleStatus::READY, std::nullopt};
+
+    struct SQueuedRead {
+        SP<Render::ITexture> tex;
+        int                  bx0   = 0;
+        int                  by    = 0;
+        int                  width = 0;
+        SPboSlice            slice;
+    };
+    std::vector<SQueuedRead> reads;
+    size_t                   totalBytes = 0;
+
+    root->breadthfirst(
+        [&](SP<CWLSurfaceResource> surface, const Vector2D& offset, void*) {
+            const auto& state = surface->m_current;
+            const auto  tex   = state.texture;
+            if (!surface->m_mapped || !tex || !tex->ok() || tex->m_texID == 0 || tex->m_type == Render::TEXTURE_EXTERNAL || state.transform != WL_OUTPUT_TRANSFORM_NORMAL ||
+                !std::isfinite(offset.x) || !std::isfinite(offset.y) || !std::isfinite(state.size.x) || !std::isfinite(state.size.y) || state.size.x <= 0 || state.size.y <= 0 ||
+                tex->m_size.x <= 0 || tex->m_size.y <= 0 || span->step <= 0.0 || span->count == 0)
+                return;
+
+            const double ly = span->y - offset.y;
+            if (ly < 0.0 || ly >= state.size.y)
+                return;
+
+            const double firstD = std::ceil((offset.x - span->x0) / span->step - 0.5);
+            const double lastD  = std::ceil((offset.x + state.size.x - span->x0) / span->step - 0.5);
+            if (!std::isfinite(firstD) || !std::isfinite(lastD))
+                return;
+            const int first = sc<int>(std::clamp(firstD, 0.0, sc<double>(span->count)));
+            const int last  = sc<int>(std::clamp(lastD, 0.0, sc<double>(span->count)));
+            if (last <= first)
+                return;
+
+            const double scale  = std::max(1, state.scale);
+            const CBox   source = state.viewport.hasSource ? state.viewport.source : CBox{{}, state.bufferSize / scale};
+            if (!std::isfinite(source.x) || !std::isfinite(source.y) || !std::isfinite(source.w) || !std::isfinite(source.h) || source.w <= 0.0 || source.h <= 0.0)
+                return;
+
+            const auto   localX = [&](int i) { return span->x0 + (sc<double>(i) + 0.5) * span->step - offset.x; };
+            const auto   pixel  = [&](double lx) { return (source.pos() + Vector2D{lx, ly} * (source.size() / state.size)) * scale; };
+
+            const double byD = std::floor(pixel(0.0).y);
+            if (!std::isfinite(byD) || byD < 0.0 || byD >= tex->m_size.y)
+                return;
+            const int    by = sc<int>(byD);
+
+            const double pFirstX = pixel(localX(first)).x;
+            const double pLastX  = pixel(localX(last - 1)).x;
+            if (!std::isfinite(pFirstX) || !std::isfinite(pLastX))
+                return;
+            const int bx0 = sc<int>(std::clamp(std::floor(std::min(pFirstX, pLastX)), 0.0, tex->m_size.x));
+            const int bx1 = sc<int>(std::clamp(std::floor(std::max(pFirstX, pLastX)) + 1.0, 0.0, tex->m_size.x));
+            const int w   = bx1 - bx0;
+            if (w <= 0 || sc<double>(bx0) + sc<double>(w) > tex->m_size.x)
+                return;
+
+            const auto format = tex->isDMA() ? nullptr : Hyprgraphics::Egl::getPixelFormatFromDRM(tex->m_drmFormat);
+            reads.push_back(SQueuedRead{
+                .tex   = tex,
+                .bx0   = bx0,
+                .by    = by,
+                .width = w,
+                .slice =
+                    SPboSlice{
+                        .offsetBytes = totalBytes,
+                        .bx0         = bx0,
+                        .width       = w,
+                        .first       = first,
+                        .last        = last,
+                        .x0          = span->x0,
+                        .step        = span->step,
+                        .offsetX     = offset.x,
+                        .surfW       = state.size.x,
+                        .srcX        = source.x,
+                        .srcW        = source.w,
+                        .scale       = scale,
+                        .texW        = tex->m_size.x,
+                        .swizzle     = format ? format->swizzle : std::nullopt,
+                        .opaque      = tex->m_type == Render::TEXTURE_RGBX || tex->m_opaque,
+                    },
+            });
+            totalBytes += sc<size_t>(w) * 4;
+        },
+        nullptr);
+
+    if (reads.empty() || totalBytes == 0)
+        return {eSampleStatus::READY, std::nullopt};
+
+    if (it == g_asyncJobs.end()) {
+        if (g_asyncJobs.size() >= MAX_ASYNC_JOBS) {
+            auto victim = std::ranges::find_if(g_asyncJobs, [](const auto& kv) { return !kv.second.inFlight; });
+            if (victim == g_asyncJobs.end())
+                victim = g_asyncJobs.begin();
+            destroyAsyncJob(victim->second);
+            g_asyncJobs.erase(victim);
+        }
+        it = g_asyncJobs.emplace(key, SAsyncJob{.window = window}).first;
+    }
+
+    auto& job = it->second;
+    if (job.pbo == 0)
+        glGenBuffers(1, &job.pbo);
+
+    // Orphan PBO storage so glReadPixels never stalls on a previous CPU map.
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, job.pbo);
+    glBufferData(GL_PIXEL_PACK_BUFFER, sc<GLsizeiptr>(totalBytes), nullptr, GL_STREAM_READ);
+    job.pboBytes   = totalBytes;
+    job.totalBytes = totalBytes;
+    job.spanCount  = span->count;
+    job.slices.clear();
+    job.slices.reserve(reads.size());
+
+    auto&                                glBackend = Render::GL::gl();
+    Render::GL::CFramebufferBindingGuard fbGuard{glBackend};
+    const bool                           prevScissor = glBackend->getCapStatus(GL_SCISSOR_TEST);
+
+    if (g_readFB == 0)
+        glGenFramebuffers(1, &g_readFB);
+
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+
+    bool anyQueued = false;
+    for (const auto& r : reads) {
+        glBackend->bindFramebuffer(GL_READ_FRAMEBUFFER, g_readFB);
+        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, r.tex->m_texID, 0);
+
+        const auto offsetPtr = rc<void*>(sc<uintptr_t>(r.slice.offsetBytes));
+        if (isWideFormat(r.tex->m_drmFormat)) {
+            if (!ensureScratch(r.width))
+                continue;
+            if (prevScissor)
+                glBackend->setCapStatus(GL_SCISSOR_TEST, false);
+            glBackend->bindFramebuffer(GL_READ_FRAMEBUFFER, g_readFB);
+            glBackend->bindFramebuffer(GL_DRAW_FRAMEBUFFER, g_scratchFB);
+            glBlitFramebuffer(r.bx0, r.by, r.bx0 + r.width, r.by + 1, 0, 0, r.width, 1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+            glBackend->bindFramebuffer(GL_READ_FRAMEBUFFER, g_scratchFB);
+            glReadPixels(0, 0, r.width, 1, GL_RGBA, GL_UNSIGNED_BYTE, offsetPtr);
+            if (prevScissor)
+                glBackend->setCapStatus(GL_SCISSOR_TEST, true);
+        } else {
+            glReadPixels(r.bx0, r.by, r.width, 1, GL_RGBA, GL_UNSIGNED_BYTE, offsetPtr);
+        }
+
+        job.slices.push_back(r.slice);
+        anyQueued = true;
+    }
+
+    glBackend->bindFramebuffer(GL_READ_FRAMEBUFFER, g_readFB);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+
+    if (!anyQueued)
+        return {eSampleStatus::READY, std::nullopt};
+
+    job.fence    = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    job.inFlight = true;
+    return {eSampleStatus::PENDING, std::nullopt};
 }
 
 void TitleBarDecor::AppColor::cleanup() {
-    if (g_readFB == 0 && g_scratchFB == 0 && g_scratchTex == 0) {
+    if (g_readFB == 0 && g_scratchFB == 0 && g_scratchTex == 0 && g_asyncJobs.empty()) {
         g_scratchW = 0;
         return;
     }
     if (Render::GL::gl())
         Render::GL::gl()->makeEGLCurrent();
+    for (auto& [_, job] : g_asyncJobs)
+        destroyAsyncJob(job);
+    g_asyncJobs.clear();
     if (g_readFB != 0) {
         glDeleteFramebuffers(1, &g_readFB);
         g_readFB = 0;
@@ -365,6 +657,8 @@ void TitleBarDecor::AppColor::cleanup() {
         g_scratchFB = 0;
     }
     if (g_scratchTex != 0) {
+        if (Render::GL::gl())
+            Render::GL::gl()->onTextureDeleted(g_scratchTex);
         glDeleteTextures(1, &g_scratchTex);
         g_scratchTex = 0;
     }

@@ -7,6 +7,7 @@
 #include "../WindowRenderPresentation.hpp"
 
 #include <array>
+#include <chrono>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -123,6 +124,9 @@ namespace Render {
             expandDamage(damage, multiplier);
         }
         virtual bool hasCachedBackdrop(const CRenderContext& /*ctx*/, uint64_t /*backdropHash*/, float /*strength*/, const CRegion& /*region*/) const {
+            return false;
+        }
+        virtual bool trimIdle(const PHLMONITOR& /*monitor*/, std::chrono::steady_clock::time_point /*now*/, std::chrono::seconds /*maxIdle*/, bool /*aggressive*/) {
             return false;
         }
         virtual SP<IFramebuffer> blur(CRenderContext& ctx, SP<IFramebuffer> source, float strength, const CRegion& originalDamage, const SBlurContext& context = {}) = 0;

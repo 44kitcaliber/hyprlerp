@@ -56,6 +56,7 @@ namespace Render::GL {
         bool blurProviderRequiresLiveBlur() const override;
         void setViewport(int x, int y, int width, int height) override;
         bool reloadShaders(const std::string& path = "") override;
+        void trimIdleVram(const PHLMONITOR& monitor = nullptr, bool aggressive = false) override;
 
         void unsetEGL();
         WP<IElementRenderer> elementRenderer() override;

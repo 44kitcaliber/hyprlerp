@@ -32,6 +32,7 @@ namespace Monitor {
         SP<Render::IFramebuffer>           mirrorFB();
         SP<Render::ITexture>               getMirrorTexture();
         void                               refreshBlurFB();
+        void                               trimForDPMSOff();
         const SP<Render::CSceneResources>& sceneResources() const;
         bool                               prepareSceneResources(Render::CSceneResources& resources) const;
         SP<Render::ITexture>               m_mirrorTex;

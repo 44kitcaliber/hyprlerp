@@ -262,13 +262,11 @@ UP<ISyncFDManager> CHyprGLRenderer::createSyncFDManager() {
 }
 
 SP<ITexture> CHyprGLRenderer::createStencilTexture(const int width, const int height) {
-    Render::GL::gl()->makeEGLCurrent();
-    auto tex = makeShared<CGLTexture>();
-    tex->allocate({width, height});
-    tex->bind();
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, width, height, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
-    tex->unbind();
-
+    // Allocate the GL_DEPTH24_STENCIL8 backing store lazily on first stencil draw
+    // (CGLFramebuffer::ensureStencilAttached) to save 8-32 MiB VRAM per monitor when
+    // single-pass shader blur blending is active.
+    auto tex    = makeShared<CGLTexture>();
+    tex->m_size = {sc<double>(width), sc<double>(height)};
     return tex;
 }
 
@@ -528,6 +526,29 @@ void CHyprGLRenderer::setViewport(int x, int y, int width, int height) {
 
 bool CHyprGLRenderer::reloadShaders(const std::string& path) {
     return Render::GL::gl()->initShaders(path);
+}
+
+void CHyprGLRenderer::trimIdleVram(const PHLMONITOR& monitor, bool aggressive) {
+    if (!Render::GL::gl())
+        return;
+
+    const auto now     = std::chrono::steady_clock::now();
+    const auto maxIdle = std::chrono::seconds(10);
+
+    Render::GL::gl()->makeEGLCurrent();
+    bool anyRemaining = false;
+
+    if (m_blur)
+        anyRemaining |= m_blur->trimIdle(monitor, now, maxIdle, aggressive);
+    for (auto& provider : m_variantProviders) {
+        if (provider)
+            anyRemaining |= provider->trimIdle(monitor, now, maxIdle, aggressive);
+    }
+
+    Render::GL::gl()->trimIdleCaches(monitor, aggressive);
+
+    if (anyRemaining && !aggressive)
+        Render::GL::gl()->scheduleIdleVramTrim();
 }
 
 SP<ITexture> CHyprGLRenderer::getBlurTexture(PHLMONITORREF pMonitor) {

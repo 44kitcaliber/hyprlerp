@@ -249,7 +249,10 @@ namespace Render::GL {
 
         void setViewport(GLint x, GLint y, GLsizei width, GLsizei height);
         void setCapStatus(int cap, bool status);
+        bool getCapStatus(int cap) const;
         void setActiveTexture(GLenum texture);
+        void bindTexture(GLenum target, GLuint texID);
+        void onTextureDeleted(GLuint texID);
         void blendFunc(GLenum sfactor, GLenum dfactor);
         void bindArrayBuffer(GLuint buffer);
         void bindFramebuffer(GLenum target, GLuint fb);
@@ -306,7 +309,11 @@ namespace Render::GL {
         std::array<SP<GL::CGLFramebuffer>, 3>     m_liquidScratchFBs;
         std::vector<SP<IFramebuffer>>             m_liquidFinalFBPool;
         uint32_t                                  m_liquidScratchIdleFrames = 0;
+        std::chrono::steady_clock::time_point     m_liquidScratchLastUsed   = {};
         GLuint                                    m_liquidLinearSampler     = 0;
+
+        void                                      scheduleIdleVramTrim();
+        void                                      trimIdleCaches(const PHLMONITOR& monitor = nullptr, bool aggressive = false);
 
         struct {
             PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC glEGLImageTargetRenderbufferStorageOES = nullptr;
@@ -403,6 +410,12 @@ namespace Render::GL {
         EGLDeviceEXT                   eglDeviceFromDRMFD(int drmFD);
         void                           addLastPressToHistory(const Vector2D& pos, bool killing, bool touch);
 
+        // hyprlerp: shadowed texture unit bindings & idle VRAM trim timer
+        static constexpr size_t                    MAX_SHADOWED_TEX_UNITS = 8;
+        std::array<GLuint, MAX_SHADOWED_TEX_UNITS> m_boundTex2D           = {};
+        std::array<GLuint, MAX_SHADOWED_TEX_UNITS> m_boundTexExt          = {};
+        SP<EventLoop::CEventLoopTimer>             m_idleVramTrimTimer;
+
         // for the final shader
         std::array<CTimer, POINTER_PRESSED_HISTORY_LENGTH>   m_pressedHistoryTimers    = {};
         std::array<Vector2D, POINTER_PRESSED_HISTORY_LENGTH> m_pressedHistoryPositions = {};
@@ -438,6 +451,7 @@ namespace Render::GL {
         friend class CPreBlurElement;
         friend class CSurfacePassElement;
         friend class CDualKawaseBlurProvider;
+        friend class CShaderPrewarmer;
     };
 
     UP<CHyprOpenGLImpl>& gl();

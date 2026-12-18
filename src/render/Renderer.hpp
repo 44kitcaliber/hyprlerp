@@ -277,6 +277,7 @@ namespace Render {
                                   bool shouldUseSurface = false);
         void        clearCMSettingsCache(CRenderContext& ctx);
         virtual bool reloadShaders(const std::string& path = "") = 0;
+        virtual void trimIdleVram(const PHLMONITOR& /*monitor*/ = nullptr, bool /*aggressive*/ = false) {}
         bool         hasSeamlessWallpaper() const {
             return m_seamlessWallpaper && !m_backgroundResourceFailed;
         }

@@ -209,6 +209,11 @@ class CShader {
     ~CShader();
 
     bool   createProgram(const std::string& vert, const std::string& frag, bool dynamic = false, bool silent = false);
+    bool   beginProgramAsync(const std::string& vert, const std::string& frag);
+    bool   isPendingAsync() const;
+    bool   isPendingComplete() const;
+    bool   finishProgramAsync(bool silent = true);
+    bool   loadedFromBinaryCache() const;
     void   setUniformInt(eShaderUniform location, GLint v0);
     void   setUniformInt2(eShaderUniform location, GLint v0, GLint v1);
     void   setUniformFloat(eShaderUniform location, GLfloat v0);
@@ -260,4 +265,11 @@ class CShader {
     void   getUniformLocations();
     void   createVao();
     void   setUniformfv(eShaderUniform location, GLsizei count, std::span<const float> value, GLsizei vec_size);
+
+    // hyprlerp: async parallel prewarm + binary cache tracking
+    GLuint      m_pendingProg     = 0;
+    GLuint      m_pendingVert     = 0;
+    GLuint      m_pendingFrag     = 0;
+    bool        m_loadedFromCache = false;
+    std::string m_pendingCacheKey;
 };

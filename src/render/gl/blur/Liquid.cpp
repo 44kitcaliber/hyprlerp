@@ -353,7 +353,9 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
             return false;
         }
     }
-    impl.m_liquidScratchIdleFrames    = 0;
+    impl.m_liquidScratchIdleFrames = 0;
+    impl.m_liquidScratchLastUsed   = std::chrono::steady_clock::now();
+    impl.scheduleIdleVramTrim();
     const auto&              seedFBs  = impl.m_liquidScratchFBs;
     const auto&              smoothFB = impl.m_liquidScratchFBs[2];
 

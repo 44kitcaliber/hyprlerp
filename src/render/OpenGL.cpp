@@ -497,12 +497,23 @@ CHyprOpenGLImpl::CHyprOpenGLImpl() : m_drmFD(Core::compositor()->m_drmRenderNode
         },
         nullptr);
     EventLoop::mgr()->addTimer(m_shaderCompilerReleaseTimer);
+
+    m_idleVramTrimTimer = makeShared<EventLoop::CEventLoopTimer>(
+        std::nullopt,
+        [](SP<EventLoop::CEventLoopTimer>, void*) {
+            if (Render::renderer())
+                Render::renderer()->trimIdleVram(nullptr, false);
+        },
+        nullptr);
+    EventLoop::mgr()->addTimer(m_idleVramTrimTimer);
 }
 
 CHyprOpenGLImpl::~CHyprOpenGLImpl() {
     m_shaderPrewarmer.shutdown();
     if (m_shaderCompilerReleaseTimer && EventLoop::mgr())
         EventLoop::mgr()->removeTimer(m_shaderCompilerReleaseTimer);
+    if (m_idleVramTrimTimer && EventLoop::mgr())
+        EventLoop::mgr()->removeTimer(m_idleVramTrimTimer);
 
     // created by initShaders()
     Render::shaderLoader().reset();
@@ -2087,7 +2098,7 @@ void CHyprOpenGLImpl::renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITex
     bool        wroteStencil   = false;
     if (!SHADERBLEND && data.blurredBG) {
 
-        if (NEEDS_STENCIL) {
+        if (NEEDS_STENCIL && m_renderData.currentFB && m_renderData.currentFB->ensureStencilAttached()) {
             CBox stencilBox = box;
             ctx.m_data.renderModif.applyToBox(stencilBox);
             stencilBox.expand(2.0).round();
@@ -2186,7 +2197,7 @@ void CHyprOpenGLImpl::renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITex
             ctx.m_data.renderModif.enabled = renderModif;
         }
 
-        if (NEEDS_STENCIL)
+        if (wroteStencil)
             setCapStatus(GL_STENCIL_TEST, false);
     }
 
@@ -2697,6 +2708,35 @@ void CHyprOpenGLImpl::setActiveTexture(GLenum texture) {
     m_activeTexture = texture;
 }
 
+void CHyprOpenGLImpl::bindTexture(GLenum target, GLuint texID) {
+    if (m_activeTexture >= GL_TEXTURE0 && m_activeTexture < GL_TEXTURE0 + MAX_SHADOWED_TEX_UNITS) {
+        const size_t unit = sc<size_t>(m_activeTexture - GL_TEXTURE0);
+        if (target == GL_TEXTURE_2D) {
+            if (m_boundTex2D[unit] == texID)
+                return;
+            m_boundTex2D[unit] = texID;
+        } else if (target == GL_TEXTURE_EXTERNAL_OES) {
+            if (m_boundTexExt[unit] == texID)
+                return;
+            m_boundTexExt[unit] = texID;
+        }
+    }
+
+    GLCALL(glBindTexture(target, texID));
+}
+
+void CHyprOpenGLImpl::onTextureDeleted(GLuint texID) {
+    if (texID == 0)
+        return;
+
+    for (size_t i = 0; i < MAX_SHADOWED_TEX_UNITS; ++i) {
+        if (m_boundTex2D[i] == texID)
+            m_boundTex2D[i] = 0;
+        if (m_boundTexExt[i] == texID)
+            m_boundTexExt[i] = 0;
+    }
+}
+
 void CHyprOpenGLImpl::blendFunc(GLenum sfactor, GLenum dfactor) {
     if (m_blendSFactor == sfactor && m_blendDFactor == dfactor)
         return;
@@ -2800,6 +2840,15 @@ void CHyprOpenGLImpl::setCapStatus(int cap, bool status) {
     }
 }
 
+bool CHyprOpenGLImpl::getCapStatus(int cap) const {
+    switch (cap) {
+        case GL_BLEND: return m_capStatus[CAP_STATUS_BLEND];
+        case GL_SCISSOR_TEST: return m_capStatus[CAP_STATUS_SCISSOR_TEST];
+        case GL_STENCIL_TEST: return m_capStatus[CAP_STATUS_STENCIL_TEST];
+        default: return false;
+    }
+}
+
 std::vector<uint64_t> CHyprOpenGLImpl::getDRMFormatModifiers(DRMFormat drmFormat) {
     SDRMFormat format;
 
@@ -2834,16 +2883,24 @@ WP<CShader> CHyprOpenGLImpl::getShaderVariant(ePreparedFragmentShader frag, cons
     auto  it       = variants.find(variant);
 
     if (it == variants.end()) {
+        if (auto inFlight = m_shaderPrewarmer.takeInFlight(frag, variant)) {
+            if (inFlight->finishProgramAsync(true)) {
+                it = variants.emplace(variant, std::move(inFlight)).first;
+                return it->second;
+            }
+        }
+
         auto shader = makeShared<CShader>();
 
         LOG(Log::INFO, "compiling feature set {} (TFs {} -> {}) for {}", variant.features, sc<int>(variant.sourceTF), sc<int>(variant.targetTF), FRAG_SHADERS[frag]);
 
         const auto fragSrc = Render::shaderLoader()->getVariantSource(frag, variant);
 
-        scheduleShaderCompilerRelease();
-
         if (!shader->createProgram(m_shaders->TEXVERTSRC, fragSrc, true, true))
             LOG(Log::ERR, "shader features {} failed for {}", variant.features, FRAG_SHADERS[frag]);
+
+        if (!shader->loadedFromBinaryCache())
+            scheduleShaderCompilerRelease();
 
         it = variants.emplace(variant, std::move(shader)).first;
         return it->second;
@@ -2858,6 +2915,32 @@ static constexpr auto SHADER_COMPILER_RELEASE_DELAY = std::chrono::seconds(10);
 // compiles tend to come in bursts, release once they've settled
 void CHyprOpenGLImpl::scheduleShaderCompilerRelease() {
     m_shaderCompilerReleaseTimer->updateTimeout(SHADER_COMPILER_RELEASE_DELAY);
+}
+
+static constexpr auto IDLE_VRAM_TRIM_DELAY = std::chrono::seconds(10);
+
+void                  CHyprOpenGLImpl::scheduleIdleVramTrim() {
+    if (m_idleVramTrimTimer && !m_idleVramTrimTimer->armed())
+        m_idleVramTrimTimer->updateTimeout(IDLE_VRAM_TRIM_DELAY);
+}
+
+void CHyprOpenGLImpl::trimIdleCaches(const PHLMONITOR& /*monitor*/, bool aggressive) {
+    const auto now = std::chrono::steady_clock::now();
+
+    makeEGLCurrent();
+
+    bool       anyRemaining = m_halfMipCache.trimIdle(now, IDLE_VRAM_TRIM_DELAY, aggressive);
+
+    const bool hasLiquidScratch = std::ranges::any_of(m_liquidScratchFBs, [](const auto& fb) { return fb && fb->isAllocated(); }) || !m_liquidFinalFBPool.empty();
+    if (hasLiquidScratch) {
+        if (aggressive || (now - m_liquidScratchLastUsed) >= IDLE_VRAM_TRIM_DELAY)
+            releaseLiquidScratchFBs(*this);
+        else
+            anyRemaining = true;
+    }
+
+    if (anyRemaining && !aggressive)
+        scheduleIdleVramTrim();
 }
 
 std::vector<SDRMFormat> CHyprOpenGLImpl::getDRMFormats() {

@@ -13,6 +13,8 @@ namespace Render::GL {
         ~CGLFramebuffer();
 
         void   addStencil(SP<ITexture> tex) override;
+        bool   ensureStencilAttached() override;
+        void   detachStencil() override;
         void   release() override;
         bool   readPixels(CHLBufferReference buffer, uint32_t offsetX = 0, uint32_t offsetY = 0, uint32_t width = 0, uint32_t height = 0) override;
 
@@ -31,6 +33,9 @@ namespace Render::GL {
         GLuint m_fb      = -1;
         bool   m_tempBuf = false;
         bool   m_cleared = false;
+
+        // hyprlerp: lazy stencil attachment state
+        bool m_stencilAttached = false;
 
         friend class CGLRenderbuffer;
     };

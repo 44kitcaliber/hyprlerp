@@ -195,3 +195,22 @@ void CMonitorResources::refreshBlurFB() {
         m_blurFB->alloc(m_size.x, m_size.y, m_drmFormat);
     }
 }
+
+void CMonitorResources::trimForDPMSOff() {
+    prepareWorkBufferRelease();
+
+    if (m_blurFB)
+        m_blurFB->detachStencil();
+
+    m_workBuffers.trimUnused();
+    m_sizedWorkBuffers.trimUnused();
+
+    if (m_stencilTex && m_stencilTex->ok()) {
+        m_stencilTex = Render::renderer()->createStencilTexture(sc<int>(m_size.x), sc<int>(m_size.y));
+        if (m_blurFB)
+            m_blurFB->addStencil(m_stencilTex);
+    }
+
+    if (!shouldKeepMirrorFB() && hasMirrorFB())
+        releaseMirrorFB();
+}

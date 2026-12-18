@@ -2,6 +2,11 @@
 #include "../errorOverlay/Overlay.hpp"
 #include "../config/ConfigValue.hpp"
 #include "OpenGL.hpp"
+#include "gl/ShaderBinaryCache.hpp"
+
+#ifndef GL_COMPLETION_STATUS_KHR
+#define GL_COMPLETION_STATUS_KHR 0x91B1
+#endif
 
 #define EPSILON(x, y) (std::abs((x) - (y)) < 1e-5f)
 
@@ -74,6 +79,22 @@ GLuint CShader::compileShader(const GLuint& type, std::string src, bool dynamic,
 }
 
 bool CShader::createProgram(const std::string& vert, const std::string& frag, bool dynamic, bool silent) {
+    m_loadedFromCache          = false;
+    const bool        useCache = ShaderBinaryCache::isEnabled();
+    const std::string cacheKey = useCache ? ShaderBinaryCache::computeKey(vert, frag) : std::string{};
+
+    if (useCache) {
+        auto cachedProg = glCreateProgram();
+        if (ShaderBinaryCache::tryLoad(cachedProg, cacheKey)) {
+            m_program         = cachedProg;
+            m_loadedFromCache = true;
+            getUniformLocations();
+            createVao();
+            return true;
+        }
+        glDeleteProgram(cachedProg);
+    }
+
     auto vertCompiled = compileShader(GL_VERTEX_SHADER, vert, dynamic, silent);
     if (dynamic) {
         if (vertCompiled == 0)
@@ -83,14 +104,18 @@ bool CShader::createProgram(const std::string& vert, const std::string& frag, bo
 
     auto fragCompiled = compileShader(GL_FRAGMENT_SHADER, frag, dynamic, silent);
     if (dynamic) {
-        if (fragCompiled == 0)
+        if (fragCompiled == 0) {
+            glDeleteShader(vertCompiled);
             return false;
+        }
     } else
         RASSERT(fragCompiled, "Compiling shader failed. FRAGMENT nullptr! Shader source:\n\n{}", frag);
 
     auto prog = glCreateProgram();
     glAttachShader(prog, vertCompiled);
     glAttachShader(prog, fragCompiled);
+    if (useCache)
+        glProgramParameteri(prog, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
     glLinkProgram(prog);
 
     glDetachShader(prog, vertCompiled);
@@ -103,6 +128,7 @@ bool CShader::createProgram(const std::string& vert, const std::string& frag, bo
     if (dynamic) {
         if (ok == GL_FALSE) {
             logShaderError(prog, true, silent);
+            glDeleteProgram(prog);
             return false;
         }
     } else {
@@ -111,11 +137,107 @@ bool CShader::createProgram(const std::string& vert, const std::string& frag, bo
         RASSERT(ok != GL_FALSE, "createProgram() failed! GL_LINK_STATUS not OK!");
     }
 
+    if (useCache)
+        ShaderBinaryCache::save(prog, cacheKey);
+
     m_program = prog;
 
     getUniformLocations();
     createVao();
     return true;
+}
+
+bool CShader::beginProgramAsync(const std::string& vert, const std::string& frag) {
+    m_loadedFromCache          = false;
+    const bool        useCache = ShaderBinaryCache::isEnabled();
+    const std::string cacheKey = useCache ? ShaderBinaryCache::computeKey(vert, frag) : std::string{};
+
+    if (useCache) {
+        auto cachedProg = glCreateProgram();
+        if (ShaderBinaryCache::tryLoad(cachedProg, cacheKey)) {
+            m_program         = cachedProg;
+            m_loadedFromCache = true;
+            getUniformLocations();
+            createVao();
+            return true;
+        }
+        glDeleteProgram(cachedProg);
+    }
+
+    auto vertShader = glCreateShader(GL_VERTEX_SHADER);
+    auto vertPtr    = vert.c_str();
+    glShaderSource(vertShader, 1, &vertPtr, nullptr);
+    glCompileShader(vertShader);
+
+    auto fragShader = glCreateShader(GL_FRAGMENT_SHADER);
+    auto fragPtr    = frag.c_str();
+    glShaderSource(fragShader, 1, &fragPtr, nullptr);
+    glCompileShader(fragShader);
+
+    auto prog = glCreateProgram();
+    glAttachShader(prog, vertShader);
+    glAttachShader(prog, fragShader);
+    if (useCache)
+        glProgramParameteri(prog, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
+    glLinkProgram(prog);
+
+    m_pendingProg     = prog;
+    m_pendingVert     = vertShader;
+    m_pendingFrag     = fragShader;
+    m_pendingCacheKey = cacheKey;
+    return true;
+}
+
+bool CShader::isPendingAsync() const {
+    return m_pendingProg != 0;
+}
+
+bool CShader::isPendingComplete() const {
+    if (m_pendingProg == 0)
+        return true;
+
+    GLint completed = GL_FALSE;
+    glGetProgramiv(m_pendingProg, GL_COMPLETION_STATUS_KHR, &completed);
+    return completed == GL_TRUE;
+}
+
+bool CShader::finishProgramAsync(bool silent) {
+    if (m_pendingProg == 0)
+        return m_program != 0;
+
+    const GLuint prog       = std::exchange(m_pendingProg, 0);
+    const GLuint vertShader = std::exchange(m_pendingVert, 0);
+    const GLuint fragShader = std::exchange(m_pendingFrag, 0);
+    const auto   cacheKey   = std::exchange(m_pendingCacheKey, {});
+
+    if (vertShader) {
+        glDetachShader(prog, vertShader);
+        glDeleteShader(vertShader);
+    }
+    if (fragShader) {
+        glDetachShader(prog, fragShader);
+        glDeleteShader(fragShader);
+    }
+
+    GLint ok = GL_FALSE;
+    glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+    if (ok == GL_FALSE) {
+        logShaderError(prog, true, silent);
+        glDeleteProgram(prog);
+        return false;
+    }
+
+    if (!cacheKey.empty())
+        ShaderBinaryCache::save(prog, cacheKey);
+
+    m_program = prog;
+    getUniformLocations();
+    createVao();
+    return true;
+}
+
+bool CShader::loadedFromBinaryCache() const {
+    return m_loadedFromCache;
 }
 
 // its fine to call glGet on shaders that dont have the uniform
@@ -545,6 +667,22 @@ void CShader::setUniform4fv(eShaderUniform location, GLsizei count, std::span<co
 
 void CShader::destroy() {
     uniformStatus.fill(std::monostate());
+
+    if (m_pendingProg != 0) {
+        if (m_pendingVert != 0) {
+            glDetachShader(m_pendingProg, m_pendingVert);
+            glDeleteShader(m_pendingVert);
+            m_pendingVert = 0;
+        }
+        if (m_pendingFrag != 0) {
+            glDetachShader(m_pendingProg, m_pendingFrag);
+            glDeleteShader(m_pendingFrag);
+            m_pendingFrag = 0;
+        }
+        glDeleteProgram(m_pendingProg);
+        m_pendingProg = 0;
+        m_pendingCacheKey.clear();
+    }
 
     if (m_program == 0)
         return;

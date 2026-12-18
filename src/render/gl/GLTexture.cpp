@@ -20,6 +20,7 @@ CGLTexture::~CGLTexture() {
     Render::GL::gl()->makeEGLCurrent();
     if (m_texID) {
         Render::GL::gl()->evictHalfResMipmap(m_texID);
+        Render::GL::gl()->onTextureDeleted(m_texID);
         GLCALL(glDeleteTextures(1, &m_texID));
         m_texID = 0;
     }
@@ -176,11 +177,17 @@ void CGLTexture::allocate(const Vector2D& size, uint32_t drmFormat) {
 }
 
 void CGLTexture::bind() {
-    GLCALL(glBindTexture(m_target, m_texID));
+    if (Render::GL::gl())
+        Render::GL::gl()->bindTexture(m_target, m_texID);
+    else
+        GLCALL(glBindTexture(m_target, m_texID));
 }
 
 void CGLTexture::unbind() {
-    GLCALL(glBindTexture(m_target, 0));
+    if (Render::GL::gl())
+        Render::GL::gl()->bindTexture(m_target, 0);
+    else
+        GLCALL(glBindTexture(m_target, 0));
 }
 
 bool CGLTexture::ok() {

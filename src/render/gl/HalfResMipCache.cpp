@@ -22,6 +22,19 @@ void CHalfResMipCache::tickFrame() {
         std::erase_if(m_entries, [this](const auto& kv) { return (m_frame - kv.second.lastUsedFrame) > 120; });
 }
 
+bool CHalfResMipCache::trimIdle(std::chrono::steady_clock::time_point now, std::chrono::seconds maxIdle, bool aggressive) {
+    if (m_entries.empty())
+        return false;
+
+    if (aggressive) {
+        m_entries.clear();
+        return false;
+    }
+
+    std::erase_if(m_entries, [&](const auto& kv) { return (now - kv.second.lastUsed) >= maxIdle; });
+    return !m_entries.empty();
+}
+
 void CHalfResMipCache::clear() {
     m_entries.clear();
 }
@@ -103,5 +116,7 @@ SP<ITexture> CHalfResMipCache::get(CHyprOpenGLImpl& gl, CRenderContext& ctx, con
     }
 
     entry.lastUsedFrame = m_frame;
+    entry.lastUsed      = std::chrono::steady_clock::now();
+    gl.scheduleIdleVramTrim();
     return entry.fb ? entry.fb->getTexture() : nullptr;
 }

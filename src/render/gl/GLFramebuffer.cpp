@@ -61,18 +61,24 @@ bool CGLFramebuffer::internalAlloc(int w, int h, uint32_t drmFormat) {
             m_stencilTex->unbind();
         }
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, m_stencilTex->m_texID, 0);
+        m_stencilAttached = true;
 
         glDisable(GL_DEPTH_TEST);
         glDepthMask(GL_FALSE);
-    } else
+    } else {
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, GL_NONE, 0);
+        m_stencilAttached = false;
+    }
 
     auto status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
     RASSERT((status == GL_FRAMEBUFFER_COMPLETE), "Framebuffer incomplete, couldn't create! (FB status: {}, GL Error: 0x{:x})", status, sc<int>(glGetError()));
 
     LOG(Log::DEBUG, "Framebuffer \"{}\" created, status {}", m_name, status);
 
-    glBindTexture(GL_TEXTURE_2D, 0);
+    if (Render::GL::gl())
+        Render::GL::gl()->bindTexture(GL_TEXTURE_2D, 0);
+    else
+        glBindTexture(GL_TEXTURE_2D, 0);
 
     return true;
 }
@@ -83,7 +89,51 @@ void CGLFramebuffer::addStencil(SP<ITexture> tex) {
 
     if (m_fbAllocated)
         LOG(Log::DEBUG, "Attaching a stencil to an allocated fb, will need re-alloc to be applied.");
-    m_stencilTex = tex;
+    m_stencilTex      = tex;
+    m_stencilAttached = false;
+}
+
+bool CGLFramebuffer::ensureStencilAttached() {
+    if (!m_fbAllocated || !m_stencilTex || m_size.x <= 0 || m_size.y <= 0)
+        return false;
+
+    const int w = sc<int>(m_size.x);
+    const int h = sc<int>(m_size.y);
+
+    if (m_stencilAttached && m_stencilTex->ok() && m_stencilTex->m_size == Vector2D{w, h})
+        return true;
+
+    Render::GL::gl()->makeEGLCurrent();
+    CFramebufferBindingGuard bindings{Render::GL::gl()};
+
+    if (!m_stencilTex->ok() || m_stencilTex->m_size != Vector2D{w, h}) {
+        m_stencilTex->allocate({w, h});
+        m_stencilTex->bind();
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, w, h, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
+        m_stencilTex->unbind();
+    }
+
+    Render::GL::gl()->bindFramebuffer(GL_FRAMEBUFFER, m_fb);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, m_stencilTex->m_texID, 0);
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+
+    const auto status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    m_stencilAttached = (status == GL_FRAMEBUFFER_COMPLETE);
+    return m_stencilAttached;
+}
+
+void CGLFramebuffer::detachStencil() {
+    if (!m_fbAllocated || !m_stencilAttached)
+        return;
+
+    if (Render::GL::gl()) {
+        Render::GL::gl()->makeEGLCurrent();
+        CFramebufferBindingGuard bindings{Render::GL::gl()};
+        Render::GL::gl()->bindFramebuffer(GL_FRAMEBUFFER, m_fb);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, GL_NONE, 0);
+    }
+    m_stencilAttached = false;
 }
 
 void CGLFramebuffer::bind() {
@@ -124,8 +174,9 @@ void CGLFramebuffer::release() {
             Render::GL::gl()->onFramebufferDeleted(m_fb);
         }
 
-        m_fbAllocated = false;
-        m_fb          = 0;
+        m_fbAllocated     = false;
+        m_fb              = 0;
+        m_stencilAttached = false;
     }
 
     if (m_tex)

@@ -16,8 +16,10 @@ using namespace Render::GL;
 namespace {
     using PFNGLMAXSHADERCOMPILERTHREADSKHRPROC = void (*)(GLuint);
 
-    constexpr auto INITIAL_DELAY = std::chrono::milliseconds(450);
-    constexpr auto STEP_INTERVAL = std::chrono::milliseconds(60);
+    constexpr auto   INITIAL_DELAY      = std::chrono::milliseconds(150);
+    constexpr auto   POLL_INTERVAL      = std::chrono::milliseconds(16);
+    constexpr auto   SYNC_STEP_INTERVAL = std::chrono::milliseconds(60);
+    constexpr size_t MAX_IN_FLIGHT      = 3;
 }
 
 CShaderPrewarmer::~CShaderPrewarmer() {
@@ -40,7 +42,11 @@ void CShaderPrewarmer::init(std::string_view extensions) {
 
 void CShaderPrewarmer::buildQueue() {
     m_queue.clear();
-    m_nextIndex = 0;
+    m_inFlight.clear();
+    m_nextIndex   = 0;
+    m_cachedHits  = 0;
+    m_compiledCnt = 0;
+    m_startTime   = std::chrono::steady_clock::now();
 
     static auto PLIQUID = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:enabled");
     const bool  liquid  = *PLIQUID != 0;
@@ -82,31 +88,103 @@ void CShaderPrewarmer::schedule(CHyprOpenGLImpl& impl) {
     m_timer->updateTimeout(INITIAL_DELAY);
 }
 
+SP<CShader> CShaderPrewarmer::takeInFlight(ePreparedFragmentShader frag, const SShaderVariant& variant) {
+    for (auto it = m_inFlight.begin(); it != m_inFlight.end(); ++it) {
+        if (it->frag == frag && it->variant == variant) {
+            auto shader = std::move(it->shader);
+            m_inFlight.erase(it);
+            return shader;
+        }
+    }
+    return nullptr;
+}
+
 void CShaderPrewarmer::step(CHyprOpenGLImpl& impl) {
     if (!impl.m_shadersInitialized || !impl.m_shaders) {
+        m_inFlight.clear();
         m_nextIndex = m_queue.size();
         return;
     }
 
-    // Skip entries that were already compiled on demand and compile at most one new variant per tick.
-    while (m_nextIndex < m_queue.size()) {
-        const auto& entry = m_queue[m_nextIndex++];
-        if (impl.hasShaderVariant(entry.frag, entry.variant))
-            continue;
+    bool madeCurrent   = false;
+    auto ensureCurrent = [&] {
+        if (!madeCurrent) {
+            impl.makeEGLCurrent();
+            madeCurrent = true;
+        }
+    };
 
-        impl.makeEGLCurrent();
-        impl.getShaderVariant(entry.frag, entry.variant);
-        break;
+    // 1. Poll and finalize any in-flight parallel shader links without stalling.
+    for (auto it = m_inFlight.begin(); it != m_inFlight.end();) {
+        ensureCurrent();
+        if (!it->shader->isPendingComplete()) {
+            ++it;
+            continue;
+        }
+
+        if (it->shader->finishProgramAsync(true)) {
+            auto& variants = impl.m_shaders->fragVariants[it->frag];
+            if (!variants.contains(it->variant))
+                variants.emplace(it->variant, std::move(it->shader));
+            ++m_compiledCnt;
+        }
+        it = m_inFlight.erase(it);
     }
 
-    if (m_timer && m_nextIndex < m_queue.size())
-        m_timer->updateTimeout(STEP_INTERVAL);
+    // 2. Kick new variants from the queue: disk-cache hits finish immediately;
+    //    uncached variants run asynchronously under GL_KHR_parallel_shader_compile.
+    if (m_parallel) {
+        size_t kickedSyncCache = 0;
+        while (m_nextIndex < m_queue.size() && m_inFlight.size() < MAX_IN_FLIGHT && kickedSyncCache < 4) {
+            const auto& entry = m_queue[m_nextIndex++];
+            if (impl.hasShaderVariant(entry.frag, entry.variant))
+                continue;
+
+            ensureCurrent();
+            auto       shader  = makeShared<CShader>();
+            const auto fragSrc = Render::shaderLoader()->getVariantSource(entry.frag, entry.variant);
+            shader->beginProgramAsync(impl.m_shaders->TEXVERTSRC, fragSrc);
+
+            if (!shader->isPendingAsync()) {
+                if (shader->program() != 0) {
+                    impl.m_shaders->fragVariants[entry.frag].emplace(entry.variant, std::move(shader));
+                    ++m_cachedHits;
+                }
+                ++kickedSyncCache;
+            } else {
+                impl.scheduleShaderCompilerRelease();
+                m_inFlight.push_back(SInFlight{.frag = entry.frag, .variant = entry.variant, .shader = std::move(shader)});
+            }
+        }
+    } else {
+        while (m_nextIndex < m_queue.size()) {
+            const auto& entry = m_queue[m_nextIndex++];
+            if (impl.hasShaderVariant(entry.frag, entry.variant))
+                continue;
+
+            ensureCurrent();
+            auto shader = impl.getShaderVariant(entry.frag, entry.variant);
+            if (shader && shader->loadedFromBinaryCache())
+                ++m_cachedHits;
+            else
+                ++m_compiledCnt;
+            break;
+        }
+    }
+
+    if (m_timer && (m_nextIndex < m_queue.size() || !m_inFlight.empty())) {
+        m_timer->updateTimeout(m_parallel ? POLL_INTERVAL : SYNC_STEP_INTERVAL);
+    } else if (m_cachedHits + m_compiledCnt > 0) {
+        const auto elapsedMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - m_startTime).count();
+        LOG(Log::INFO, "ShaderPrewarmer finished: {} cached, {} compiled in {:.1f}ms", m_cachedHits, m_compiledCnt, elapsedMs);
+    }
 }
 
 void CShaderPrewarmer::shutdown() {
     if (m_timer && EventLoop::mgr())
         EventLoop::mgr()->removeTimer(m_timer);
     m_timer.reset();
+    m_inFlight.clear();
     m_queue.clear();
     m_nextIndex = 0;
 }

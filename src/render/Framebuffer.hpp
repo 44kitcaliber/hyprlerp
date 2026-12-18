@@ -32,9 +32,13 @@ namespace Render {
         void                                setImageDescription(NColorManagement::PImageDescription desc);
 
         virtual void                        addStencil(SP<ITexture> tex) = 0;
+        virtual bool                        ensureStencilAttached() {
+            return false;
+        }
+        virtual void detachStencil() {}
 
-        Vector2D                            m_size;
-        DRMFormat                           m_drmFormat = DRM_FORMAT_INVALID;
+        Vector2D     m_size;
+        DRMFormat    m_drmFormat = DRM_FORMAT_INVALID;
 
       protected:
         virtual bool                        internalAlloc(int w, int h, DRMFormat format = DRM_FORMAT_ARGB8888) = 0;

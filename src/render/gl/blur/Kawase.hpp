@@ -27,6 +27,7 @@ namespace Render::GL {
         void      expandDamage(CRegion& damage, float multiplier = 1.F) const override;
         void      expandDamage(const CRenderContext& ctx, CRegion& damage, float multiplier = 1.F) const override;
         bool      hasCachedBackdrop(const CRenderContext& ctx, uint64_t backdropHash, float strength, const CRegion& region) const override;
+        bool      trimIdle(const PHLMONITOR& monitor, std::chrono::steady_clock::time_point now, std::chrono::seconds maxIdle, bool aggressive) override;
 
       protected:
         SP<CGLFramebuffer> blurGL(CRenderContext& ctx, SP<CGLFramebuffer> source, float strength, const CRegion& originalDamage, const SBlurContext& context) override;
@@ -38,15 +39,16 @@ namespace Render::GL {
         };
 
         struct SMonitorBlurPyramid {
-            PHLMONITORREF                     monitor;
-            Vector2D                          monitorSize;
-            DRMFormat                         format    = DRM_FORMAT_INVALID;
-            int                               baseShift = 0;
-            std::array<SP<CGLFramebuffer>, 9> levels;
-            SP<CGLFramebuffer>                halfUp;
-            SP<CGLFramebuffer>                halfFinish;
-            uint64_t                          paramsHash = 0;
-            std::vector<SKawaseCacheEntry>    entries;
+            PHLMONITORREF                         monitor;
+            Vector2D                              monitorSize;
+            DRMFormat                             format    = DRM_FORMAT_INVALID;
+            int                                   baseShift = 0;
+            std::array<SP<CGLFramebuffer>, 9>     levels;
+            SP<CGLFramebuffer>                    halfUp;
+            SP<CGLFramebuffer>                    halfFinish;
+            uint64_t                              paramsHash = 0;
+            std::vector<SKawaseCacheEntry>        entries;
+            std::chrono::steady_clock::time_point lastUsed = {};
         };
 
         struct SBlurParams {

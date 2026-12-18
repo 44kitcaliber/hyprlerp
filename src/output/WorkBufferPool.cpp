@@ -82,6 +82,22 @@ void CWorkBufferPool::expire() {
         armTimer();
 }
 
+void CWorkBufferPool::trimUnused() {
+    bool prepared = false;
+    std::erase_if(m_resources, [&](auto& resource) {
+        if (resource.buffer.strongRef() > 1)
+            return false;
+        if (!prepared) {
+            m_prepareRelease();
+            prepared = true;
+        }
+        return true;
+    });
+
+    if (m_resources.empty() && m_expiryTimer)
+        m_expiryTimer->cancel();
+}
+
 SP<Render::IFramebuffer> CWorkBufferPool::acquire(const Vector2D& size, DRMFormat format, NColorManagement::PImageDescription imageDescription, bool detachMirror) {
     const auto BYTES = bufferBytes(size, format, m_byteLimit);
     if (!BYTES)
