@@ -15,6 +15,7 @@
 #include "../../render/Renderer.hpp"
 #include "config/ConfigValue.hpp"
 #include "../../eventLoop/EventLoopManager.hpp"
+#include "../../helpers/Drm.hpp"
 #include "../../state/MonitorState.hpp"
 #include "protocols/types/SurfaceRole.hpp"
 #include "render/Texture.hpp"
@@ -644,9 +645,16 @@ void CWLSurfaceResource::drainSyncFds(WP<SSurfaceState> state, eLockReason reaso
     std::erase_if(fds, [](const auto& fd) { return fd.isReadable(); });
 
     if (!fds.empty()) {
-        auto fd = std::move(fds.front());
+        auto merged = std::move(fds.front());
         fds.erase(fds.begin());
-        auto waiter = EventLoop::mgr()->doOnReadable(std::move(fd), [this, surf = m_self, state, reason]() {
+        while (!fds.empty()) {
+            auto next = DRM::mergeFence(merged, fds.front());
+            if (!next.isValid())
+                break;
+            merged = std::move(next);
+            fds.erase(fds.begin());
+        }
+        auto waiter = EventLoop::mgr()->doOnReadable(std::move(merged), [this, surf = m_self, state, reason]() {
             if (!surf || !state)
                 return;
 

@@ -158,6 +158,20 @@ void CMonitorFrameScheduler::onFrame() {
 }
 
 void CMonitorFrameScheduler::onFinishRender() {
+    const auto PMONITOR = m_monitor.lock();
+    if (PMONITOR && PMONITOR->m_inFence.isValid()) {
+        m_sync.reset();
+        auto fd = PMONITOR->m_inFence.duplicate();
+        if (fd.isValid()) {
+            EventLoop::mgr()->doOnReadable(std::move(fd), [this, self = m_self] {
+                if (!self)
+                    return;
+                onSyncFired();
+            });
+            return;
+        }
+    }
+
     m_sync = Render::renderer()->createSyncFDManager(); // this destroys the old sync
     if (!m_sync || !m_sync->isValid()) {
         LOG(Log::ERR, "CMonitorFrameScheduler: explicit sync failed, falling back to frame events");
