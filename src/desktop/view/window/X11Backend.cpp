@@ -222,6 +222,22 @@ CX11Backend::CX11Backend(SP<XWayland::CXWaylandSurface> surface) : m_xwaylandSur
         updateTraits(true);
     });
     m_listeners.activate    = surface->m_events.activate.listen([this] { m_events.activationRequest.emit(); });
+    m_listeners.move        = surface->m_events.moveRequest.listen([this] { m_events.moveRequest.emit(); });
+    m_listeners.resize      = surface->m_events.resizeRequest.listen([this](int direction) {
+        eBackendResizeEdge edge = eBackendResizeEdge::BACKEND_RESIZE_EDGE_NONE;
+        switch (direction) {
+            case 0: edge = eBackendResizeEdge::BACKEND_RESIZE_EDGE_TOP_LEFT; break;
+            case 1: edge = eBackendResizeEdge::BACKEND_RESIZE_EDGE_TOP; break;
+            case 2: edge = eBackendResizeEdge::BACKEND_RESIZE_EDGE_TOP_RIGHT; break;
+            case 3: edge = eBackendResizeEdge::BACKEND_RESIZE_EDGE_RIGHT; break;
+            case 4: edge = eBackendResizeEdge::BACKEND_RESIZE_EDGE_BOTTOM_RIGHT; break;
+            case 5: edge = eBackendResizeEdge::BACKEND_RESIZE_EDGE_BOTTOM; break;
+            case 6: edge = eBackendResizeEdge::BACKEND_RESIZE_EDGE_BOTTOM_LEFT; break;
+            case 7: edge = eBackendResizeEdge::BACKEND_RESIZE_EDGE_LEFT; break;
+            default: edge = eBackendResizeEdge::BACKEND_RESIZE_EDGE_BOTTOM_RIGHT; break;
+        }
+        m_events.resizeRequest.emit(edge);
+    });
     m_listeners.pong        = surface->m_events.pong.listen([this] { m_events.pong.emit(); });
 }
 

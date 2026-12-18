@@ -62,6 +62,8 @@ namespace XWayland {
             CSignalT<>     pong;
 
             CSignalT<>     activate;
+            CSignalT<>     moveRequest;
+            CSignalT<int>  resizeRequest;
         } m_events;
 
         struct {

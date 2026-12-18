@@ -512,6 +512,15 @@ void CXWM::handleClientMessage(xcb_client_message_event_t* e) {
         XSURF->m_events.stateChanged.emit();
     } else if (e->type == HYPRATOMS["_NET_ACTIVE_WINDOW"]) {
         XSURF->m_events.activate.emit();
+    } else if (e->type == HYPRATOMS["_NET_WM_MOVERESIZE"]) {
+        if (e->format == 32) {
+            const uint32_t direction = e->data.data32[2];
+            // EWMH _NET_WM_MOVERESIZE directions: 0..7 edges/corners, 8=MOVE, 9=SIZE_KEYBOARD, 10=MOVE_KEYBOARD, 11=CANCEL
+            if (direction == 8 || direction == 10)
+                XSURF->m_events.moveRequest.emit();
+            else if (direction <= 7 || direction == 9)
+                XSURF->m_events.resizeRequest.emit(sc<int>(direction));
+        }
     } else if (e->type == HYPRATOMS["XdndStatus"]) {
         if (m_dndDataOffers.empty() || !m_dndDataOffers.at(0)->getSource()) {
             LOG(Log::TRACE, "[xwm] Rejecting XdndStatus message: nothing to get");
@@ -733,7 +742,31 @@ void CXWM::handleSelectionNotify(xcb_selection_notify_event_t* e) {
 
 bool CXWM::handleSelectionPropertyNotify(xcb_property_notify_event_t* e) {
     for (auto* sel : {&m_clipboard, &m_primarySelection, &m_dndSelection}) {
-        auto it = std::ranges::find_if(sel->transfers, [e](const auto& t) { return t->incomingWindow == e->window; });
+        if (e->state == XCB_PROPERTY_DELETE) {
+            auto outIt = std::ranges::find_if(sel->transfers,
+                                              [e](const auto& t) { return t->out && t->incremental && t->request.requestor == e->window && t->request.property == e->atom; });
+            if (outIt != sel->transfers.end()) {
+                auto&        transfer  = *outIt;
+                auto*        conn      = getConnection();
+                const size_t offset    = sc<size_t>(std::max(0, transfer->propertyStart));
+                const size_t remaining = offset < transfer->data.size() ? transfer->data.size() - offset : 0;
+                const size_t chunk     = std::min(remaining, INCR_CHUNK_SIZE);
+
+                xcb_change_property(conn, XCB_PROP_MODE_REPLACE, transfer->request.requestor, transfer->request.property, transfer->request.target, 8, sc<uint32_t>(chunk),
+                                    chunk > 0 ? transfer->data.data() + offset : nullptr);
+                xcb_flush(conn);
+
+                if (chunk == 0) {
+                    LOG(Log::DEBUG, "[xwm] Outgoing INCR transfer complete ({} bytes)", transfer->data.size());
+                    sel->transfers.erase(outIt);
+                } else {
+                    transfer->propertyStart = sc<int>(offset + chunk);
+                }
+                return true;
+            }
+        }
+
+        auto it = std::ranges::find_if(sel->transfers, [e](const auto& t) { return !t->out && t->incomingWindow == e->window; });
         if (it == sel->transfers.end())
             continue;
 
@@ -1670,6 +1703,31 @@ int SXSelection::onRead(int fd, uint32_t mask) {
 
         LOG(Log::DEBUG, "[xwm] Transfer complete, total size: {}", transfer->data.size());
         auto conn = XWayland::xwayland()->m_wm->getConnection();
+        if (transfer->data.size() > INCR_CHUNK_SIZE) {
+            // Stream large Wayland -> X11 selections via ICCCM INCR to avoid X11 max-request-size BadLength errors.
+            if (transfer->eventSource) {
+                wl_event_source_remove(transfer->eventSource);
+                transfer->eventSource = nullptr;
+            }
+            transfer->wlFD.reset();
+            transfer->incremental   = true;
+            transfer->propertyStart = 0;
+            transfer->propertySet   = true;
+
+            uint32_t eventMask = XCB_EVENT_MASK_PROPERTY_CHANGE;
+            if (auto* attrReply = xcb_get_window_attributes_reply(conn, xcb_get_window_attributes(conn, transfer->request.requestor), nullptr)) {
+                eventMask |= attrReply->your_event_mask;
+                free(attrReply); // NOLINT(cppcoreguidelines-no-malloc)
+            }
+            xcb_change_window_attributes(conn, transfer->request.requestor, XCB_CW_EVENT_MASK, &eventMask);
+
+            const uint32_t incrSize = sc<uint32_t>(std::min<size_t>(transfer->data.size(), std::numeric_limits<uint32_t>::max()));
+            xcb_change_property(conn, XCB_PROP_MODE_REPLACE, transfer->request.requestor, transfer->request.property, HYPRATOMS["INCR"], 32, 1, &incrSize);
+            xcb_flush(conn);
+            XWayland::xwayland()->m_wm->selectionSendNotify(&transfer->request, true);
+            return 0;
+        }
+
         xcb_change_property(conn, XCB_PROP_MODE_REPLACE, transfer->request.requestor, transfer->request.property, transfer->request.target, 8, transfer->data.size(),
                             transfer->data.data());
 
@@ -1836,7 +1894,7 @@ int SXSelection::onWrite() {
 }
 
 void SXSelection::removeTransfer(xcb_window_t window) {
-    std::erase_if(transfers, [window](const auto& t) { return t->incomingWindow == window; });
+    std::erase_if(transfers, [window](const auto& t) { return t->incomingWindow == window || (t->out && t->request.requestor == window); });
 }
 
 void CXWM::removeTransfersForWindow(xcb_window_t window) {
