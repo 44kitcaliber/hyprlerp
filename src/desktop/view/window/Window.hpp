@@ -310,6 +310,7 @@ namespace Desktop::View {
 
         //
         PHLWINDOWREF m_self;
+        bool         m_occluded = false;
 
       private:
         struct SPendingGeometry {

@@ -257,6 +257,7 @@ namespace Screenshare {
         bool                    isOutputBeingSSd(PHLMONITOR monitor);
         bool                    isOutputDSBlocked(PHLMONITOR monitor);
         bool                    isOutputBeingCaptured(PHLMONITOR monitor);
+        bool                    isWindowBeingCaptured(PHLWINDOW window) const;
         bool                    outputNeedsCopyFB(PHLMONITOR monitor);
         SOutputCopyFBState      outputCopyFBState(PHLMONITOR monitor);
         bool                    needsWorkspaceCaptureSnapshot(PHLWINDOW window) const;

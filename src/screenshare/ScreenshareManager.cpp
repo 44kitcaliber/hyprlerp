@@ -220,6 +220,23 @@ bool CScreenshareManager::isOutputBeingCaptured(PHLMONITOR monitor) {
     return isOutputCapturing(monitor, [](eScreenshareType type) { return type == SHARE_MONITOR || type == SHARE_REGION; });
 }
 
+bool CScreenshareManager::isWindowBeingCaptured(PHLWINDOW window) const {
+    if (!window)
+        return false;
+
+    for (const auto& session : m_sessions) {
+        if (session && session->isActive() && session->m_type == SHARE_WINDOW && session->m_window == window)
+            return true;
+    }
+
+    for (const auto& frame : m_pendingFrames) {
+        if (frame && !frame->done() && frame->m_session && frame->m_session->m_type == SHARE_WINDOW && frame->m_session->m_window == window)
+            return true;
+    }
+
+    return needsWorkspaceCaptureSnapshot(window);
+}
+
 bool CScreenshareManager::outputNeedsCopyFB(PHLMONITOR monitor) {
     return outputCopyFBState(monitor).needsCopyFB();
 }

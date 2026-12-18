@@ -3443,12 +3443,31 @@ void IHyprRenderer::renderWorkspace(CRenderContext& ctx, PHLWORKSPACE workspace,
 }
 
 void IHyprRenderer::sendFrameEventsToWorkspace(PHLMONITOR pMonitor, PHLWORKSPACE pWorkspace, const Time::steady_tp& now) {
+    const auto SOLITARY            = pMonitor ? pMonitor->m_solitaryClient.lock() : nullptr;
+    const bool SOLITARY_FULLSCREEN = SOLITARY && Fullscreen::controller()->isFullscreen(SOLITARY);
+    const bool DPMS_OFF            = pMonitor && !pMonitor->m_dpmsStatus;
+    const bool OUTPUT_CAPTURED     = pMonitor && Screenshare::mgr() && Screenshare::mgr()->isOutputBeingCaptured(pMonitor);
+
     for (const auto& view : Desktop::View::getViewsForWorkspace(pWorkspace)) {
         if (!view->mapped() || !view->acceptsInput() || !view->resource())
             continue;
 
         const auto alphaModifier = dynamicPointerCast<Desktop::View::IAlphaModifiable>(view);
         if (alphaModifier && !alphaModifier->alphaNonZero())
+            continue;
+
+        if (const auto window = Desktop::View::CWindow::fromView(view)) {
+            const bool allowBackground = (window->m_ruleApplicator && window->m_ruleApplicator->renderUnfocused().valueOrDefault()) || OUTPUT_CAPTURED ||
+                (Screenshare::mgr() && Screenshare::mgr()->isWindowBeingCaptured(window));
+            if (!allowBackground) {
+                if (DPMS_OFF)
+                    continue;
+                if (SOLITARY_FULLSCREEN && window != SOLITARY && !(window->isFloating() && window->isAllowedOverFullscreen()))
+                    continue;
+                if (window->m_occluded)
+                    continue;
+            }
+        } else if (DPMS_OFF && !OUTPUT_CAPTURED)
             continue;
 
         view->wlSurface()->resource()->frame(now);

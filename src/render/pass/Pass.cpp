@@ -13,6 +13,8 @@
 #include "../../desktop/state/FocusState.hpp"
 #include "../../desktop/view/window/Window.hpp"
 #include "../../desktop/view/window/WindowPresentation.hpp"
+#include "../../overview/MissionControl.hpp"
+#include "../../screenshare/ScreenshareManager.hpp"
 #include "../../protocols/ColorManagement.hpp"
 #include "../../protocols/core/Compositor.hpp"
 #include "../../state/MonitorState.hpp"
@@ -99,6 +101,33 @@ namespace {
 
     bool hasActiveRenderModif(const SRenderModifData& modif) {
         return modif.enabled && !modif.modifs.empty();
+    }
+
+    bool shouldThrottleOccludedWindow(const PHLWINDOW& win, const PHLMONITOR& mon) {
+        if (!win || !mon)
+            return false;
+
+        if (win->m_ruleApplicator && win->m_ruleApplicator->renderUnfocused().valueOrDefault())
+            return false;
+
+        if ((win->sizeAnimation() && win->sizeAnimation()->isBeingAnimated()) || win->presentation().animatingIn())
+            return false;
+
+        if (g_pMissionControl && g_pMissionControl->isActive())
+            return false;
+
+        if (Screenshare::mgr() && (Screenshare::mgr()->isOutputBeingCaptured(mon) || Screenshare::mgr()->isWindowBeingCaptured(win)))
+            return false;
+
+        if (win->m_monitor != mon)
+            return false;
+
+        const CBox winBox = win->getWindowMainSurfaceBox();
+        const CBox monBox = {mon->m_position, mon->m_size};
+        if (winBox.x < monBox.x || winBox.y < monBox.y || winBox.x + winBox.w > monBox.x + monBox.w || winBox.y + winBox.h > monBox.y + monBox.h)
+            return false;
+
+        return true;
     }
 
     struct SBelowBackdropEntry {
@@ -309,25 +338,41 @@ void CRenderPass::simplify(CRenderContext& ctx, bool willBlur) {
     const CBox    monitorBounds = {{}, pMonitor->m_transformedSize};
     const CRegion initialDamage = m_damage.copy().intersect(monitorBounds);
     CRegion       newDamage     = initialDamage.copy();
+    CRegion       occludedAbove;
 
     for (auto& el : m_passElements | std::views::reverse) {
+        auto       bb1 = el.element->boundingBox(ctx);
+        const auto bb  = bb1 ? std::optional<CBox>{pixelBoxForLogical(*bb1, pMonitor->m_scale)} : std::nullopt;
+        if (bb && el.element->type() == EK_SURFACE) {
+            CRegion visible{*bb};
+            visible.intersect(monitorBounds);
+            visible.subtract(occludedAbove);
+            el.occluded = visible.empty();
+        }
 
         if (newDamage.empty() && !el.element->undiscardable(ctx)) {
             el.discard = true;
+            if (!el.occluded) {
+                auto opaque = scaleOpaqueRegion(el.element->opaqueRegion(ctx), pMonitor->m_scale);
+                if (!opaque.empty())
+                    occludedAbove.add(opaque);
+            }
             continue;
         }
 
-        auto bb1 = el.element->boundingBox(ctx);
-        if (!bb1 || newDamage.empty()) {
+        if (!bb || newDamage.empty()) {
             el.elementDamage = newDamage;
             continue;
         }
 
-        const auto bb = pixelBoxForLogical(*bb1, pMonitor->m_scale);
-
         // drop if empty
-        if (CRegion copy = newDamage.copy(); copy.intersect(bb).empty()) {
+        if (CRegion copy = newDamage.copy(); copy.intersect(*bb).empty()) {
             el.discard = true;
+            if (!el.occluded) {
+                auto opaque = scaleOpaqueRegion(el.element->opaqueRegion(ctx), pMonitor->m_scale);
+                if (!opaque.empty())
+                    occludedAbove.add(opaque);
+            }
             continue;
         }
 
@@ -346,6 +391,7 @@ void CRenderPass::simplify(CRenderContext& ctx, bool willBlur) {
         auto opaque = scaleOpaqueRegion(el.element->opaqueRegion(ctx), pMonitor->m_scale);
         if (!opaque.empty()) {
             newDamage.subtract(opaque);
+            occludedAbove.add(opaque);
             if (*PDEBUGPASS)
                 m_occludedRegions.emplace_back(opaque);
         }
@@ -653,9 +699,21 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
     if (ctx.m_data.noSimplify || willDisableSimplification) {
         for (auto& el : m_passElements) {
             el.elementDamage = m_damage;
+            el.occluded      = false;
         }
     } else
         simplify(ctx, willBlur);
+
+    if (ctx.m_mode == RENDER_MODE_NORMAL && !ctx.readOnlyEffects() && pMonitor) {
+        const auto mon = pMonitor.lock();
+        for (const auto& el : m_passElements) {
+            if (el.element->type() != EK_SURFACE)
+                continue;
+            const auto& d = static_cast<const CSurfacePassElement*>(el.element.get())->m_data;
+            if (d.mainSurface && d.pWindow && !d.popup && d.pWindow->m_monitor == mon)
+                d.pWindow->m_occluded = el.occluded && shouldThrottleOccludedWindow(d.pWindow, mon);
+        }
+    }
 
     planBackdropScopes(ctx);
 
@@ -677,6 +735,14 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
     for (size_t i = 0; i < m_passElements.size(); ++i) {
         auto& el = m_passElements[i];
         if (el.discard) {
+            if (el.occluded && ctx.m_mode == RENDER_MODE_NORMAL && !ctx.readOnlyEffects() && el.element->type() == EK_SURFACE) {
+                const auto& d = static_cast<const CSurfacePassElement*>(el.element.get())->m_data;
+                if (d.pWindow && !d.popup && d.surface && pMonitor && shouldThrottleOccludedWindow(d.pWindow, pMonitor.lock())) {
+                    if (!ctx.m_blockSurfaceFeedback)
+                        d.surface->presentFeedback(d.when, pMonitor.lock(), true, false);
+                    continue;
+                }
+            }
             el.element->discard(ctx);
             continue;
         }

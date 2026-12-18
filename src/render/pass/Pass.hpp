@@ -29,7 +29,8 @@ namespace Render {
         struct SPassElementData {
             CRegion          elementDamage;
             UP<IPassElement> element;
-            bool             discard = false;
+            bool             discard  = false;
+            bool             occluded = false;
         };
 
         std::vector<SPassElementData> m_passElements;
