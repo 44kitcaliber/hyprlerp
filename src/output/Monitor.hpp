@@ -35,6 +35,7 @@
 #include "../config/shared/monitor/MonitorRule.hpp"
 
 class CSyncTimeline;
+class CWLCallbackResource;
 namespace EventLoop {
     class CEventLoopTimer;
 }
@@ -146,13 +147,16 @@ namespace Monitor {
         SP<Render::ITexture>           m_background;
 
         // explicit sync
-        Hyprutils::OS::CFileDescriptor m_inFence; // TODO: remove when aq uses CFileDescriptor
+        Hyprutils::OS::CFileDescriptor       m_inFence; // TODO: remove when aq uses CFileDescriptor
 
-        PHLMONITORREF                  m_self;
+        PHLMONITORREF                        m_self;
 
-        UP<CMonitorFrameScheduler>     m_frameScheduler;
-        UP<COutputCommitCoordinator>   m_commitCoordinator;
-        UP<CMonitorWindowTransaction>  m_windowTransaction;
+        UP<CMonitorFrameScheduler>           m_frameScheduler;
+        bool                                 m_deferFrameCallbacks = false;
+        std::vector<SP<CWLCallbackResource>> m_deferredFrameCallbacks;
+        void                                 flushDeferredFrameCallbacks(const Time::steady_tp& when);
+        UP<COutputCommitCoordinator>         m_commitCoordinator;
+        UP<CMonitorWindowTransaction>        m_windowTransaction;
 
         // mirroring
         PHLMONITORREF              m_mirrorOf;

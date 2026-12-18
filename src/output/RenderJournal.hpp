@@ -11,8 +11,14 @@ namespace Monitor {
 
         void                     record(std::chrono::nanoseconds renderTime, stc::time_point now, bool fromGpu = false);
         std::chrono::nanoseconds predicted() const;
-        bool                     hasGpuTiming() const {
+        std::chrono::nanoseconds ema() const {
+            return m_ema;
+        }
+        bool hasGpuTiming() const {
             return m_hasGpuTiming;
+        }
+        bool hasSamples() const {
+            return m_lastUpdate.has_value();
         }
 
       private:

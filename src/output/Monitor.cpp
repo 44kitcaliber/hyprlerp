@@ -180,6 +180,7 @@ void CMonitor::onConnect(bool noRule) {
         }
 
         if (!event.presented) {
+            flushDeferredFrameCallbacks(Time::steadyNow());
             m_damage.damageEntire();
             return;
         }
@@ -234,8 +235,6 @@ void CMonitor::onConnect(bool noRule) {
                 Render::renderer()->sendFrameEventsToWorkspace(mon, m_activeSpecialWorkspace, NOW);
         }
 
-        m_frameScheduler->onPresented();
-
         const auto PRESENT_TP = Time::fromTimespec(&ts);
         m_lastPresentTime     = PRESENT_TP;
         m_hasPresentTime      = true;
@@ -243,6 +242,9 @@ void CMonitor::onConnect(bool noRule) {
             m_refreshInterval = std::chrono::nanoseconds(event.refresh);
         else if (m_refreshRate > 1.f)
             m_refreshInterval = std::chrono::nanoseconds(sc<int64_t>(1'000'000'000.0 / m_refreshRate));
+
+        flushDeferredFrameCallbacks(PRESENT_TP);
+        m_frameScheduler->onPresented(PRESENT_TP);
 
         m_events.presented.emit(PRESENT_TP);
     });
@@ -435,6 +437,7 @@ void CMonitor::onDisconnect(bool destroy) {
     }};
 
     m_frameScheduler.reset();
+    flushDeferredFrameCallbacks(Time::steadyNow());
     m_windowTransaction.reset();
     m_commitCoordinator->cancelPending();
     m_deferInitialCommit         = false;
@@ -2891,18 +2894,29 @@ std::chrono::nanoseconds CMonitor::refreshInterval() const {
     return std::chrono::nanoseconds(sc<int64_t>(1'000'000'000.0 / hz));
 }
 
+void CMonitor::flushDeferredFrameCallbacks(const Time::steady_tp& when) {
+    if (m_deferredFrameCallbacks.empty())
+        return;
+
+    auto callbacks = std::exchange(m_deferredFrameCallbacks, {});
+    for (const auto& cb : callbacks) {
+        if (cb)
+            cb->send(when);
+    }
+}
+
 Time::steady_tp CMonitor::predictNextPresentTime(Time::steady_tp now) const {
     if (m_vrrActive)
         return now;
 
     const auto INTERVAL = refreshInterval();
-    if (!m_hasPresentTime || now < m_lastPresentTime || (now - m_lastPresentTime) > INTERVAL * 8)
+    if (!m_hasPresentTime || (m_lastPresentTime - now) > INTERVAL / 2 || (now - m_lastPresentTime) > INTERVAL * 8)
         return now + INTERVAL;
 
-    const auto ELAPSED   = now - m_lastPresentTime;
+    const auto ELAPSED   = std::max(now - m_lastPresentTime, std::chrono::nanoseconds(0));
     const auto MARGIN    = std::min(INTERVAL / 4, std::chrono::nanoseconds(1'500'000));
-    const auto CYCLES    = (ELAPSED + MARGIN) / INTERVAL + 1;
+    const auto CYCLES    = (ELAPSED + MARGIN) / INTERVAL + 1 + (m_frameScheduler && m_frameScheduler->isStagingThirdFrame() ? 1 : 0);
     const auto PREDICTED = m_lastPresentTime + CYCLES * INTERVAL;
 
-    return std::clamp(PREDICTED, now, now + INTERVAL * 2);
+    return std::clamp(PREDICTED, now, now + INTERVAL * 3);
 }

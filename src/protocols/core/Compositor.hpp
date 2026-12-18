@@ -125,7 +125,8 @@ class CWLSurfaceResource {
     void                                   breadthfirst(std::function<void(SP<CWLSurfaceResource>, const Vector2D&, void*)> fn, void* data);
     SP<CWLSurfaceResource>                 findFirstPreorder(std::function<bool(SP<CWLSurfaceResource>)> fn);
     SP<CWLSurfaceResource>                 findWithCM();
-    void                                   presentFeedback(const Time::steady_tp& when, PHLMONITOR pMonitor, bool discarded = false);
+    void                                   presentFeedback(const Time::steady_tp& when, PHLMONITOR pMonitor, bool discarded = false, bool sendFrame = true);
+    void                                   takeFrameCallbacks(std::vector<SP<CWLCallbackResource>>& out);
     void                                   scheduleState(WP<SSurfaceState> state);
     void                                   drainSyncFds(WP<SSurfaceState> state, eLockReason reason);
     void                                   commitState(SSurfaceState& state);

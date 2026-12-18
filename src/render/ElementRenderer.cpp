@@ -600,8 +600,15 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
 
     Render::renderer()->blend(true);
 
-    if (!ctx.m_blockSurfaceFeedback)
-        element->m_data.surface->presentFeedback(element->m_data.when, element->m_data.pMonitor->m_self.lock());
+    if (!ctx.m_blockSurfaceFeedback) {
+        const auto mon = element->m_data.pMonitor->m_self.lock();
+        if (mon && mon->m_deferFrameCallbacks && ctx.m_mode == RENDER_MODE_NORMAL && !ctx.readOnlyEffects()) {
+            element->m_data.surface->presentFeedback(element->m_data.when, mon, false, false);
+            element->m_data.surface->takeFrameCallbacks(mon->m_deferredFrameCallbacks);
+        } else {
+            element->m_data.surface->presentFeedback(element->m_data.when, mon);
+        }
+    }
 };
 
 void IElementRenderer::preDrawSurface(CRenderContext& ctx, WP<CSurfacePassElement> element, const CRegion& damage) {

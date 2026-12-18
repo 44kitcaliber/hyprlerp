@@ -21,19 +21,34 @@ void CRenderJournal::record(std::chrono::nanoseconds renderTime, stc::time_point
     // Clamp outlier spikes (e.g. suspend/wake) to 100ms so the EMA doesn't get poisoned.
     renderTime = std::min(renderTime, std::chrono::nanoseconds(100'000'000));
 
-    const auto dt = m_lastUpdate ? std::max(now - *m_lastUpdate, std::chrono::nanoseconds(0)) : std::chrono::nanoseconds(10'000'000'000LL);
+    if (!m_lastUpdate.has_value()) {
+        m_lastUpdate = now;
+        m_ema        = renderTime;
+        m_variance   = std::chrono::nanoseconds(0);
+        return;
+    }
+
+    const auto dt = std::max(now - *m_lastUpdate, std::chrono::nanoseconds(0));
     m_lastUpdate  = now;
 
-    constexpr double varianceTimeConstantNs = 6'000'000'000.0;
-    const double     varianceRatio          = std::clamp(dt.count() / varianceTimeConstantNs, 0.001, 0.1);
+    // After a long idle gap (>500ms) the GPU wakes from RC6 and takes longer on the first frame;
+    // reset the EMA gently without poisoning variance for seconds.
+    if (dt > std::chrono::milliseconds(500)) {
+        m_ema      = mixDuration(renderTime, m_ema, 0.5);
+        m_variance = mixDuration(std::chrono::nanoseconds(0), m_variance, 0.5);
+        return;
+    }
+
+    constexpr double varianceTimeConstantNs = 1'500'000'000.0;
+    const double     varianceRatio          = std::clamp(dt.count() / varianceTimeConstantNs, 0.005, 0.2);
     const auto       renderDiff             = std::max(renderTime - m_ema, std::chrono::nanoseconds(0));
     m_variance                              = std::max(mixDuration(renderDiff, m_variance, varianceRatio), renderDiff);
 
-    constexpr double emaTimeConstantNs = 500'000'000.0;
-    const double     emaRatio          = std::clamp(dt.count() / emaTimeConstantNs, 0.01, 1.0);
+    constexpr double emaTimeConstantNs = 400'000'000.0;
+    const double     emaRatio          = std::clamp(dt.count() / emaTimeConstantNs, 0.02, 1.0);
     m_ema                              = mixDuration(renderTime, m_ema, emaRatio);
 }
 
 std::chrono::nanoseconds CRenderJournal::predicted() const {
-    return m_ema + m_variance * 2;
+    return m_ema + m_variance;
 }

@@ -3,17 +3,46 @@
 #include "../Compositor.hpp"
 #include "../render/Renderer.hpp"
 #include "../eventLoop/EventLoopManager.hpp"
+#include "../eventLoop/EventLoopTimer.hpp"
 #include "OutputCommitCoordinator.hpp"
+#include <algorithm>
 
 using namespace Render::GL;
 using namespace Monitor;
 
 namespace {
-    constexpr int TRIPLE_BUFFER_HYSTERESIS_FRAMES = 10;
+    constexpr int                      TRIPLE_BUFFER_HYSTERESIS_FRAMES = 10;
+    constexpr std::chrono::nanoseconds MIN_SAFETY_MARGIN{2'000'000};
+    constexpr std::chrono::nanoseconds MAX_BASE_SAFETY_MARGIN{4'000'000};
+    constexpr std::chrono::nanoseconds MARGIN_MISS_BUMP{1'000'000};
+    constexpr std::chrono::nanoseconds MARGIN_HIT_DECAY{5'000};
+    constexpr std::chrono::nanoseconds MIN_JIT_DELAY{500'000};
 }
 
 CMonitorFrameScheduler::CMonitorFrameScheduler(PHLMONITOR m) : m_monitor(m) {
     ;
+}
+
+CMonitorFrameScheduler::~CMonitorFrameScheduler() {
+    if (m_compositeTimer) {
+        m_compositeTimer->cancel();
+        if (EventLoop::mgr())
+            EventLoop::mgr()->removeTimer(m_compositeTimer);
+        m_compositeTimer.reset();
+    }
+}
+
+std::chrono::nanoseconds CMonitorFrameScheduler::baseSafetyMargin(std::chrono::nanoseconds interval) const {
+    return std::clamp(interval / 4, MIN_SAFETY_MARGIN, MAX_BASE_SAFETY_MARGIN);
+}
+
+void CMonitorFrameScheduler::cancelCompositeTimer() {
+    if (!m_compositeTimerArmed)
+        return;
+
+    m_compositeTimerArmed = false;
+    if (m_compositeTimer)
+        m_compositeTimer->updateTimeout(std::nullopt);
 }
 
 bool CMonitorFrameScheduler::newSchedulingEnabled() {
@@ -34,13 +63,13 @@ void CMonitorFrameScheduler::onSyncFired() {
     if (!m_journal.hasGpuTiming())
         m_journal.record(ELAPSED, NOW, false);
 
-    const auto PREDICTED = predictedRenderTime();
-    const bool MISSED    = ELAPSED >= INTERVAL;
-    const bool HEAVY     = PREDICTED >= (INTERVAL * 85) / 100;
+    const auto EMA    = m_journal.ema();
+    const bool MISSED = ELAPSED >= INTERVAL;
+    const bool HEAVY  = EMA >= (INTERVAL * 85) / 100;
 
     if (MISSED || HEAVY)
         m_tripleBufferFrames = TRIPLE_BUFFER_HYSTERESIS_FRAMES;
-    else if (m_tripleBufferFrames > 0 && ELAPSED < (INTERVAL * 65) / 100 && PREDICTED < (INTERVAL * 70) / 100)
+    else if (m_tripleBufferFrames > 0 && ELAPSED < (INTERVAL * 65) / 100 && EMA < (INTERVAL * 70) / 100)
         --m_tripleBufferFrames;
 
     if (m_pendingThird)
@@ -61,15 +90,19 @@ void CMonitorFrameScheduler::onSyncFired() {
 
     LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> onSyncFired, overlapping frame (missed={}, hysteresis={}).", PMONITOR->m_name, MISSED, m_tripleBufferFrames);
 
+    cancelCompositeTimer();
     m_lastRenderBegun = stc::now();
 
     // get a ref to ourselves. renderMonitor can destroy this scheduler if it decides to perform a monitor reload
-    auto self = m_self;
+    auto self      = m_self;
+    m_stagingThird = true;
 
     Render::renderer()->renderMonitor(PMONITOR, false);
 
     if (!self)
         return;
+
+    m_stagingThird = false;
 
     if (PMONITOR->m_commitCoordinator->hasStagedRender()) {
         m_pendingThird  = true;
@@ -81,10 +114,22 @@ void CMonitorFrameScheduler::onSyncFired() {
     }
 }
 
-void CMonitorFrameScheduler::onPresented() {
+void CMonitorFrameScheduler::onPresented(stc::time_point presentTime) {
     const auto PMONITOR = m_monitor.lock();
     if (!PMONITOR || !newSchedulingEnabled())
         return;
+
+    if (m_hasTargetVBlank && !m_pendingThird) {
+        const auto INTERVAL = PMONITOR->refreshInterval();
+        const auto BASE_MAR = baseSafetyMargin(INTERVAL);
+        if (presentTime > m_targetVBlank + INTERVAL / 2) {
+            m_safetyMargin = std::min(std::max(m_safetyMargin, BASE_MAR) + MARGIN_MISS_BUMP, (INTERVAL * 60) / 100);
+            LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> missed target vblank, safetyMargin={:.2f}ms", PMONITOR->m_name, m_safetyMargin.count() / 1e6);
+        } else {
+            m_safetyMargin = std::max(BASE_MAR, m_safetyMargin - MARGIN_HIT_DECAY);
+        }
+        m_hasTargetVBlank = false;
+    }
 
     if (!m_pendingThird) {
         m_renderAtFrame = true;
@@ -106,9 +151,55 @@ void CMonitorFrameScheduler::onPresented() {
         if (self)
             self->m_renderAtFrame = true;
 
-        if (ml->m_damage.hasChanged())
+        if (ml->m_damage.hasChanged() || ml->m_output->needsFrame || (self && self->m_tripleBufferFrames > 0))
             ml->scheduleFrame();
     });
+}
+
+void CMonitorFrameScheduler::executeFrame(bool jitDeferred) {
+    const auto PMONITOR = m_monitor.lock();
+    if (!PMONITOR)
+        return;
+
+    LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> executing frame (jit={}).", PMONITOR->m_name, jitDeferred);
+
+    m_lastRenderBegun = stc::now();
+
+    // get a ref to ourselves. renderMonitor can destroy this scheduler if it decides to perform a monitor reload
+    // FIXME: this is horrible. "renderMonitor" should not be able to do that.
+    auto self = m_self;
+
+    PMONITOR->m_deferFrameCallbacks = jitDeferred;
+    Render::renderer()->renderMonitor(PMONITOR);
+    PMONITOR->m_deferFrameCallbacks = false;
+
+    if (!PMONITOR->m_output || (!PMONITOR->m_output->pendingPageFlip() && !PMONITOR->m_commitCoordinator->hasPendingCommit()))
+        PMONITOR->flushDeferredFrameCallbacks(Time::steadyNow());
+
+    if (!self)
+        return;
+
+    if (!PMONITOR->m_directScanoutIsActive)
+        onFinishRender();
+}
+
+void CMonitorFrameScheduler::onCompositeTimer() {
+    m_compositeTimerArmed = false;
+
+    const auto PMONITOR = m_monitor.lock();
+    if (!PMONITOR || !canRender())
+        return;
+
+    if (!newSchedulingEnabled()) {
+        PMONITOR->m_lastPresentationTimer.reset();
+        Render::renderer()->renderMonitor(PMONITOR);
+        return;
+    }
+
+    if (!m_renderAtFrame)
+        return;
+
+    executeFrame(true);
 }
 
 void CMonitorFrameScheduler::onFrame() {
@@ -121,6 +212,7 @@ void CMonitorFrameScheduler::onFrame() {
     PMONITOR->m_tearingState.busy = false;
 
     if (PMONITOR->m_tearingState.activelyTearing && PMONITOR->m_solitaryClient.lock() /* can be invalidated by a recheck */) {
+        cancelCompositeTimer();
 
         if (!PMONITOR->m_tearingState.frameScheduledWhileBusy)
             return; // we did not schedule a frame yet to be displayed, but we are tearing. Why render?
@@ -130,6 +222,7 @@ void CMonitorFrameScheduler::onFrame() {
     }
 
     if (!newSchedulingEnabled()) {
+        cancelCompositeTimer();
         PMONITOR->m_lastPresentationTimer.reset();
 
         Render::renderer()->renderMonitor(PMONITOR);
@@ -141,20 +234,62 @@ void CMonitorFrameScheduler::onFrame() {
         return;
     }
 
-    LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> frame event, render = true, rendering normally.", PMONITOR->m_name);
-
-    m_lastRenderBegun = stc::now();
-
-    // get a ref to ourselves. renderMonitor can destroy this scheduler if it decides to perform a monitor reload
-    // FIXME: this is horrible. "renderMonitor" should not be able to do that.
-    auto self = m_self;
-
-    Render::renderer()->renderMonitor(PMONITOR);
-
-    if (!self)
+    // Already waiting on the JIT composite deadline for this vblank; let intermediate
+    // client commits and input accumulate until the timer fires.
+    if (m_compositeTimerArmed)
         return;
 
-    onFinishRender();
+    const auto NOW      = stc::now();
+    const auto INTERVAL = PMONITOR->refreshInterval();
+    const auto BASE_MAR = baseSafetyMargin(INTERVAL);
+    if (m_safetyMargin < BASE_MAR)
+        m_safetyMargin = BASE_MAR;
+
+    // Just-in-time vblank-delayed compositing during continuous fixed-rate VSync:
+    // skip delay after idle (zero first-frame wake latency), during VRR/tearing/mirrors,
+    // or while dynamic triple buffering is active.
+    // Note: DRM vblank timestamps refer to the start of active scanout (end of vblank),
+    // which can be ~0.5-1.5ms ahead of NOW when the vblank IRQ fires.
+    const bool FIXED_VSYNC   = !PMONITOR->m_vrrActive && !PMONITOR->m_tearingState.activelyTearing && !PMONITOR->isMirror() && m_tripleBufferFrames == 0 && !m_pendingThird;
+    const auto SINCE_PRESENT = NOW - PMONITOR->m_lastPresentTime;
+    const bool FRESH_PRESENT = PMONITOR->m_hasPresentTime && SINCE_PRESENT > -(INTERVAL / 2) && SINCE_PRESENT < INTERVAL;
+    const bool CAN_JIT       = FIXED_VSYNC && FRESH_PRESENT;
+
+    if (CAN_JIT) {
+        auto nextVBlank = PMONITOR->m_lastPresentTime + INTERVAL;
+        if (const auto aqVBlank = PMONITOR->m_output ? PMONITOR->m_output->nextVBlank() : std::nullopt;
+            aqVBlank.has_value() && *aqVBlank > PMONITOR->m_lastPresentTime + INTERVAL / 2 && (*aqVBlank - NOW) <= INTERVAL + std::chrono::milliseconds(2))
+            nextVBlank = *aqVBlank;
+
+        const auto PREDICTED = m_journal.hasSamples() ? predictedRenderTime() : std::min(INTERVAL / 2, std::chrono::nanoseconds(4'000'000));
+        const auto LEAD      = PREDICTED + m_safetyMargin;
+        const auto MAX_LEAD  = (INTERVAL * 85) / 100;
+
+        if (LEAD < MAX_LEAD) {
+            const auto WAKE_AT = nextVBlank - LEAD;
+            const auto DELAY   = WAKE_AT - NOW;
+            if (DELAY > MIN_JIT_DELAY) {
+                if (!m_compositeTimer && EventLoop::mgr()) {
+                    m_compositeTimer = makeShared<EventLoop::CEventLoopTimer>(
+                        std::nullopt, [](SP<EventLoop::CEventLoopTimer>, void* data) { sc<CMonitorFrameScheduler*>(data)->onCompositeTimer(); }, this);
+                    EventLoop::mgr()->addTimer(m_compositeTimer);
+                }
+                if (m_compositeTimer) {
+                    m_compositeTimerArmed = true;
+                    m_targetVBlank        = nextVBlank;
+                    m_hasTargetVBlank     = true;
+                    m_compositeTimer->updateTimeout(DELAY);
+                    LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> JIT defer {:.2f}ms (pred={:.2f}ms, margin={:.2f}ms)", PMONITOR->m_name, DELAY.count() / 1e6,
+                        PREDICTED.count() / 1e6, m_safetyMargin.count() / 1e6);
+                    return;
+                }
+            }
+        }
+    }
+
+    m_targetVBlank    = PMONITOR->m_hasPresentTime ? PMONITOR->predictNextPresentTime(NOW) : (NOW + INTERVAL);
+    m_hasTargetVBlank = PMONITOR->m_hasPresentTime && FIXED_VSYNC;
+    executeFrame(false);
 }
 
 void CMonitorFrameScheduler::onFinishRender() {

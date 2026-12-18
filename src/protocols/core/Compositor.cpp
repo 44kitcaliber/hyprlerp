@@ -422,6 +422,17 @@ void CWLSurfaceResource::frame(const Time::steady_tp& now) {
     m_current.callbacks.clear();
 }
 
+void CWLSurfaceResource::takeFrameCallbacks(std::vector<SP<CWLCallbackResource>>& out) {
+    if (m_current.callbacks.empty())
+        return;
+
+    out.reserve(out.size() + m_current.callbacks.size());
+    for (auto& c : m_current.callbacks)
+        out.emplace_back(std::move(c));
+
+    m_current.callbacks.clear();
+}
+
 void CWLSurfaceResource::resetRole() {
     m_role = makeShared<CDefaultSurfaceRole>();
 }
@@ -852,8 +863,9 @@ void CWLSurfaceResource::updateCursorShm(CRegion damage) {
     }
 }
 
-void CWLSurfaceResource::presentFeedback(const Time::steady_tp& when, PHLMONITOR pMonitor, bool discarded) {
-    frame(when);
+void CWLSurfaceResource::presentFeedback(const Time::steady_tp& when, PHLMONITOR pMonitor, bool discarded, bool sendFrame) {
+    if (sendFrame)
+        frame(when);
 
     // if it's empty then CPresentationProtocol::m_feedbacks doesn't contain any feedback listeners for this surface and frame
     if (m_current.presentationFeedbacks.empty())
