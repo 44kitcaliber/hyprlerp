@@ -46,19 +46,18 @@ namespace Render::GL {
         void drawGlow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& color, float a) override;
         void drawGlow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad1,
                       const Config::CGradientValueData& grad2, float lerp, float a) override;
-        SP<IFramebuffer>     blurFramebuffer(CRenderContext& ctx, SP<IFramebuffer> source, float strength, const CRegion& originalDamage,
-                                             const Render::SBlurContext& context = {}) override;
-        void                 refreshBlurProvider() override;
-        void                 expandBlurDamage(CRegion& damage, float multiplier = 1.F) const override;
-        void                 expandBlurDamage(const CRenderContext& ctx, CRegion& damage, float multiplier = 1.F) const override;
-        bool                 hasCachedBlurBackdrop(const CRenderContext& ctx, std::optional<eBlurType> variant, uint64_t backdropHash, float strength,
-                                                   const CRegion& region) const override;
-        bool                 blurProviderIsAnimated(CRenderContext& ctx) const override;
-        bool                 blurProviderRequiresLiveBlur() const override;
-        void                 setViewport(int x, int y, int width, int height) override;
-        bool                 reloadShaders(const std::string& path = "") override;
+        SP<IFramebuffer> blurFramebuffer(CRenderContext& ctx, SP<IFramebuffer> source, float strength, const CRegion& originalDamage,
+                                         const Render::SBlurContext& context = {}) override;
+        void             refreshBlurProvider() override;
+        void             expandBlurDamage(CRegion& damage, float multiplier = 1.F) const override;
+        void             expandBlurDamage(const CRenderContext& ctx, CRegion& damage, float multiplier = 1.F) const override;
+        bool hasCachedBlurBackdrop(const CRenderContext& ctx, std::optional<eBlurType> variant, uint64_t backdropHash, float strength, const CRegion& region) const override;
+        bool blurProviderIsAnimated(CRenderContext& ctx) const override;
+        bool blurProviderRequiresLiveBlur() const override;
+        void setViewport(int x, int y, int width, int height) override;
+        bool reloadShaders(const std::string& path = "") override;
 
-        void                 unsetEGL();
+        void unsetEGL();
         WP<IElementRenderer> elementRenderer() override;
 
       private:

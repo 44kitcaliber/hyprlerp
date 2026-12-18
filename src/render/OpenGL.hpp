@@ -203,7 +203,7 @@ namespace Render::GL {
             SMotionBlurData        motionBlur;
 
             struct SGenieBlurData {
-                bool  enabled   = false;
+                bool  enabled = false;
                 CBox  uvRect;
                 float velY      = 0.F;
                 float velX      = 0.F;

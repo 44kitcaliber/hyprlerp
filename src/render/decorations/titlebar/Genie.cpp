@@ -50,10 +50,10 @@ namespace {
         const double DOCK_Y = target.y + target.h * 0.5;
 
         SGeniePose   pose{
-              .dockY    = DOCK_Y,
-              .bend     = BEND,
-              .slide    = SLIDE,
-              .downward = DOCK_Y >= frame.y + 1.0,
+            .dockY    = DOCK_Y,
+            .bend     = BEND,
+            .slide    = SLIDE,
+            .downward = DOCK_Y >= frame.y + 1.0,
         };
 
         if (pose.downward) {
@@ -155,10 +155,10 @@ namespace {
             const double Y = std::lerp(pose.visY0, pose.visY1, sc<double>(r) / STRIPS);
             const auto   E = rowEdges(pose, frame, target, Y);
             rows[r]        = {
-                       .left  = E.left,
-                       .right = E.right,
-                       .yPos  = E.screenY * INV_OY,
-                       .vUv   = Y * INV_OY,
+                .left  = E.left,
+                .right = E.right,
+                .yPos  = E.screenY * INV_OY,
+                .vUv   = Y * INV_OY,
             };
         }
 

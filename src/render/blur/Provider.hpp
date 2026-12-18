@@ -122,7 +122,7 @@ namespace Render {
         virtual void      expandDamage(const CRenderContext& ctx, CRegion& damage, float multiplier = 1.F) const {
             expandDamage(damage, multiplier);
         }
-        virtual bool      hasCachedBackdrop(const CRenderContext& /*ctx*/, uint64_t /*backdropHash*/, float /*strength*/, const CRegion& /*region*/) const {
+        virtual bool hasCachedBackdrop(const CRenderContext& /*ctx*/, uint64_t /*backdropHash*/, float /*strength*/, const CRegion& /*region*/) const {
             return false;
         }
         virtual SP<IFramebuffer> blur(CRenderContext& ctx, SP<IFramebuffer> source, float strength, const CRegion& originalDamage, const SBlurContext& context = {}) = 0;

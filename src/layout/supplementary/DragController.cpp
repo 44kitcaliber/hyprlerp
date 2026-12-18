@@ -463,8 +463,8 @@ bool CDragStateController::dragEnd() {
 
     draggingTarget->damageEntire();
 
-    const bool KEEP_RESTORE_BOX =
-        !m_dragThresholdReached || (draggingTarget->floating() && draggingTarget->window() && Fullscreen::controller()->isFullscreen(draggingTarget->window(), Fullscreen::FSMODE_MAXIMIZED));
+    const bool KEEP_RESTORE_BOX = !m_dragThresholdReached ||
+        (draggingTarget->floating() && draggingTarget->window() && Fullscreen::controller()->isFullscreen(draggingTarget->window(), Fullscreen::FSMODE_MAXIMIZED));
     if (!KEEP_RESTORE_BOX)
         Layout::mgr()->setTargetGeom(draggingTarget->position(), draggingTarget);
 

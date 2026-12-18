@@ -263,8 +263,8 @@ namespace Render {
         virtual void             expandBlurDamage(const CRenderContext& ctx, CRegion& damage, float multiplier = 1.F) const {
             expandBlurDamage(damage, multiplier);
         }
-        virtual bool             hasCachedBlurBackdrop(const CRenderContext& /*ctx*/, std::optional<eBlurType> /*variant*/, uint64_t /*backdropHash*/, float /*strength*/,
-                                                       const CRegion& /*region*/) const {
+        virtual bool hasCachedBlurBackdrop(const CRenderContext& /*ctx*/, std::optional<eBlurType> /*variant*/, uint64_t /*backdropHash*/, float /*strength*/,
+                                           const CRegion& /*region*/) const {
             return false;
         }
         virtual bool blurProviderIsAnimated(CRenderContext& ctx) const = 0;

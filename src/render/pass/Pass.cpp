@@ -64,15 +64,13 @@ namespace {
             return opaque.getExtents().scale(scale).round();
 
         CRegion scaledRegion;
-        opaque.forEachRect([&scaledRegion, scale](const auto& RECT) {
-            scaledRegion.add(CBox(RECT.x1, RECT.y1, RECT.x2 - RECT.x1, RECT.y2 - RECT.y1).scale(scale).round());
-        });
+        opaque.forEachRect([&scaledRegion, scale](const auto& RECT) { scaledRegion.add(CBox(RECT.x1, RECT.y1, RECT.x2 - RECT.x1, RECT.y2 - RECT.y1).scale(scale).round()); });
         return scaledRegion;
     }
 
     void elementBlurCacheParams(IPassElement* el, std::optional<eBlurType>& outVariant, float& outStrength) {
-        outVariant  = std::nullopt;
-        outStrength = 1.F;
+        outVariant   = std::nullopt;
+        outStrength  = 1.F;
         auto resolve = [&](std::optional<eBlurType> blurVariant, bool liquid, float blurMask, float blurStrength, float alpha) {
             outVariant            = blurVariant ? blurVariant : (liquid ? std::optional<eBlurType>{eBlurType::BLUR_LIQUID} : std::nullopt);
             const float blurScale = (!liquid && blurMask > 0.F) ? blurMask : blurStrength;

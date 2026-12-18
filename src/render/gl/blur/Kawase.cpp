@@ -316,15 +316,15 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     m_impl.blend(false);
     m_impl.setCapStatus(GL_STENCIL_TEST, false);
 
-    CBox          MONITORBOX = {0, 0, m_renderData.pMonitor->m_transformedSize.x, m_renderData.pMonitor->m_transformedSize.y};
-    const auto&   glMatrix   = Render::renderer()->projectBoxToTarget(ctx, MONITORBOX);
+    CBox        MONITORBOX = {0, 0, m_renderData.pMonitor->m_transformedSize.x, m_renderData.pMonitor->m_transformedSize.y};
+    const auto& glMatrix   = Render::renderer()->projectBoxToTarget(ctx, MONITORBOX);
 
-    static auto   PBLURVIBRANCY         = CConfigValue<Config::FLOAT>("decoration:blur:vibrancy");
-    static auto   PBLURVIBRANCYDARKNESS = CConfigValue<Config::FLOAT>("decoration:blur:vibrancy_darkness");
-    static auto   PBLURCONTRAST         = CConfigValue<Config::FLOAT>("decoration:blur:contrast");
-    static auto   PBLURBRIGHTNESS       = CConfigValue<Config::FLOAT>("decoration:blur:brightness");
+    static auto PBLURVIBRANCY         = CConfigValue<Config::FLOAT>("decoration:blur:vibrancy");
+    static auto PBLURVIBRANCYDARKNESS = CConfigValue<Config::FLOAT>("decoration:blur:vibrancy_darkness");
+    static auto PBLURCONTRAST         = CConfigValue<Config::FLOAT>("decoration:blur:contrast");
+    static auto PBLURBRIGHTNESS       = CConfigValue<Config::FLOAT>("decoration:blur:brightness");
 
-    CRegion       outputDamage{originalDamage};
+    CRegion     outputDamage{originalDamage};
     outputDamage.intersect(MONITORBOX);
 
     const SBlurMaterialContext materialContext{
@@ -345,7 +345,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     const bool        halfResFinish           = PARAMS.cacheableMaterial && BLUR_PASSES >= 1;
     const bool        singlePassHalfUp        = halfResFinish && BLUR_PASSES == 1;
     const bool        directFinish            = context.skipFinish && RAW_BACKDROP && skipCM && halfResFinish && !outputDamage.empty();
-    const bool        halfResOutput = !directFinish && halfResFinish && !RAW_BACKDROP && skipCM && MATERIAL_REQUIREMENTS.finishFragment == SH_FRAG_BLURFINISH && !outputDamage.empty();
+    const bool halfResOutput = !directFinish && halfResFinish && !RAW_BACKDROP && skipCM && MATERIAL_REQUIREMENTS.finishFragment == SH_FRAG_BLURFINISH && !outputDamage.empty();
 
     SP<CGLFramebuffer> POUTPUTFB;
     if (!directFinish && !halfResOutput) {
@@ -377,7 +377,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     const bool canUseCache = pyramid && wantCache;
     const auto cacheFB     = pyramid ? (singlePassHalfUp ? pyramid->halfUp : pyramid->levels[1]) : SP<CGLFramebuffer>{};
 
-    auto evictCacheRegion = [](SMonitorBlurPyramid& p, const CRegion& written, uint64_t keepHash) {
+    auto       evictCacheRegion = [](SMonitorBlurPyramid& p, const CRegion& written, uint64_t keepHash) {
         for (auto& e : p.entries) {
             if (e.belowHash != keepHash)
                 e.validRegion.subtract(written);
