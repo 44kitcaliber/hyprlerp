@@ -243,7 +243,7 @@ int CHyprBorderDecoration::borderSize() const {
         return 0;
 
     if ((PWINDOW->m_workspace && Fullscreen::controller()->getFullscreenModes(PWINDOW).internal == Fullscreen::FSMODE_FULLSCREEN) ||
-        !PWINDOW->m_ruleApplicator->decorate().valueOrDefault()) {
+        !PWINDOW->m_ruleApplicator->decorate().valueOrDefault() || (PWINDOW->isSelfFramedCSD() && !PWINDOW->m_ruleApplicator->borderSize().hasValue())) {
         m_cachedBorderSize     = 0;
         m_borderSizeCacheDirty = false;
         return 0;
@@ -263,6 +263,7 @@ void CHyprBorderDecoration::invalidateBorderSize() {
 int CHyprBorderDecoration::renderBorderSize() const {
     const auto PWINDOW = m_window.lock();
     if (!PWINDOW || PWINDOW->backend().traits().suggestsNoBorder || !PWINDOW->m_ruleApplicator->decorate().valueOrDefault() ||
+        (PWINDOW->isSelfFramedCSD() && !PWINDOW->m_ruleApplicator->borderSize().hasValue()) ||
         (PWINDOW->presentation().workspace() && Fullscreen::controller()->isPresentedFullscreen(PWINDOW, Fullscreen::FSMODE_FULLSCREEN)))
         return 0;
 

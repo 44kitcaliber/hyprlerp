@@ -475,7 +475,17 @@ void CWindowTarget::sendWindowSize(bool force) {
     LOG(Log::TRACE, "sendWindowSize: window:{:x},title:{} with real pos {}, real size {} (force: {})", rc<uintptr_t>(m_window.get()), m_window->metadata().title(),
         m_window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL), m_window->size(Desktop::View::IGeometric::GEOMETRIC_GOAL), force);
 
-    m_window->backend().configure(CBox{m_window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL), m_window->size(Desktop::View::IGeometric::GEOMETRIC_GOAL)}, PMONITOR, force);
+    CBox       cfgBox{m_window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL), m_window->size(Desktop::View::IGeometric::GEOMETRIC_GOAL)};
+    const bool isFS  = Fullscreen::controller()->isFullscreen(m_window.lock());
+    const auto inset = m_window->csdContentInset();
+    if (isFS) {
+        m_window->noteMaximizedGoalSize(cfgBox.size());
+    } else if (!inset.empty() && !m_window->backend().isX11()) {
+        cfgBox.w += inset.left + inset.right;
+        cfgBox.h += inset.top + inset.bottom;
+    }
+
+    m_window->backend().configure(cfgBox, PMONITOR, force);
 }
 
 void CWindowTarget::damageEntire() {

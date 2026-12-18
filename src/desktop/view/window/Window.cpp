@@ -684,6 +684,9 @@ bool CWindow::shouldBlur(const Render::SWindowRenderPresentation& presentation) 
     if (surface && surface->m_hasBackgroundEffect)
         return !surface->m_blurRegion.empty();
 
+    if (m_selfFramedCSD && !m_ruleApplicator->noBlur().hasValue())
+        return false;
+
     return true;
 }
 
@@ -2139,7 +2142,63 @@ void CWindow::sendClose() {
 
 Vector2D CWindow::surfaceOrigin(eGeometricValueType type) const {
     const auto POS = position(type);
-    return m_backend->isX11() ? POS : POS - m_backend->geometry().box.pos();
+    return m_backend->isX11() ? POS : POS - effectiveClientGeometry().pos();
+}
+
+bool CWindow::csdContentInsetActive() const {
+    if (m_backend->isX11() || m_csdContentInset.empty())
+        return false;
+
+    const auto SELF = m_self.lock();
+    if (!SELF)
+        return false;
+
+    const CBox rawGeom = m_backend->geometry().box;
+    if (Fullscreen::controller()->isFullscreen(SELF)) {
+        // Drop floating insets once the maximized buffer lands; keep cropping the old floating buffer during the transition.
+        const Vector2D goal = size(GEOMETRIC_GOAL);
+        if (rawGeom.w >= goal.x - 2.0 && rawGeom.h >= goal.y - 2.0)
+            return false;
+        return true;
+    }
+
+    // Don't apply floating insets to a stale maximized buffer right after unmaximize.
+    if (m_lastMaximizedSize.x > 0.0 && m_lastMaximizedSize.y > 0.0 && rawGeom.w >= m_lastMaximizedSize.x - 2.0 && rawGeom.h >= m_lastMaximizedSize.y - 2.0) {
+        const Vector2D expectedFloating = size(GEOMETRIC_GOAL) + Vector2D{m_csdContentInset.left + m_csdContentInset.right, m_csdContentInset.top + m_csdContentInset.bottom};
+        if (std::abs(rawGeom.w - expectedFloating.x) > 4.0 || std::abs(rawGeom.h - expectedFloating.y) > 4.0)
+            return false;
+    }
+
+    return true;
+}
+
+bool CWindow::hasPendingCsdInsetResize() const {
+    return csdContentInsetActive() && m_backend->hasPendingResize();
+}
+
+void CWindow::noteMaximizedGoalSize(const Vector2D& size) {
+    if (size.x > 0.0 && size.y > 0.0)
+        m_lastMaximizedSize = size;
+}
+
+CBox CWindow::effectiveClientGeometry() const {
+    CBox geom = m_backend->geometry().box;
+    if (!csdContentInsetActive())
+        return geom;
+
+    if (geom.w < 1.0 || geom.h < 1.0) {
+        const auto SURF = m_wlSurface ? m_wlSurface->resource() : nullptr;
+        if (!SURF || SURF->m_current.size.x < 1.0 || SURF->m_current.size.y < 1.0)
+            return geom;
+        geom = CBox{{}, SURF->m_current.size};
+    }
+
+    const double innerW = geom.w - m_csdContentInset.left - m_csdContentInset.right;
+    const double innerH = geom.h - m_csdContentInset.top - m_csdContentInset.bottom;
+    if (innerW < 1.0 || innerH < 1.0)
+        return geom;
+
+    return CBox{geom.x + m_csdContentInset.left, geom.y + m_csdContentInset.top, innerW, innerH};
 }
 
 std::optional<CBox> CWindow::clientGeometryCrop() const {
@@ -2154,7 +2213,7 @@ std::optional<CBox> CWindow::clientGeometryCrop() const {
     if (SURF_SIZE.x < 1 || SURF_SIZE.y < 1)
         return std::nullopt;
 
-    const CBox GEOM = m_backend->geometry().box;
+    const CBox GEOM = effectiveClientGeometry();
     if (GEOM.w < 1 || GEOM.h < 1)
         return std::nullopt;
 
@@ -2166,6 +2225,54 @@ std::optional<CBox> CWindow::clientGeometryCrop() const {
         return std::nullopt;
 
     return CROP;
+}
+
+bool CWindow::isSelfFramedCSD() const {
+    return m_selfFramedCSD;
+}
+
+void CWindow::setSelfFramedCSD(bool selfFramed) {
+    if (m_selfFramedCSD == selfFramed)
+        return;
+
+    const auto SELF = m_self.lock();
+    if (SELF && Render::renderer())
+        Render::renderer()->damageWindow(SELF, true);
+
+    m_selfFramedCSD = selfFramed;
+    m_presentation->invalidateBorderSize();
+
+    if (SELF) {
+        if (Render::decorationPositioner())
+            Render::decorationPositioner()->forceRecalcFor(SELF);
+        if (Render::renderer())
+            Render::renderer()->damageWindow(SELF, true);
+    }
+}
+
+const CWindow::SCsdContentInset& CWindow::csdContentInset() const {
+    return m_csdContentInset;
+}
+
+void CWindow::setCsdContentInset(const SCsdContentInset& inset) {
+    if (m_csdContentInset == inset)
+        return;
+
+    const auto SELF = m_self.lock();
+    if (SELF && Render::renderer())
+        Render::renderer()->damageWindow(SELF, true);
+
+    m_csdContentInset = inset;
+    m_presentation->invalidateBorderSize();
+
+    if (SELF) {
+        if (!m_backend->isX11() && !Fullscreen::controller()->isFullscreen(SELF))
+            sendWindowSize(true);
+        if (Render::decorationPositioner())
+            Render::decorationPositioner()->forceRecalcFor(SELF);
+        if (Render::renderer())
+            Render::renderer()->damageWindow(SELF, true);
+    }
 }
 
 Types::CMultiAVarContainer<float, uint8_t>& CWindow::alpha() {

@@ -285,8 +285,28 @@ namespace Desktop::View {
         std::unordered_map<std::string, std::string> getEnv();
 
         // hyprlerp
+        struct SCsdContentInset {
+            double left   = 0.0;
+            double top    = 0.0;
+            double right  = 0.0;
+            double bottom = 0.0;
+
+            bool   empty() const {
+                return left <= 0.0 && top <= 0.0 && right <= 0.0 && bottom <= 0.0;
+            }
+
+            bool operator==(const SCsdContentInset& o) const = default;
+        };
         Vector2D                    surfaceOrigin(eGeometricValueType type = GEOMETRIC_CURRENT) const;
+        CBox                        effectiveClientGeometry() const;
         std::optional<CBox>         clientGeometryCrop() const;
+        bool                        isSelfFramedCSD() const;
+        void                        setSelfFramedCSD(bool selfFramed);
+        const SCsdContentInset&     csdContentInset() const;
+        bool                        csdContentInsetActive() const;
+        bool                        hasPendingCsdInsetResize() const;
+        void                        setCsdContentInset(const SCsdContentInset& inset);
+        void                        noteMaximizedGoalSize(const Vector2D& size);
         void                        setMinimized(bool minimized);
         bool                        isMinimized() const;
         std::vector<PHLWINDOW>      attachedModalChildren() const;
@@ -311,6 +331,11 @@ namespace Desktop::View {
         //
         PHLWINDOWREF m_self;
         bool         m_occluded = false;
+
+        // hyprlerp
+        bool             m_selfFramedCSD = false;
+        SCsdContentInset m_csdContentInset;
+        Vector2D         m_lastMaximizedSize;
 
       private:
         struct SPendingGeometry {

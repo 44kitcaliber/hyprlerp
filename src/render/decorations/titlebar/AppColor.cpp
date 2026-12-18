@@ -36,9 +36,12 @@ namespace {
     }
 
     std::optional<CBox> clientGeometryOf(const PHLWINDOW& window) {
-        if (!window || window->backend().isX11() || window->backend().geometry().box.empty())
+        if (!window || window->backend().isX11())
             return std::nullopt;
-        return window->backend().geometry().box;
+        const auto geom = window->effectiveClientGeometry();
+        if (geom.empty())
+            return std::nullopt;
+        return geom;
     }
 
     GLuint g_readFB     = 0;

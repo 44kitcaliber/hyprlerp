@@ -116,7 +116,8 @@ bool CHyprInnerGlowDecoration::peekBackdropFingerprint(PHLMONITOR pMonitor, floa
         return false;
 
     const auto PWINDOW = m_window.lock();
-    if (!validMapped(PWINDOW) || !PWINDOW->m_ruleApplicator->decorate().valueOrDefault() || PWINDOW->m_ruleApplicator->noGlow().valueOrDefault())
+    if (!validMapped(PWINDOW) || !PWINDOW->m_ruleApplicator->decorate().valueOrDefault() || PWINDOW->m_ruleApplicator->noGlow().valueOrDefault() ||
+        (PWINDOW->isSelfFramedCSD() && !PWINDOW->m_ruleApplicator->noGlow().hasValue()))
         return false;
 
     CBox windowBox = {m_lastWindowPos.x, m_lastWindowPos.y, m_lastWindowSize.x, m_lastWindowSize.y};
@@ -205,5 +206,6 @@ eDecorationLayer CHyprInnerGlowDecoration::getDecorationLayer() {
 
 bool CHyprInnerGlowDecoration::visible() {
     static auto PENABLED = CConfigValue<Config::BOOL>("decoration:glow:enabled");
-    return *PENABLED && m_window->m_ruleApplicator->decorate().valueOrDefault() && !m_window->m_ruleApplicator->noGlow().valueOrDefault();
+    return *PENABLED && m_window->m_ruleApplicator->decorate().valueOrDefault() && !m_window->m_ruleApplicator->noGlow().valueOrDefault() &&
+        (!m_window->isSelfFramedCSD() || m_window->m_ruleApplicator->noGlow().hasValue());
 }

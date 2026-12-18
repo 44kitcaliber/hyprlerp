@@ -45,7 +45,7 @@ static std::optional<CBox> activeStretchCrop(const CSurfacePassElement::SRenderD
 
 static Vector2D stretchedSubsurfaceOrigin(const CSurfacePassElement::SRenderData& data, const CBox& crop) {
     const Vector2D K           = {data.w / crop.w, data.h / crop.h};
-    const Vector2D CROP_ORIGIN = crop.pos() - data.pWindow->backend().geometry().box.pos();
+    const Vector2D CROP_ORIGIN = crop.pos() - data.pWindow->effectiveClientGeometry().pos();
     return CROP_ORIGIN + ((data.localPos - CROP_ORIGIN) * K);
 }
 
@@ -73,7 +73,8 @@ CBox CSurfacePassElement::getTexBox() {
         const auto PWINDOW = PSURFACE ? Desktop::View::CWindow::fromView(PSURFACE->view()) : nullptr;
 
         if (CROP.has_value()) {
-            if (!STRETCH_CROP.has_value()) {
+            const bool stretchForPendingInset = m_data.pWindow && m_data.pWindow->hasPendingCsdInsetResize();
+            if (!STRETCH_CROP.has_value() && !stretchForPendingInset) {
                 windowBox.width  = std::min(CROP->w, m_data.w);
                 windowBox.height = std::min(CROP->h, m_data.h);
             }

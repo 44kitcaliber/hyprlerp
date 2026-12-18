@@ -63,6 +63,7 @@
 #include "Texture.hpp"
 #include "gl/GLFramebuffer.hpp"
 #include "gl/GLTexture.hpp"
+#include "gl/SelfFramedProbe.hpp"
 #include "gl/blur/Liquid.hpp"
 
 using namespace Hyprutils::OS;
@@ -520,6 +521,7 @@ CHyprOpenGLImpl::~CHyprOpenGLImpl() {
 
     m_monitorBGFBs.clear();
     releaseLiquidScratchFBs(*this);
+    SelfFramedProbe::cleanup();
     if (m_liquidLinearSampler && m_eglDisplay && m_eglContext != EGL_NO_CONTEXT) {
         makeEGLCurrent();
         glDeleteSamplers(1, &m_liquidLinearSampler);
@@ -1762,11 +1764,20 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
     if (shaderFeatures & SH_FEAT_BLUR) {
         const auto BLUR_UV_REF = ctx.m_data.pMonitor ? ctx.m_data.pMonitor->m_transformedSize : data.blurredBG->m_size;
         const auto BLURUV      = resolveBlurUV(newBox, BLUR_UV_REF);
+        Vector2D   uvOffset    = BLURUV.pos();
+        Vector2D   uvSize      = BLURUV.size();
+        if (data.allowCustomUV && data.primarySurfaceUVTopLeft != Vector2D(-1, -1)) {
+            const Vector2D surfSpan = data.primarySurfaceUVBottomRight - data.primarySurfaceUVTopLeft;
+            if (std::abs(surfSpan.x) > 1e-6 && std::abs(surfSpan.y) > 1e-6) {
+                uvSize   = {BLURUV.w / surfSpan.x, BLURUV.h / surfSpan.y};
+                uvOffset = {BLURUV.x - data.primarySurfaceUVTopLeft.x * uvSize.x, BLURUV.y - data.primarySurfaceUVTopLeft.y * uvSize.y};
+            }
+        }
 
         shader->setUniformInt(SHADER_BLURRED_BG, 1);
         shader->setUniformFloat(SHADER_BLUR_ALPHA, data.blurA);
-        shader->setUniformFloat2(SHADER_UV_OFFSET, BLURUV.x, BLURUV.y);
-        shader->setUniformFloat2(SHADER_UV_SIZE, BLURUV.w, BLURUV.h);
+        shader->setUniformFloat2(SHADER_UV_OFFSET, uvOffset.x, uvOffset.y);
+        shader->setUniformFloat2(SHADER_UV_SIZE, uvSize.x, uvSize.y);
 
         if (!(shaderFeatures & SH_FEAT_LIQUID_FINISH))
             uploadBlurShapes(shader, data.blurShapes);
@@ -2100,8 +2111,10 @@ void CHyprOpenGLImpl::renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITex
     auto        PSURFACE           = Desktop::View::CWLSurface::fromResource(data.surface);
     const bool  HAS_PROTO_BLUR_REG = PSURFACE && PSURFACE->m_hasBackgroundEffect && !PSURFACE->m_blurRegion.empty();
     const auto  NEEDS_STENCIL      = data.discardMode != 0 && (!data.blockBlurOptimization || (data.discardMode & DISCARD_ALPHA));
-    // Use single-pass shader blur blending unless ext-background-effect-v1 clips blur separately.
-    const bool  SHADERBLEND    = !HAS_PROTO_BLUR_REG && (*PBLEND || data.forceBlurBlend || !data.blockBlurOptimization);
+    // Use single-pass shader blur blending (with zero-alpha masking) unless ext-background-effect-v1 clips blur separately.
+    const bool CAN_SHADER_BLEND =
+        !HAS_PROTO_BLUR_REG && tex->m_transform == HYPRUTILS_TRANSFORM_NORMAL && data.wrapX == WRAP_CLAMP_TO_EDGE && data.wrapY == WRAP_CLAMP_TO_EDGE && box.rot == 0;
+    const bool  SHADERBLEND    = CAN_SHADER_BLEND && (*PBLEND || data.forceBlurBlend || !data.blockBlurOptimization || data.currentLS.expired());
     const float EFF_BLUR_ALPHA = (*PBLURIGNOREOPACITY ? data.blurA : data.a * data.blurA) * data.overallA;
     bool        wroteStencil   = false;
     if (!SHADERBLEND && data.blurredBG) {

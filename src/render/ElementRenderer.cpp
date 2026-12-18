@@ -11,6 +11,7 @@
 #include "../desktop/view/window/WindowPresentation.hpp"
 #include "render/pass/ClearPassElement.hpp"
 #include "render/transformer/TransformerList.hpp"
+#include "gl/SelfFramedProbe.hpp"
 #include <hyprutils/memory/SharedPtr.hpp>
 #include <hyprutils/memory/UniquePtr.hpp>
 #include <hyprutils/utils/ScopeGuard.hpp>
@@ -286,6 +287,9 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
         element->discard(ctx);
         return;
     }
+
+    if (m_data.mainSurface && m_data.pWindow && !m_data.popup && !ctx.readOnlyEffects() && !ctx.m_renderingSnapshot)
+        Render::GL::SelfFramedProbe::update(m_data.pWindow);
 
     const auto INTERACTIVERESIZEINPROGRESS = m_data.pWindow && Layout::mgr()->dragController()->target() && Layout::mgr()->dragController()->mode() == MBIND_RESIZE;
     TRACY_GPU_ZONE("RenderSurface");

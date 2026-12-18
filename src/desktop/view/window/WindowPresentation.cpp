@@ -439,6 +439,9 @@ Render::SWindowPresentationState CWindowPresentation::renderPresentationState(co
 }
 
 Math::SCornerRadii CWindowPresentation::rounding() {
+    if (m_window.isSelfFramedCSD() && !m_window.m_ruleApplicator->rounding().hasValue())
+        return {};
+
     static auto              PROUNDINGPOWER = CConfigValue<Config::FLOAT>("decoration:rounding_power");
 
     const float              ROUNDINGPOWER = m_window.m_ruleApplicator->roundingPower().valueOr(*PROUNDINGPOWER);

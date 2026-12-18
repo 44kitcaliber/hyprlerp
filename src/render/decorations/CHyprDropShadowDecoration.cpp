@@ -159,7 +159,7 @@ bool CHyprDropShadowDecoration::canRender(PHLMONITOR pMonitor) {
     if (!PWINDOW->m_ruleApplicator->decorate().valueOrDefault())
         return false;
 
-    if (PWINDOW->m_ruleApplicator->noShadow().valueOrDefault())
+    if (PWINDOW->m_ruleApplicator->noShadow().valueOrDefault() || (PWINDOW->isSelfFramedCSD() && !PWINDOW->m_ruleApplicator->noShadow().hasValue()))
         return false;
 
     return true;
@@ -178,7 +178,8 @@ bool CHyprDropShadowDecoration::peekBackdropFingerprint(PHLMONITOR pMonitor, flo
         return false;
 
     const auto PWINDOW = m_window.lock();
-    if (!validMapped(PWINDOW) || !PWINDOW->m_ruleApplicator->decorate().valueOrDefault() || PWINDOW->m_ruleApplicator->noShadow().valueOrDefault())
+    if (!validMapped(PWINDOW) || !PWINDOW->m_ruleApplicator->decorate().valueOrDefault() || PWINDOW->m_ruleApplicator->noShadow().valueOrDefault() ||
+        (PWINDOW->isSelfFramedCSD() && !PWINDOW->m_ruleApplicator->noShadow().hasValue()))
         return false;
 
     const auto GRADIENT  = m_gradient.renderState();

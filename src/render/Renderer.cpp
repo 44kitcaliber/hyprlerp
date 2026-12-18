@@ -1039,7 +1039,7 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
             renderdata.useNearestNeighbor = true;
 
         const auto  CROP            = pWindow->clientGeometryCrop();
-        const auto  GEOM            = pWindow->backend().geometry().box;
+        const auto  GEOM            = pWindow->effectiveClientGeometry();
         const bool  OFFSET_FALLBACK = !pWindow->backend().isX11() && !CROP.has_value() && GEOM.pos() != Vector2D{};
 
         static auto PBLUR          = CConfigValue<Config::BOOL>("decoration:blur:enabled");
