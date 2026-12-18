@@ -58,10 +58,10 @@ namespace {
     // that fixed screen-space funnel while proportionally foreshortening the window content.
     SGeniePose computePose(const CBox& source, const CBox& frame, const CBox& target, double progress) {
         const double P       = std::clamp(progress, 0.0, 1.0);
-        const double BEND    = cosEase(P / 0.68);
-        const double STRETCH = cosEase(P / 0.50);
-        const double SLIDE_U = std::clamp((P - 0.40) / 0.60, 0.0, 1.0);
-        const double SLIDE   = cosEase(std::pow(SLIDE_U, 1.15));
+        const double BEND    = cosEase(P / 0.72);
+        const double STRETCH = cosEase(P / 0.52);
+        const double SLIDE_U = std::clamp((P - 0.31) / 0.69, 0.0, 1.0);
+        const double SLIDE   = cosEase(SLIDE_U);
         const double DOCK_Y  = target.y + target.h * 0.5;
         const double FRAME_H = std::max(1.0, frame.h);
 

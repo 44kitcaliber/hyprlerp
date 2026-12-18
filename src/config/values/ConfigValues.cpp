@@ -389,7 +389,7 @@ std::vector<SP<IValue>> Values::getConfigValues() {
         MS<Int>("decoration:lerp_titlebars:font_size", "title font size in points", 13, {.min = 1, .refresh = Supplementary::REFRESH_WINDOW_STATES}),
         MS<Int>("decoration:lerp_titlebars:font_weight", "title font weight", 600, {.min = 1, .refresh = Supplementary::REFRESH_WINDOW_STATES}),
         MS<String>("decoration:lerp_titlebars:font_family", "title fontconfig family", "Inter", {.refresh = Supplementary::REFRESH_WINDOW_STATES}),
-        MS<Int>("decoration:lerp_titlebars:minimize_duration", "Genie minimize/restore duration in ms", 350, {.min = 0}),
+        MS<Int>("decoration:lerp_titlebars:minimize_duration", "Genie minimize/restore duration in ms", 390, {.min = 0}),
         MS<Int>("decoration:lerp_titlebars:minimize_exposure", "Genie motion blur exposure in ms", 0, {.min = 0}),
         MS<Int>("decoration:lerp_titlebars:move_duration", "window geometry transition duration in ms", 479, {.min = 0}),
         MS<Int>("decoration:lerp_titlebars:close_duration", "window close duration in ms", 180, {.min = 0}),
