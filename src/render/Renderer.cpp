@@ -3470,7 +3470,26 @@ void IHyprRenderer::sendFrameEventsToWorkspace(PHLMONITOR pMonitor, PHLWORKSPACE
         } else if (DPMS_OFF && !OUTPUT_CAPTURED)
             continue;
 
-        view->wlSurface()->resource()->frame(now);
+        auto sendSurfaceTreeFrames = [&now](const SP<CWLSurfaceResource>& root) {
+            if (!root)
+                return;
+            root->breadthfirst(
+                [&now](SP<CWLSurfaceResource> surf, const Vector2D&, void*) {
+                    if (surf && surf->m_mapped)
+                        surf->frame(now);
+                },
+                nullptr);
+        };
+
+        sendSurfaceTreeFrames(view->wlSurface()->resource());
+        if (const auto window = Desktop::View::CWindow::fromView(view); window && window->popupHead()) {
+            window->popupHead()->breadthfirst(
+                [&sendSurfaceTreeFrames](WP<Desktop::View::CPopup> popup, void*) {
+                    if (popup && popup->wlSurface() && popup->wlSurface()->resource())
+                        sendSurfaceTreeFrames(popup->wlSurface()->resource());
+                },
+                nullptr);
+        }
     }
 }
 

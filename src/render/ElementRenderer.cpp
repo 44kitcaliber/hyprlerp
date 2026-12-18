@@ -602,11 +602,23 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
 
     if (!ctx.m_blockSurfaceFeedback) {
         const auto mon = element->m_data.pMonitor->m_self.lock();
-        if (mon && mon->m_deferFrameCallbacks && ctx.m_mode == RENDER_MODE_NORMAL && !ctx.readOnlyEffects()) {
-            element->m_data.surface->presentFeedback(element->m_data.when, mon, false, false);
-            element->m_data.surface->takeFrameCallbacks(mon->m_deferredFrameCallbacks);
-        } else {
-            element->m_data.surface->presentFeedback(element->m_data.when, mon);
+        // Multi-monitor frame deduplication: when a floating window or layer spans multiple
+        // monitors, only its primary monitor delivers presentation/frame pacing unless the
+        // primary monitor is disabled or in DPMS off.
+        PHLMONITOR primaryMon;
+        if (element->m_data.pWindow)
+            primaryMon = element->m_data.pWindow->m_monitor.lock();
+        else if (element->m_data.pLS)
+            primaryMon = element->m_data.pLS->m_monitor.lock();
+
+        const bool isPrimaryOrFallback = !primaryMon || primaryMon == mon || !primaryMon->m_enabled || !primaryMon->m_dpmsStatus;
+        if (isPrimaryOrFallback) {
+            if (mon && mon->m_deferFrameCallbacks && ctx.m_mode == RENDER_MODE_NORMAL && !ctx.readOnlyEffects()) {
+                element->m_data.surface->presentFeedback(element->m_data.when, mon, false, false);
+                element->m_data.surface->takeFrameCallbacks(mon->m_deferredFrameCallbacks);
+            } else {
+                element->m_data.surface->presentFeedback(element->m_data.when, mon);
+            }
         }
     }
 };

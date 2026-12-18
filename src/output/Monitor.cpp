@@ -1128,6 +1128,18 @@ void CMonitor::scheduleFrame(Aquamarine::IOutput::scheduleFrameReason reason) {
     if (!m_enabled)
         return;
 
+    if (m_vrrActive && m_output && m_output->vrrCapable && m_output->state->state().adaptiveSync) {
+        if (reason == Aquamarine::IOutput::AQ_SCHEDULE_DAMAGE || reason == Aquamarine::IOutput::AQ_SCHEDULE_CLIENT_UNKNOWN) {
+            m_vrrLastDriverCommit = Time::steadyNow();
+        } else if (reason == Aquamarine::IOutput::AQ_SCHEDULE_CURSOR_MOVE || reason == Aquamarine::IOutput::AQ_SCHEDULE_CURSOR_SHAPE) {
+            static auto PMINRR       = CConfigValue<Config::INTEGER>("cursor:min_refresh_rate");
+            const auto  now          = Time::steadyNow();
+            const bool  driverActive = m_vrrLastDriverCommit != Time::steady_tp{} && (now - m_vrrLastDriverCommit) < std::chrono::milliseconds(100);
+            if (driverActive && *PMINRR > 0 && m_lastPresentationTimer.getMillis() < 1000.0f / *PMINRR)
+                return;
+        }
+    }
+
     if (m_renderingActive)
         m_pendingFrame = true;
 
@@ -1884,16 +1896,23 @@ uint32_t CMonitor::isSolitaryBlocked(bool full) {
 }
 
 void CMonitor::recheckSolitary() {
+    const auto prevSolitary = m_solitaryClient.lock();
     m_solitaryClient.reset(); // reset it, if we find one it will be set.
 
     const auto PWORKSPACE = m_activeWorkspace;
-    if (!PWORKSPACE)
+    if (!PWORKSPACE) {
+        m_failedScanout.reset();
         return;
+    }
 
-    if (isSolitaryBlocked())
+    if (isSolitaryBlocked()) {
+        m_failedScanout.reset();
         return;
+    }
 
     m_solitaryClient = Fullscreen::controller()->getFullscreenWindow(m_self.lock());
+    if (m_solitaryClient.lock() != prevSolitary)
+        m_failedScanout.reset();
 }
 
 uint8_t CMonitor::isTearingBlocked(bool full) {
@@ -2124,6 +2143,9 @@ bool CMonitor::attemptDirectScanout() {
 
     const auto params = PSURFACE->m_current.buffer->dmabuf();
 
+    if (m_failedScanout && m_failedScanout->matches(PSURFACE, params.format, params.modifier, params.size, m_tearingState.activelyTearing))
+        return false;
+
     LOG(Log::TRACE, "attemptDirectScanout: surface {:x} passed, will attempt, buffer {} fmt: {} -> {} (mod {})", rc<uintptr_t>(PSURFACE.get()),
         rc<uintptr_t>(PSURFACE->m_current.buffer.m_buffer.get()), m_drmFormat, params.format, params.modifier);
 
@@ -2162,6 +2184,13 @@ bool CMonitor::attemptDirectScanout() {
 
     if (NEEDS_TEST && !m_output->test()) {
         LOG(Log::TRACE, "attemptDirectScanout: failed basic test");
+        m_failedScanout = SFailedScanoutKey{
+            .surface  = PSURFACE,
+            .format   = params.format,
+            .modifier = params.modifier,
+            .size     = params.size,
+            .tearing  = m_tearingState.activelyTearing,
+        };
         return false;
     }
 
@@ -2205,9 +2234,17 @@ bool CMonitor::attemptDirectScanout() {
     if (result == COutputCommitCoordinator::SUBMIT_FAILED) {
         LOG(Log::TRACE, "attemptDirectScanout: failed to scanout surface");
         m_lastScanout.reset();
+        m_failedScanout = SFailedScanoutKey{
+            .surface  = PSURFACE,
+            .format   = params.format,
+            .modifier = params.modifier,
+            .size     = params.size,
+            .tearing  = m_tearingState.activelyTearing,
+        };
         return false;
     }
 
+    m_failedScanout.reset();
     scanoutCommitted = true;
 
     if (m_tearingState.activelyTearing)
@@ -2232,6 +2269,7 @@ bool CMonitor::attemptDirectScanout() {
 void CMonitor::handleDSleave() {
     LOG(Log::DEBUG, "Left a direct scanout.");
     m_lastScanout.reset();
+    m_failedScanout.reset();
     m_previousFSWindow.reset(); // recalc fs settings
     m_directScanoutIsActive = false;
 
@@ -2375,6 +2413,12 @@ void CMonitor::commitDPMSState(bool state) {
 
     if (state)
         Render::renderer()->damageMonitor(m_self.lock());
+    else {
+        if (Render::renderer())
+            Render::renderer()->trimIdleVram(m_self.lock(), true);
+        if (m_resources)
+            m_resources->trimForDPMSOff();
+    }
 }
 
 void CMonitor::debugLastPresentation(const std::string& message) {

@@ -86,8 +86,8 @@ class CLinuxDMABUFFeedbackResource {
     ~CLinuxDMABUFFeedbackResource() = default;
 
     bool                   good();
-    void                   sendDefaultFeedback();
-    void                   sendScanoutFeedback(PHLMONITOR monitor);
+    void                   sendDefaultFeedback(bool force = false);
+    void                   sendScanoutFeedback(PHLMONITOR monitor, bool force = false);
     void                   sendTranche(SDMABUFTranche& tranche);
 
     SP<CWLSurfaceResource> m_surface; // optional, for surface feedbacks
@@ -95,6 +95,8 @@ class CLinuxDMABUFFeedbackResource {
   private:
     UP<CZwpLinuxDmabufFeedbackV1> m_resource;
     bool                          m_lastFeedbackWasScanout = false;
+    bool                          m_sentInitialFeedback    = false;
+    PHLMONITORREF                 m_lastScanoutMonitor;
 
     friend class CLinuxDMABufV1Protocol;
 };

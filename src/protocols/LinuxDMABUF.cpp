@@ -369,7 +369,10 @@ void CLinuxDMABUFFeedbackResource::sendTranche(SDMABUFTranche& tranche) {
 }
 
 // default tranche is based on renderer (egl)
-void CLinuxDMABUFFeedbackResource::sendDefaultFeedback() {
+void CLinuxDMABUFFeedbackResource::sendDefaultFeedback(bool force) {
+    if (!force && m_sentInitialFeedback && !m_lastFeedbackWasScanout)
+        return;
+
     auto            mainDevice  = PROTO::linuxDma->m_mainDevice;
     auto&           formatTable = PROTO::linuxDma->m_formatTable;
 
@@ -384,6 +387,8 @@ void CLinuxDMABUFFeedbackResource::sendDefaultFeedback() {
     m_resource->sendDone();
 
     m_lastFeedbackWasScanout = false;
+    m_sentInitialFeedback    = true;
+    m_lastScanoutMonitor.reset();
 }
 
 CLinuxDMABUFResource::CLinuxDMABUFResource(UP<CZwpLinuxDmabufV1>&& resource_) : m_resource(std::move(resource_)) {
@@ -577,13 +582,13 @@ void CLinuxDMABufV1Protocol::resetFormatTable() {
                     mon = m->m_self.lock();
 
             if (!mon) {
-                feedback->sendDefaultFeedback();
+                feedback->sendDefaultFeedback(true);
                 continue;
             }
 
-            feedback->sendScanoutFeedback(mon);
+            feedback->sendScanoutFeedback(mon, true);
         } else {
-            feedback->sendDefaultFeedback();
+            feedback->sendDefaultFeedback(true);
         }
     }
 }
@@ -623,12 +628,17 @@ void CLinuxDMABufV1Protocol::updateScanoutTranche(SP<CWLSurfaceResource> surface
     }
 }
 
-void CLinuxDMABUFFeedbackResource::sendScanoutFeedback(PHLMONITOR pMonitor) {
+void CLinuxDMABUFFeedbackResource::sendScanoutFeedback(PHLMONITOR pMonitor, bool force) {
     if (!pMonitor) {
+        if (!force && m_sentInitialFeedback && !m_lastFeedbackWasScanout)
+            return;
         LOG(Log::DEBUG, "updateScanoutTranche: resetting feedback");
-        sendDefaultFeedback();
+        sendDefaultFeedback(force);
         return;
     }
+
+    if (!force && m_sentInitialFeedback && m_lastFeedbackWasScanout && m_lastScanoutMonitor == pMonitor)
+        return;
 
     auto&       formatTable = PROTO::linuxDma->m_formatTable;
     const auto& monitorTranchePair =
@@ -636,11 +646,15 @@ void CLinuxDMABUFFeedbackResource::sendScanoutFeedback(PHLMONITOR pMonitor) {
 
     if (monitorTranchePair == formatTable->m_monitorTranches.end()) {
         LOG(Log::DEBUG, "updateScanoutTranche: monitor has no tranche");
-        sendDefaultFeedback();
+        sendDefaultFeedback(force);
         return;
     }
 
     auto& monitorTranche = (*monitorTranchePair).second;
+    if (monitorTranche.indices.empty()) {
+        sendDefaultFeedback(force);
+        return;
+    }
 
     LOG(Log::DEBUG, "updateScanoutTranche: sending a scanout tranche");
 
@@ -659,6 +673,8 @@ void CLinuxDMABUFFeedbackResource::sendScanoutFeedback(PHLMONITOR pMonitor) {
     m_resource->sendDone();
 
     m_lastFeedbackWasScanout = true;
+    m_sentInitialFeedback    = true;
+    m_lastScanoutMonitor     = pMonitor;
 }
 
 dev_t CLinuxDMABufV1Protocol::getMainDevice() {

@@ -174,6 +174,21 @@ namespace Monitor {
         bool m_directScanoutIsActive    = false; // for cleanup logic. m_lastScanout.expired() can become true before the DS cleanup if client crashes/exits while DS is active.
         bool m_scanoutNeedsCursorUpdate = false;
 
+        // hyprlerp: VRR repaint driver timestamp & failed direct-scanout TEST_ONLY cache
+        Time::steady_tp m_vrrLastDriverCommit;
+        struct SFailedScanoutKey {
+            WP<CWLSurfaceResource> surface;
+            uint32_t               format   = 0;
+            uint64_t               modifier = 0;
+            Vector2D               size;
+            bool                   tearing = false;
+
+            bool                   matches(const SP<CWLSurfaceResource>& surf, uint32_t fmt, uint64_t mod, const Vector2D& sz, bool tear) const {
+                return surface.lock() == surf && format == fmt && modifier == mod && size == sz && tearing == tear;
+            }
+        };
+        std::optional<SFailedScanoutKey> m_failedScanout;
+
         // for special fade/blur
         PHLANIMVAR<float> m_specialFade;
         PHLANIMVAR<float> m_specialDim;
