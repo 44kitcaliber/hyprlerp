@@ -714,7 +714,7 @@ static int hlWorkspaceRule(lua_State* L) {
 
     const auto RULE = Config::workspaceRuleMgr()->replaceOrAdd(std::move(wsRule));
 
-    Supplementary::refresher()->scheduleRefresh(Supplementary::REFRESH_MONITOR_STATES | Config::Supplementary::REFRESH_WINDOW_STATES);
+    Supplementary::refresher()->scheduleRefresh(Supplementary::REFRESH_MONITOR_STATES | Config::Supplementary::REFRESH_WINDOW_STATES | Supplementary::REFRESH_LAYOUTS);
 
     Objects::CLuaWorkspaceRule::push(L, RULE);
     return 1;

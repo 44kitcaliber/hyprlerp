@@ -1367,6 +1367,124 @@ static int dsp_showWorkspace(lua_State* L) {
     return Internal::checkResult(L, CA::changeWorkspace(PWORKSPACE, true));
 }
 
+static std::optional<PHLWORKSPACE> workspaceFromUpval(lua_State* L, int idx) {
+    if (lua_isnil(L, lua_upvalueindex(idx)))
+        return std::nullopt;
+    const auto TARGET = State::Workspace::resolver()->getWorkspaceTargetFromString(lua_tostring(L, lua_upvalueindex(idx)));
+    if (!TARGET.valid())
+        return nullptr;
+    return State::Workspace::state()->find(TARGET);
+}
+
+static int dsp_workspaceSetLayout(lua_State* L) {
+    const std::string layout = lua_tostring(L, lua_upvalueindex(1));
+    auto              ws     = workspaceFromUpval(L, 2);
+    if (ws.has_value() && !*ws)
+        return Internal::dispatcherError(L, "Workspace not found", WARN, C_NOTFOUND);
+    return Internal::checkResult(L, CA::setWorkspaceLayout(layout, ws));
+}
+
+static int dsp_workspaceToggleLayout(lua_State* L) {
+    const std::string fallback = lua_isnil(L, lua_upvalueindex(1)) ? "dwindle" : lua_tostring(L, lua_upvalueindex(1));
+    auto              ws       = workspaceFromUpval(L, 2);
+    if (ws.has_value() && !*ws)
+        return Internal::dispatcherError(L, "Workspace not found", WARN, C_NOTFOUND);
+    return Internal::checkResult(L, CA::toggleWorkspaceLayout(fallback, ws));
+}
+
+static int dsp_workspaceCycleLayout(lua_State* L) {
+    std::vector<std::string> layouts;
+    const int                tblIdx = lua_upvalueindex(1);
+    const lua_Integer        n      = luaL_len(L, tblIdx);
+    layouts.reserve(sc<size_t>(std::max<lua_Integer>(0, n)));
+    for (lua_Integer i = 1; i <= n; ++i) {
+        lua_rawgeti(L, tblIdx, i);
+        if (lua_isstring(L, -1))
+            layouts.emplace_back(lua_tostring(L, -1));
+        lua_pop(L, 1);
+    }
+    const bool reverse = lua_toboolean(L, lua_upvalueindex(2)) != 0;
+    auto       ws      = workspaceFromUpval(L, 3);
+    if (ws.has_value() && !*ws)
+        return Internal::dispatcherError(L, "Workspace not found", WARN, C_NOTFOUND);
+    return Internal::checkResult(L, CA::cycleWorkspaceLayout(layouts, reverse, ws));
+}
+
+static int hlWorkspaceLayout(lua_State* L) {
+    if (lua_isstring(L, 1)) {
+        lua_pushstring(L, lua_tostring(L, 1));
+        lua_pushnil(L);
+        lua_pushcclosure(L, dsp_workspaceSetLayout, 2);
+        return 1;
+    }
+
+    if (!lua_istable(L, 1))
+        return Internal::configError(L, "hl.workspace.layout: expected a layout name or table { set | toggle | cycle, reverse?, workspace? }");
+
+    auto ws = Internal::tableOptWorkspaceSelector(L, 1, "workspace", "hl.workspace.layout");
+
+    auto pushWs = [&]() {
+        if (ws)
+            lua_pushstring(L, ws->c_str());
+        else
+            lua_pushnil(L);
+    };
+
+    auto set = Internal::tableOptStr(L, 1, "set");
+    if (!set)
+        set = Internal::tableOptStr(L, 1, "layout");
+    if (set) {
+        lua_pushstring(L, set->c_str());
+        pushWs();
+        lua_pushcclosure(L, dsp_workspaceSetLayout, 2);
+        return 1;
+    }
+
+    lua_getfield(L, 1, "toggle");
+    if (!lua_isnil(L, -1)) {
+        std::string fallback = "dwindle";
+        if (lua_isstring(L, -1))
+            fallback = lua_tostring(L, -1);
+        else if (!lua_isboolean(L, -1)) {
+            lua_pop(L, 1);
+            return Internal::configError(L, "hl.workspace.layout: 'toggle' must be a layout string or boolean");
+        }
+        lua_pop(L, 1);
+        lua_pushstring(L, fallback.c_str());
+        pushWs();
+        lua_pushcclosure(L, dsp_workspaceToggleLayout, 2);
+        return 1;
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, 1, "cycle");
+    if (lua_istable(L, -1)) {
+        const lua_Integer n = luaL_len(L, -1);
+        if (n <= 0) {
+            lua_pop(L, 1);
+            return Internal::configError(L, "hl.workspace.layout: 'cycle' must be a non-empty array of layout names");
+        }
+        lua_newtable(L);
+        for (lua_Integer i = 1; i <= n; ++i) {
+            lua_rawgeti(L, -2, i);
+            if (!lua_isstring(L, -1)) {
+                lua_pop(L, 3);
+                return Internal::configError(L, "hl.workspace.layout: 'cycle' entries must be strings");
+            }
+            lua_rawseti(L, -2, i);
+        }
+        lua_remove(L, -2); // remove original cycle table, keep clean copy
+        const bool reverse = Internal::tableOptBool(L, 1, "reverse").value_or(false);
+        lua_pushboolean(L, reverse);
+        pushWs();
+        lua_pushcclosure(L, dsp_workspaceCycleLayout, 3);
+        return 1;
+    }
+    lua_pop(L, 1);
+
+    return Internal::configError(L, "hl.workspace.layout: expected one of 'set', 'layout', 'toggle', or 'cycle'");
+}
+
 static int hlWorkspaceShow(lua_State* L) {
     if (!lua_istable(L, 1))
         return Internal::configError(L, "hl.workspace.show: expected a table, e.g. { workspace }");
@@ -1429,6 +1547,7 @@ void Internal::registerDispatcherBindings(lua_State* L) {
         Internal::setDispatcherFn(L, "show", hlWorkspaceShow, 1);
         Internal::setDispatcherFn(L, "swap_monitors", hlWorkspaceSwapMonitors, 1);
         Internal::setDispatcherFn(L, "toggle_special", hlWorkspaceToggleSpecial, 1);
+        Internal::setDispatcherFn(L, "layout", hlWorkspaceLayout, 1);
         lua_setfield(L, -2, "workspace");
 
         Internal::setDispatcherFn(L, "exec_cmd", hlExecCmd, 2);

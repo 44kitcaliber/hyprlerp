@@ -90,6 +90,9 @@ namespace Config::Actions {
     ActionResult changeWorkspaceOnCurrentMonitor(PHLWORKSPACE ws);
     ActionResult changeWorkspaceOnCurrentMonitor(const std::string& ws);
     ActionResult toggleSpecial(PHLWORKSPACE special);
+    ActionResult setWorkspaceLayout(const std::string& layout, std::optional<PHLWORKSPACE> ws = std::nullopt /* Active */);
+    ActionResult toggleWorkspaceLayout(const std::string& tiledFallback = "dwindle", std::optional<PHLWORKSPACE> ws = std::nullopt /* Active */);
+    ActionResult cycleWorkspaceLayout(const std::vector<std::string>& layouts, bool reverse = false, std::optional<PHLWORKSPACE> ws = std::nullopt /* Active */);
 
     ActionResult focusMonitor(PHLMONITOR mon);
     ActionResult swapActiveWorkspaces(PHLMONITOR mon1, PHLMONITOR mon2);

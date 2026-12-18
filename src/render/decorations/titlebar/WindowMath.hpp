@@ -1,15 +1,10 @@
 #pragma once
 
-// Pure geometry, Motif hints, and state-file helpers for native titlebar decorations.
+// Pure geometry and Motif-hint helpers for native titlebar decorations.
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <iomanip>
-#include <optional>
-#include <sstream>
-#include <string>
-#include <string_view>
 
 namespace TitleBarDecor::WindowMath {
     struct Vec2 {
@@ -87,20 +82,6 @@ namespace TitleBarDecor::WindowMath {
             return {window.x, window.y - OUT, window.w, OUT};
         }
         return {window.x, window.y, window.w, height};
-    }
-
-    // Format: `<floating:0|1> "<workspace>"`
-    struct WorkspaceMode {
-        bool        floating = false;
-        std::string workspace;
-    };
-
-    inline std::optional<WorkspaceMode> parseWorkspaceMode(std::string_view line) {
-        std::istringstream in{std::string{line}};
-        WorkspaceMode      mode;
-        if (!(in >> mode.floating >> std::quoted(mode.workspace)) || mode.workspace.empty())
-            return std::nullopt;
-        return mode;
     }
 
     // _MOTIF_WM_HINTS: honour MWM_HINTS_DECORATIONS (1<<1) so X11 CSD windows skip SSD bars.

@@ -145,8 +145,6 @@ void Internal::registerExtensionBindings(lua_State* L) {
     lua_setfield(L, -2, "restyle");
     lua_pushcfunction(L, TitleBarDecor::luaToggleMaximize);
     lua_setfield(L, -2, "toggle_maximize");
-    lua_pushcfunction(L, TitleBarDecor::luaToggleWorkspaceMode);
-    lua_setfield(L, -2, "toggle_workspace_mode");
     lua_pushcfunction(L, TitleBarDecor::luaDockTargets);
     lua_setfield(L, -2, "dock_targets");
     lua_setfield(L, -2, "decor");

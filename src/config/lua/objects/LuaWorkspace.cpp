@@ -145,14 +145,15 @@ static int workspaceIndex(lua_State* L) {
         lua_pushboolean(L, REGULAR && REGULAR->isPersistent());
     } else if (key == "is_empty")
         lua_pushboolean(L, ws->getWindowCount() == 0);
-    else if (key == "tiled_layout") {
+    else if (key == "layout" || key == "tiled_layout") {
         std::string layoutName = "unknown";
         const auto& SPACE      = ws->space();
-        if (SPACE && SPACE->algorithm() && SPACE->algorithm()->tiledAlgo()) {
-            const auto& TILED_ALGO = SPACE->algorithm()->tiledAlgo();
-            layoutName             = Layout::Supplementary::algoMatcher()->getNameForTiledAlgo(TILED_ALGO.get());
-        }
+        if (SPACE && SPACE->algorithm())
+            layoutName = Layout::Supplementary::algoMatcher()->getNameForLayout(SPACE->algorithm().get());
         lua_pushstring(L, layoutName.c_str());
+    } else if (key == "floating") {
+        const auto& SPACE = ws->space();
+        lua_pushboolean(L, SPACE && SPACE->algorithm() && SPACE->algorithm()->isFloatingMode());
     } else if (key == "last_window") {
         const auto lastWindow = ws->getLastFocusedWindow();
         if (lastWindow)

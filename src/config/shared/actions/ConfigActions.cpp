@@ -29,6 +29,7 @@
 #include "../../../render/Renderer.hpp"
 #include "../../../config/ConfigValue.hpp"
 #include "../../../config/shared/monitor/MonitorRuleManager.hpp"
+#include "../../../config/shared/workspace/WorkspaceRuleManager.hpp"
 #include "../../../protocols/IdleNotify.hpp"
 #include "../../../protocols/GlobalShortcuts.hpp"
 #include "../../../protocols/InputCapture.hpp"
@@ -38,6 +39,8 @@
 #include "../../../layout/algorithm/FloatingAlgorithm.hpp"
 #include "../../../layout/algorithm/tiled/master/MasterAlgorithm.hpp"
 #include "../../../layout/algorithm/tiled/monocle/MonocleAlgorithm.hpp"
+#include "../../../layout/supplementary/WorkspaceAlgoMatcher.hpp"
+#include "../../../workspace/query/Query.hpp"
 #include "../../../state/MonitorState.hpp"
 #include "../../../state/workspace/PlacementController.hpp"
 #include "../../../state/workspace/State.hpp"
@@ -1332,6 +1335,81 @@ ActionResult Actions::layoutMessage(const std::string& msg) {
     if (!ret)
         return std::unexpected(ret.error());
     return {};
+}
+
+static PHLWORKSPACE resolveTargetWorkspace(std::optional<PHLWORKSPACE> ws) {
+    if (ws && *ws)
+        return *ws;
+    const auto MON = Desktop::focusState()->monitor();
+    if (!MON)
+        return nullptr;
+    return MON->m_activeSpecialWorkspace ? MON->m_activeSpecialWorkspace : MON->m_activeWorkspace;
+}
+
+ActionResult Actions::setWorkspaceLayout(const std::string& layout, std::optional<PHLWORKSPACE> wsOpt) {
+    const auto WS = resolveTargetWorkspace(wsOpt);
+    if (!WS || !WS->space())
+        return actionError("No workspace to target", eActionErrorLevel::WARNING, eActionErrorCode::NO_TARGET);
+
+    if (layout.empty() || !Layout::Supplementary::algoMatcher()->hasLayout(layout))
+        return actionError(std::format("Unknown layout \"{}\"", layout), eActionErrorLevel::ERROR, eActionErrorCode::INVALID_ARGUMENT);
+
+    Config::CWorkspaceRule rule;
+    rule.m_workspaceString = Workspace::selector(*WS);
+    rule.m_layout          = layout;
+    Config::workspaceRuleMgr()->replaceOrAdd(std::move(rule));
+
+    Layout::Supplementary::algoMatcher()->updateWorkspaceLayouts();
+
+    WS->updateWindows();
+    WS->updateWindowData();
+    WS->updateWindowDecos();
+
+    for (const auto& m : State::monitorState()->monitors()) {
+        if (!m)
+            continue;
+        Layout::mgr()->recalculateMonitor(m);
+        Render::renderer()->damageMonitor(m);
+    }
+
+    return {};
+}
+
+ActionResult Actions::toggleWorkspaceLayout(const std::string& tiledFallback, std::optional<PHLWORKSPACE> wsOpt) {
+    const auto WS = resolveTargetWorkspace(wsOpt);
+    if (!WS || !WS->space() || !WS->space()->algorithm())
+        return actionError("No workspace to target", eActionErrorLevel::WARNING, eActionErrorCode::NO_TARGET);
+
+    const auto ALGO = WS->space()->algorithm();
+    if (ALGO->isFloatingMode()) {
+        std::string target = ALGO->lastTiledLayout().value_or(tiledFallback);
+        if (target.empty() || Layout::Supplementary::algoMatcher()->isFloatingLayout(target) || !Layout::Supplementary::algoMatcher()->hasLayout(target))
+            target = "dwindle";
+        return setWorkspaceLayout(target, WS);
+    }
+
+    return setWorkspaceLayout("floating", WS);
+}
+
+ActionResult Actions::cycleWorkspaceLayout(const std::vector<std::string>& layouts, bool reverse, std::optional<PHLWORKSPACE> wsOpt) {
+    if (layouts.empty())
+        return actionError("No layouts provided to cycle", eActionErrorLevel::ERROR, eActionErrorCode::INVALID_ARGUMENT);
+
+    const auto WS = resolveTargetWorkspace(wsOpt);
+    if (!WS || !WS->space() || !WS->space()->algorithm())
+        return actionError("No workspace to target", eActionErrorLevel::WARNING, eActionErrorCode::NO_TARGET);
+
+    const auto CURRENT = Layout::Supplementary::algoMatcher()->getNameForLayout(WS->space()->algorithm().get());
+    const auto IT      = std::ranges::find(layouts, CURRENT);
+
+    size_t     nextIdx = 0;
+    if (IT != layouts.end()) {
+        const size_t IDX = sc<size_t>(std::distance(layouts.begin(), IT));
+        nextIdx          = reverse ? (IDX + layouts.size() - 1) % layouts.size() : (IDX + 1) % layouts.size();
+    } else
+        nextIdx = reverse ? layouts.size() - 1 : 0;
+
+    return setWorkspaceLayout(layouts[nextIdx], WS);
 }
 
 ActionResult Actions::moveCursor(const Vector2D& pos) {

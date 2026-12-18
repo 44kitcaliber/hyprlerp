@@ -11,6 +11,5 @@ namespace TitleBarDecor {
     int luaForcedFor(lua_State* L);
     int luaRestyle(lua_State* L);
     int luaToggleMaximize(lua_State* L);
-    int luaToggleWorkspaceMode(lua_State* L);
     int luaDockTargets(lua_State* L);
 }

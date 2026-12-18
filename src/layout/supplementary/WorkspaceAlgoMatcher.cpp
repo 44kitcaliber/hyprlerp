@@ -20,6 +20,7 @@ using namespace Layout::Supplementary;
 
 constexpr const char*      DEFAULT_FLOATING_ALGO = "default";
 constexpr const char*      DEFAULT_TILED_ALGO    = "dwindle";
+constexpr const char*      FLOATING_LAYOUT_NAME  = "floating";
 
 UP<CWorkspaceAlgoMatcher>& Supplementary::algoMatcher() {
     static UP<CWorkspaceAlgoMatcher> m;
@@ -48,7 +49,7 @@ CWorkspaceAlgoMatcher::CWorkspaceAlgoMatcher() {
 }
 
 bool CWorkspaceAlgoMatcher::registerTiledAlgo(const std::string& name, const std::type_info* typeInfo, std::function<UP<ITiledAlgorithm>()>&& factory) {
-    if (m_tiledAlgos.contains(name) || m_floatingAlgos.contains(name))
+    if (isFloatingLayout(name) || m_tiledAlgos.contains(name) || m_floatingAlgos.contains(name))
         return false;
 
     m_tiledAlgos.emplace(name, std::move(factory));
@@ -101,6 +102,14 @@ UP<IFloatingAlgorithm> CWorkspaceAlgoMatcher::algoForNameFloat(const std::string
     return m_floatingAlgos.at(DEFAULT_FLOATING_ALGO)();
 }
 
+bool CWorkspaceAlgoMatcher::isFloatingLayout(std::string_view name) const {
+    return name == FLOATING_LAYOUT_NAME;
+}
+
+bool CWorkspaceAlgoMatcher::hasLayout(const std::string& name) const {
+    return isFloatingLayout(name) || m_tiledAlgos.contains(name);
+}
+
 std::string CWorkspaceAlgoMatcher::tiledAlgoForWorkspace(const PHLWORKSPACE& w) {
     static auto PLAYOUT = CConfigValue<Config::STRING>("general:layout");
 
@@ -109,7 +118,9 @@ std::string CWorkspaceAlgoMatcher::tiledAlgoForWorkspace(const PHLWORKSPACE& w) 
 }
 
 SP<CAlgorithm> CWorkspaceAlgoMatcher::createAlgorithmForWorkspace(PHLWORKSPACE w) {
-    return CAlgorithm::create(algoForNameTiled(tiledAlgoForWorkspace(w)), makeUnique<Floating::CDefaultFloatingAlgorithm>(), w->space());
+    const auto LAYOUT      = tiledAlgoForWorkspace(w);
+    const bool IS_FLOATING = isFloatingLayout(LAYOUT);
+    return CAlgorithm::create(algoForNameTiled(IS_FLOATING ? DEFAULT_TILED_ALGO : LAYOUT), makeUnique<Floating::CDefaultFloatingAlgorithm>(), w->space(), IS_FLOATING);
 }
 
 void CWorkspaceAlgoMatcher::updateWorkspaceLayouts() {
@@ -132,16 +143,35 @@ void CWorkspaceAlgoMatcher::updateWorkspaceLayouts() {
         if (!TILED_ALGO)
             continue;
 
-        const auto LAYOUT_TO_USE = tiledAlgoForWorkspace(WORKSPACE);
+        const auto LAYOUT_TO_USE  = tiledAlgoForWorkspace(WORKSPACE);
+        const auto CURRENT_LAYOUT = getNameForLayout(ALGORITHM.get());
 
-        const auto CURRENT_LAYOUT = getNameForTiledAlgo(TILED_ALGO.get());
+        if (isFloatingLayout(LAYOUT_TO_USE)) {
+            if (!ALGORITHM->isFloatingMode()) {
+                ALGORITHM->setLastTiledLayout(getNameForTiledAlgo(TILED_ALGO.get()));
+                ALGORITHM->setFloatingMode(true);
+            }
+            continue;
+        }
 
         if (CURRENT_LAYOUT == LAYOUT_TO_USE && m_tiledAlgos.contains(LAYOUT_TO_USE))
             continue;
 
-        // needs a switchup
-        ALGORITHM->updateTiledAlgo(algoForNameTiled(LAYOUT_TO_USE));
+        const auto CURRENT_TILED = getNameForTiledAlgo(TILED_ALGO.get());
+        if (CURRENT_TILED != LAYOUT_TO_USE || !m_tiledAlgos.contains(LAYOUT_TO_USE))
+            ALGORITHM->updateTiledAlgo(algoForNameTiled(LAYOUT_TO_USE));
+
+        if (ALGORITHM->isFloatingMode())
+            ALGORITHM->setFloatingMode(false);
     }
+}
+
+std::string CWorkspaceAlgoMatcher::getNameForLayout(const CAlgorithm* algo) {
+    if (!algo)
+        return "unknown";
+    if (algo->isFloatingMode())
+        return FLOATING_LAYOUT_NAME;
+    return getNameForTiledAlgo(algo->tiledAlgo().get());
 }
 
 std::string CWorkspaceAlgoMatcher::getNameForTiledAlgo(const ITiledAlgorithm* algo) {

@@ -3,7 +3,10 @@
 #include "../algorithm/Algorithm.hpp"
 #include "../algorithm/FloatingAlgorithm.hpp"
 #include "../../debug/log/Logger.hpp"
+#include "../../desktop/view/window/Window.hpp"
+#include "../../event/EventBus.hpp"
 #include "../../fullscreen/FullscreenController.hpp"
+#include "../../ipc/s2/S2.hpp"
 
 #include <hyprutils/utils/ScopeGuard.hpp>
 
@@ -40,16 +43,36 @@ void ITarget::assignToSpace(const SP<CSpace>& space, std::optional<Vector2D> foc
     if (m_space == space && !m_ghostSpace)
         return;
 
-    const bool HAD_SPACE = !!m_space;
+    const auto OLD_SPACE      = m_space;
+    const bool HAD_SPACE      = !!OLD_SPACE;
+    const bool OLD_FLOAT_MODE = OLD_SPACE && OLD_SPACE->algorithm() && OLD_SPACE->algorithm()->isFloatingMode();
+    const bool NEW_FLOAT_MODE = space && space->algorithm() && space->algorithm()->isFloatingMode();
+    const bool SHOULD_ADAPT   = HAD_SPACE && !m_ghostSpace && space && OLD_FLOAT_MODE != NEW_FLOAT_MODE && floating() != NEW_FLOAT_MODE &&
+        CAlgorithm::canAdaptToWorkspaceMode(m_self.lock(), NEW_FLOAT_MODE);
+
+    if (SHOULD_ADAPT) {
+        if (const auto W = window(); W && Fullscreen::controller()->getFullscreenModes(W).internal == Fullscreen::FSMODE_MAXIMIZED)
+            Fullscreen::controller()->setFullscreenMode(W, Fullscreen::FSMODE_NONE, Fullscreen::FSMODE_NONE);
+    }
 
     if (m_space && !m_ghostSpace)
         m_space->remove(m_self.lock());
 
+    bool adaptedFloating = false;
+    if (SHOULD_ADAPT && floating() != NEW_FLOAT_MODE) {
+        setFloating(NEW_FLOAT_MODE);
+        adaptedFloating = true;
+    }
+
     m_space = space;
 
-    if (space && HAD_SPACE)
+    if (space && HAD_SPACE) {
+        if (adaptedFloating && NEW_FLOAT_MODE)
+            setWasTiling(true);
         space->move(m_self.lock(), focalPoint);
-    else if (space)
+        if (adaptedFloating && NEW_FLOAT_MODE)
+            setWasTiling(false);
+    } else if (space)
         space->add(m_self.lock());
 
     if (!space)
@@ -58,6 +81,16 @@ void ITarget::assignToSpace(const SP<CSpace>& space, std::optional<Vector2D> foc
     m_ghostSpace = false;
 
     onUpdateSpace();
+
+    if (adaptedFloating) {
+        if (const auto W = window()) {
+            IPC::Socket2::sock()->postEvent({
+                .event = "changefloatingmode",
+                .data  = std::format("{:x},{}", rc<uintptr_t>(W.get()), sc<int>(floating())),
+            });
+            Event::bus()->m_events.window.floating.emit(W);
+        }
+    }
 }
 
 void ITarget::setSpaceGhost(const SP<CSpace>& space) {

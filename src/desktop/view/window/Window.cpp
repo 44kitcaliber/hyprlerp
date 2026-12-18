@@ -105,6 +105,10 @@ static Layout::eRectCorner backendResizeEdgeToCorner(eBackendResizeEdge edge) {
     return Layout::CORNER_NONE;
 }
 
+static bool workspaceIsFloating(const PHLWORKSPACE& ws) {
+    return ws && ws->space() && ws->space()->algorithm() && ws->space()->algorithm()->isFloatingMode();
+}
+
 //
 #define COMMA ,
 //
@@ -1311,9 +1315,8 @@ void CWindow::mapWindow() {
     // registers the animated vars and stuff
     onMap();
 
-    if (suggestsFloat()) {
+    if (suggestsFloat() || workspaceIsFloating(m_workspace))
         m_target->setFloatingInitial(true);
-    }
 
     if (TRAITS.suggestsNoInitialFocus)
         m_state |= WINDOW_STATE_NO_INITIAL_FOCUS;
@@ -1327,6 +1330,7 @@ void CWindow::mapWindow() {
         requestedClientFSMode = Fullscreen::FSMODE_FULLSCREEN;
     MONITORID requestedFSMonitor = PENDING_CLIENT_FS.monitor.value_or(MONITOR_INVALID);
 
+    bool      sessionRestoredFloating = false;
     if (const auto SESSION_RESTORE = PROTO::sessionManagement ? PROTO::sessionManagement->takeMapRestore(m_self.lock()) : std::nullopt) {
         const auto& ST = SESSION_RESTORE->state;
         if (SESSION_RESTORE->reason == XDG_SESSION_MANAGER_V1_REASON_RECOVER || SESSION_RESTORE->reason == XDG_SESSION_MANAGER_V1_REASON_SESSION_RESTORE) {
@@ -1343,8 +1347,10 @@ void CWindow::mapWindow() {
                 workspaceSilent    = true;
             }
         }
-        if (ST.hasFloating)
+        if (ST.hasFloating) {
             m_target->setFloatingInitial(ST.floating);
+            sessionRestoredFloating = true;
+        }
         if (ST.pinned && ST.floating)
             m_state |= WINDOW_STATE_PINNED;
         if (ST.fullscreen)
@@ -1471,10 +1477,6 @@ void CWindow::mapWindow() {
     if (CAsyncDialogBox::isAsyncDialogBox(m_backend->pid()))
         m_closeableSince = Time::steadyNow() + std::chrono::years(10 /* Should be enough, no? */);
 
-    // disallow tiled pinned
-    if ((m_state & WINDOW_STATE_PINNED) && !m_target->floating())
-        m_state &= ~WINDOW_STATE_PINNED;
-
     CVarList2 WORKSPACEARGS = CVarList2(std::move(requestedWorkspace), 0, ' ', false, false);
 
     if (requestedWorkspaceTarget || !WORKSPACEARGS[0].empty()) {
@@ -1539,6 +1541,13 @@ void CWindow::mapWindow() {
     }
 
     PMONITOR = m_monitor.lock();
+
+    if (!sessionRestoredFloating && !m_ruleApplicator->static_.floating.has_value() && !suggestsFloat())
+        m_target->setFloatingInitial(workspaceIsFloating(m_workspace));
+
+    // disallow tiled pinned
+    if ((m_state & WINDOW_STATE_PINNED) && !m_target->floating())
+        m_state &= ~WINDOW_STATE_PINNED;
 
     syncInitialWorkspaceToken(m_workspace);
 
@@ -1919,6 +1928,7 @@ void CWindow::commitWindow(bool initialCommit) {
         } else if (!m_ruleApplicator->static_.floating.value_or(false) // no float rule
                    && !RESTORE_FLOAT                                   // not restored floating
                    && !m_target->floating()                            // not floating
+                   && !workspaceIsFloating(m_workspace)                // not a floating workspace
                    && !m_backend->parent()                             // no parents
                    && !suggestsFloat(true)                             // should not be floated
         ) {

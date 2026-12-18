@@ -675,10 +675,8 @@ std::string CCommandFormatter::getWorkspaceData(PHLWORKSPACE w, eHyprCtlOutputFo
 
     std::string layoutName = "unknown";
     const auto& SPACE      = w->space();
-    if (SPACE && SPACE->algorithm() && SPACE->algorithm()->tiledAlgo()) {
-        const auto& TILED_ALGO = SPACE->algorithm()->tiledAlgo();
-        layoutName             = Layout::Supplementary::algoMatcher()->getNameForTiledAlgo(&typeid(*TILED_ALGO.get()));
-    }
+    if (SPACE && SPACE->algorithm())
+        layoutName = Layout::Supplementary::algoMatcher()->getNameForLayout(SPACE->algorithm().get());
 
     if (format == eHyprCtlOutputFormat::FORMAT_JSON) {
         return std::format(R"#({{

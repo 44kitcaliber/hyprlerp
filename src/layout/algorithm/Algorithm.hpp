@@ -9,6 +9,7 @@
 
 #include <expected>
 #include <optional>
+#include <string>
 
 namespace Layout {
     class ITarget;
@@ -18,7 +19,7 @@ namespace Layout {
 
     class CAlgorithm {
       public:
-        static SP<CAlgorithm> create(UP<ITiledAlgorithm>&& tiled, UP<IFloatingAlgorithm>&& floating, SP<CSpace> space);
+        static SP<CAlgorithm> create(UP<ITiledAlgorithm>&& tiled, UP<IFloatingAlgorithm>&& floating, SP<CSpace> space, bool floatingMode = false);
         ~CAlgorithm() = default;
 
         void                          addTarget(SP<ITarget> target);
@@ -56,8 +57,15 @@ namespace Layout {
         size_t                        tiledTargets() const;
         size_t                        floatingTargets() const;
 
+        // hyprlerp
+        static bool                       canAdaptToWorkspaceMode(const SP<ITarget>& target, bool targetFloating);
+        bool                              isFloatingMode() const;
+        void                              setFloatingMode(bool floating);
+        const std::optional<std::string>& lastTiledLayout() const;
+        void                              setLastTiledLayout(std::string name);
+
       private:
-        CAlgorithm(UP<ITiledAlgorithm>&& tiled, UP<IFloatingAlgorithm>&& floating, SP<CSpace> space);
+        CAlgorithm(UP<ITiledAlgorithm>&& tiled, UP<IFloatingAlgorithm>&& floating, SP<CSpace> space, bool floatingMode);
 
         UP<ITiledAlgorithm>      m_tiled;
         UP<IFloatingAlgorithm>   m_floating;
@@ -65,5 +73,9 @@ namespace Layout {
         WP<CAlgorithm>           m_self;
 
         std::vector<WP<ITarget>> m_tiledTargets, m_floatingTargets, m_minimizedTiledTargets;
+
+        // hyprlerp
+        bool                       m_floatingMode = false;
+        std::optional<std::string> m_lastTiledLayout;
     };
 }

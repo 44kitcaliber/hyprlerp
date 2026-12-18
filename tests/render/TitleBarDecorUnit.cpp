@@ -45,18 +45,12 @@ TEST(TitleBarDecorUnit, WindowMathBarAndButtons) {
     EXPECT_DOUBLE_EQ(closeX + 12.0, 900.0 - 12.0);
 }
 
-TEST(TitleBarDecorUnit, MotifHintsAndWorkspaceModeParser) {
+TEST(TitleBarDecorUnit, MotifHints) {
     EXPECT_TRUE(WindowMath::motifWantsTitleBar(0, 0));
     EXPECT_FALSE(WindowMath::motifWantsTitleBar(1u << 1, 0));
     EXPECT_TRUE(WindowMath::motifWantsTitleBar(1u << 1, 1u << 0));
     EXPECT_TRUE(WindowMath::motifWantsTitleBar(1u << 1, 1u << 3));
     EXPECT_FALSE(WindowMath::motifWantsTitleBar(1u << 1, 1u << 1));
-
-    const auto parsed = WindowMath::parseWorkspaceMode(R"(1 "2")");
-    ASSERT_TRUE(parsed.has_value());
-    EXPECT_TRUE(parsed->floating);
-    EXPECT_EQ(parsed->workspace, "2");
-    EXPECT_FALSE(WindowMath::parseWorkspaceMode("invalid").has_value());
 }
 
 TEST(TitleBarDecorUnit, ConfigValues) {

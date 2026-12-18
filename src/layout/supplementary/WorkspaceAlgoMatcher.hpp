@@ -22,8 +22,11 @@ namespace Layout::Supplementary {
 
         SP<CAlgorithm> createAlgorithmForWorkspace(PHLWORKSPACE w);
         void           updateWorkspaceLayouts();
+        std::string    getNameForLayout(const Layout::CAlgorithm* algo);
         std::string    getNameForTiledAlgo(const Layout::ITiledAlgorithm* algo);
         std::string    getNameForTiledAlgo(const std::type_info* type);
+        bool           isFloatingLayout(std::string_view name) const;
+        bool           hasLayout(const std::string& name) const;
 
         // these fns can fail due to name collisions
         bool registerTiledAlgo(const std::string& name, const std::type_info* typeInfo, std::function<UP<ITiledAlgorithm>()>&& factory);

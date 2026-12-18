@@ -4,7 +4,6 @@
 #include "DockTargets.hpp"
 #include "TitleBar.hpp"
 #include "WindowMotion.hpp"
-#include "WorkspaceMode.hpp"
 
 #include "../../../config/shared/actions/ConfigActions.hpp"
 #include "../../../desktop/state/FocusState.hpp"
@@ -205,7 +204,6 @@ namespace TitleBarDecor {
         g_state->forcedFor = g_earlyForcedFor;
 
         Style::init();
-        WorkspaceMode::init();
         Pointer::init();
         g_pWindowMotion = makeUnique<CWindowMotion>();
 
@@ -222,10 +220,7 @@ namespace TitleBarDecor {
 
         auto& events       = Event::bus()->m_events;
         g_state->listeners = {
-            events.window.open.listen([](PHLWINDOW w) {
-                WorkspaceMode::onOpen(w);
-                onOpen(w);
-            }),
+            events.window.open.listen([](PHLWINDOW w) { onOpen(w); }),
             events.window.title.listen([](PHLWINDOW w) {
                 if (const auto BAR = w ? CTitleBar::of(w) : nullptr)
                     BAR->damageEntire();
@@ -245,11 +240,7 @@ namespace TitleBarDecor {
                     Fullscreen::controller()->setFullscreenMode(w, Fullscreen::FSMODE_NONE, Fullscreen::FSMODE_NONE);
                 Pointer::modeChanged(w, true);
             }),
-            events.window.moveToWorkspace.listen([](PHLWINDOW w, PHLWORKSPACE workspace) { WorkspaceMode::onMove(w, workspace); }),
-            events.window.fullscreen.listen([](PHLWINDOW w) {
-                WorkspaceMode::onFullscreen(w);
-                Pointer::modeChanged(w, false);
-            }),
+            events.window.fullscreen.listen([](PHLWINDOW w) { Pointer::modeChanged(w, false); }),
             events.window.updateRules.listen([](PHLWINDOW w) { syncBar(w); }),
             events.config.reloaded.listen([] {
                 Style::reloaded();
@@ -288,7 +279,6 @@ namespace TitleBarDecor {
 
         g_initialized = true;
         decorateOpen();
-        WorkspaceMode::applyAll();
     }
 
     void exit() {
@@ -296,7 +286,6 @@ namespace TitleBarDecor {
             return;
 
         g_initialized = false;
-        WorkspaceMode::exit();
         g_pWindowMotion.reset();
         if (g_state) {
             g_state->listeners.clear();
@@ -350,11 +339,6 @@ namespace TitleBarDecor {
     int luaToggleMaximize(lua_State* L) {
         if (const auto w = windowFromArg(L))
             (void)Config::Actions::fullscreenWindow(Fullscreen::FSMODE_MAXIMIZED, true, w);
-        return 0;
-    }
-
-    int luaToggleWorkspaceMode(lua_State*) {
-        WorkspaceMode::toggle();
         return 0;
     }
 

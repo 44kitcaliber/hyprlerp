@@ -6,25 +6,124 @@
 #include "../space/Space.hpp"
 #include "../../desktop/view/window/Window.hpp"
 #include "../../desktop/history/WindowHistoryTracker.hpp"
+#include "../../desktop/rule/windowRule/WindowRuleApplicator.hpp"
 #include "../../desktop/state/FocusState.hpp"
+#include "../../event/EventBus.hpp"
+#include "../../fullscreen/FullscreenController.hpp"
+#include "../../ipc/s2/S2.hpp"
 #include "../../output/Monitor.hpp"
 #include "../../render/Renderer.hpp"
+#include "../../workspace/HLWorkspace.hpp"
 
 #include "../../debug/log/Logger.hpp"
 
 using namespace Layout;
 
-SP<CAlgorithm> CAlgorithm::create(UP<ITiledAlgorithm>&& tiled, UP<IFloatingAlgorithm>&& floating, SP<CSpace> space) {
-    auto algo                  = SP<CAlgorithm>(new CAlgorithm(std::move(tiled), std::move(floating), space));
+SP<CAlgorithm> CAlgorithm::create(UP<ITiledAlgorithm>&& tiled, UP<IFloatingAlgorithm>&& floating, SP<CSpace> space, bool floatingMode) {
+    auto algo                  = SP<CAlgorithm>(new CAlgorithm(std::move(tiled), std::move(floating), space, floatingMode));
     algo->m_self               = algo;
     algo->m_tiled->m_parent    = algo;
     algo->m_floating->m_parent = algo;
     return algo;
 }
 
-CAlgorithm::CAlgorithm(UP<ITiledAlgorithm>&& tiled, UP<IFloatingAlgorithm>&& floating, SP<CSpace> space) :
-    m_tiled(std::move(tiled)), m_floating(std::move(floating)), m_space(space) {
+CAlgorithm::CAlgorithm(UP<ITiledAlgorithm>&& tiled, UP<IFloatingAlgorithm>&& floating, SP<CSpace> space, bool floatingMode) :
+    m_tiled(std::move(tiled)), m_floating(std::move(floating)), m_space(space), m_floatingMode(floatingMode) {
     ;
+}
+
+bool CAlgorithm::canAdaptToWorkspaceMode(const SP<ITarget>& target, bool targetFloating) {
+    if (!target)
+        return false;
+
+    const auto WINDOW = target->window();
+    if (!WINDOW)
+        return true;
+
+    if (!WINDOW->mapped() || (WINDOW->m_state & Desktop::View::WINDOW_STATE_PINNED))
+        return false;
+    if (Fullscreen::controller()->getFullscreenModes(WINDOW).internal == Fullscreen::FSMODE_FULLSCREEN)
+        return false;
+    if (WINDOW->backend().traits().overrideRedirect || WINDOW->backend().parent() || WINDOW->suggestsFloat())
+        return false;
+    if (WINDOW->m_ruleApplicator && WINDOW->m_ruleApplicator->static_.floating.has_value() && *WINDOW->m_ruleApplicator->static_.floating != targetFloating)
+        return false;
+
+    return true;
+}
+
+bool CAlgorithm::isFloatingMode() const {
+    return m_floatingMode;
+}
+
+const std::optional<std::string>& CAlgorithm::lastTiledLayout() const {
+    return m_lastTiledLayout;
+}
+
+void CAlgorithm::setLastTiledLayout(std::string name) {
+    m_lastTiledLayout = std::move(name);
+}
+
+void CAlgorithm::setFloatingMode(bool floating) {
+    if (m_floatingMode == floating)
+        return;
+
+    m_floatingMode = floating;
+
+    const auto               FOCUSED_WINDOW = Desktop::focusState()->window();
+    const auto               FOCUSED_TARGET = FOCUSED_WINDOW ? FOCUSED_WINDOW->layoutTarget() : nullptr;
+
+    std::vector<SP<ITarget>> toTransition;
+    if (floating) {
+        toTransition.reserve(m_tiledTargets.size() + m_minimizedTiledTargets.size());
+        for (const auto& t : m_tiledTargets)
+            if (const auto TARGET = t.lock())
+                toTransition.emplace_back(TARGET);
+        for (const auto& t : m_minimizedTiledTargets)
+            if (const auto TARGET = t.lock())
+                toTransition.emplace_back(TARGET);
+    } else {
+        toTransition.reserve(m_floatingTargets.size());
+        for (const auto& t : m_floatingTargets)
+            if (const auto TARGET = t.lock())
+                toTransition.emplace_back(TARGET);
+    }
+
+    for (const auto& target : toTransition) {
+        if (!canAdaptToWorkspaceMode(target, floating))
+            continue;
+
+        const auto WINDOW = target->window();
+        if (WINDOW && !WINDOW->isMinimized())
+            WINDOW->setHidden(false);
+
+        if (WINDOW && Fullscreen::controller()->getFullscreenModes(WINDOW).internal == Fullscreen::FSMODE_MAXIMIZED)
+            Fullscreen::controller()->setFullscreenMode(WINDOW, Fullscreen::FSMODE_NONE, Fullscreen::FSMODE_NONE);
+
+        if (target->floating() == floating)
+            continue;
+
+        target->setWasTiling(true);
+        setFloating(target, floating);
+        target->setWasTiling(false);
+
+        if (WINDOW) {
+            IPC::Socket2::sock()->postEvent({
+                .event = "changefloatingmode",
+                .data  = std::format("{:x},{}", rc<uintptr_t>(WINDOW.get()), sc<int>(target->floating())),
+            });
+            Event::bus()->m_events.window.floating.emit(WINDOW);
+        }
+    }
+
+    if (const auto SPACE = m_space.lock()) {
+        if (const auto WS = SPACE->workspace())
+            WS->updateWindows();
+        SPACE->recalculate();
+    }
+
+    if (FOCUSED_TARGET && FOCUSED_TARGET->space() == m_space.lock() && FOCUSED_WINDOW && !FOCUSED_WINDOW->isMinimized())
+        Desktop::focusState()->fullWindowFocus(FOCUSED_WINDOW, Desktop::eFocusReason::FOCUS_REASON_DESKTOP_STATE_CHANGE);
 }
 
 static bool isTargetMinimized(const SP<ITarget>& target) {
