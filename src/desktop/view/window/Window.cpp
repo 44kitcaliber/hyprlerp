@@ -1944,6 +1944,9 @@ void CWindow::commitWindow(bool initialCommit) {
     if (m_isMapped && m_geometryTransaction)
         m_geometryTransaction->onWindowCommit(m_self.lock());
 
+    if (m_isMapped && m_sizeChangePending)
+        onSizeChangeCommit();
+
     if (!m_isMapped || isHidden())
         return;
 

@@ -78,7 +78,8 @@ CBox CSurfacePassElement::getTexBox() {
                 windowBox.width  = std::min(CROP->w, m_data.w);
                 windowBox.height = std::min(CROP->h, m_data.h);
             }
-        } else if (PSURFACE && !PSURFACE->m_fillIgnoreSmall && PSURFACE->small() /* guarantees PWINDOW */) {
+        } else if (PSURFACE && !PSURFACE->m_fillIgnoreSmall && PSURFACE->small() &&
+                   (!m_data.pWindow || !m_data.pWindow->shouldStretchSurfaceForSizeChange()) /* guarantees PWINDOW */) {
             const auto CORRECT  = PSURFACE->correctSmallVec();
             const auto SIZE     = PSURFACE->resource()->m_current.size;
             const auto REPORTED = PWINDOW->backend().reportedSize();

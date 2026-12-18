@@ -143,7 +143,7 @@ namespace Render {
         bool                            isMgpu();
         void                            addWindowToRenderUnfocused(PHLWINDOW window);
         SP<IFramebuffer>                makeSnapshotFB(PHLWINDOW);
-        SP<IFramebuffer>                makeSnapshotFB(PHLWINDOW, eSceneMode mode);
+        SP<IFramebuffer>                makeSnapshotFB(PHLWINDOW, eSceneMode mode, bool withDecorations = true);
         SP<IFramebuffer>                makeSnapshotFB(PHLLS);
         SP<IFramebuffer>                makeSnapshotFB(WP<Desktop::View::CPopup>);
         SP<IFramebuffer>                makeSnapshotFB(WP<Desktop::View::CPopup>, eSceneMode mode);

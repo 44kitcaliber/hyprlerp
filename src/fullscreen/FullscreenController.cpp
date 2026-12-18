@@ -456,7 +456,7 @@ void CFullscreenController::setFullscreenMode(const PHLWINDOW window, std::optio
         computeClientInternalValues(OLD_FS_MODES, true, targetInternalMode, targetClientMode);
 
         if (context == FULLSCREEN_MUTATION_NORMAL && OLD_FS_MODES.internal != resolvedInternalMode) {
-            window->abortSizeChangeAnimation();
+            window->abortSizeChangeAnimation(false);
             sizeChangeCapture = window->captureSizeChangeSnapshot();
         }
 
@@ -534,7 +534,7 @@ void CFullscreenController::setFullscreenMode(const PHLWINDOW window, std::optio
 
     if (stateChanged) {
         if (!SWITCHING_HANDLER && context == FULLSCREEN_MUTATION_NORMAL && OLD_FS_MODES.internal != targetInternalMode) {
-            window->abortSizeChangeAnimation();
+            window->abortSizeChangeAnimation(false);
             sizeChangeCapture = window->captureSizeChangeSnapshot();
         }
         window->presentation().stageFullscreen();

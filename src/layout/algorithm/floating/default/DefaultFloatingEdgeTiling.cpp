@@ -320,17 +320,44 @@ void CDefaultFloatingAlgorithm::applyEdgeSnap(const SP<ITarget>& target, const S
             m_tiledTargets.erase(IT);
         }
         WIN->backend().setTiledEdges(Desktop::View::TILED_EDGE_NONE);
-        if (!restoreBox.empty())
-            setTargetGeom(restoreBox, target);
+        if (!restoreBox.empty()) {
+            auto& data   = m_datas[target];
+            data.lastBox = restoreBox;
+            data.savedLocalBox.reset();
+            data.fullSize.reset();
+            target->rememberFloatingSize(restoreBox.size());
+        }
         Fullscreen::controller()->setFullscreenMode(WIN, Fullscreen::FSMODE_MAXIMIZED, std::nullopt, std::nullopt);
         return;
     }
 
     initAreaIfUnset();
 
+    auto setGeomWithTransition = [&](const SP<ITarget>& t, const CBox& box) {
+        const auto                                                 W        = t ? t->window() : nullptr;
+        const Vector2D                                             CUR_SIZE = W ? W->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT) : Vector2D{};
+        const bool                                                 RESIZES  = W && (std::abs(box.w - CUR_SIZE.x) > 1.0 || std::abs(box.h - CUR_SIZE.y) > 1.0);
+        std::optional<Desktop::View::CWindow::SSizeChangeSnapshot> cap;
+        if (RESIZES) {
+            W->abortSizeChangeAnimation(false);
+            cap = W->captureSizeChangeSnapshot();
+        }
+        setTargetGeom(box, t);
+        if (W && cap.has_value())
+            W->beginSizeChangeTransition(std::move(*cap));
+    };
+
+    const bool                                                 WAS_FULLSCREEN = Fullscreen::controller()->isFullscreen(WIN);
+    std::optional<Desktop::View::CWindow::SSizeChangeSnapshot> winSnap;
+    if (WAS_FULLSCREEN) {
+        WIN->abortSizeChangeAnimation(false);
+        winSnap = WIN->captureSizeChangeSnapshot();
+    }
+
     CBox effectivePreTile = preTileBox;
-    if (Fullscreen::controller()->isFullscreen(WIN)) {
+    if (WAS_FULLSCREEN) {
         Fullscreen::controller()->setFullscreenMode(WIN, Fullscreen::FSMODE_NONE, std::nullopt, std::nullopt);
+        WIN->abortSizeChangeAnimation(false);
         effectivePreTile = target->position();
     } else if (const auto IT = m_tiledTargets.find(target); IT != m_tiledTargets.end()) {
         if (boxMatchesWithin(target->position(), IT->second.tiledBox, EDGE_TILE_MATCH_TOLERANCE) && IT->second.preTileBox.w > 0 && IT->second.preTileBox.h > 0)
@@ -338,7 +365,13 @@ void CDefaultFloatingAlgorithm::applyEdgeSnap(const SP<ITarget>& target, const S
     }
 
     const auto RESERVED = reservedExtents(target);
-    setTargetGeom(insetForReserved(*zone.box, RESERVED), target);
+    const CBox DEST_BOX = insetForReserved(*zone.box, RESERVED);
+    if (WAS_FULLSCREEN) {
+        setTargetGeom(DEST_BOX, target);
+        if (winSnap.has_value())
+            WIN->beginSizeChangeTransition(std::move(*winSnap));
+    } else
+        setGeomWithTransition(target, DEST_BOX);
     WIN->backend().setTiledEdges(zone.tiledEdges);
 
     const CBox TILED_BOX = target->position();
@@ -413,7 +446,7 @@ void CDefaultFloatingAlgorithm::applyEdgeSnap(const SP<ITarget>& target, const S
         if (!fitsSizeHints(OTHER, COMP_CLIENT))
             continue;
 
-        setTargetGeom(COMP_CLIENT, OTHER);
+        setGeomWithTransition(OTHER, COMP_CLIENT);
         OW->backend().setTiledEdges(tiledEdgesForBox(*COMP_OUTER, AREA));
         OTHER->damageEntire();
         syncTiledRecord(OTHER, INITIAL_RES, AREA);
@@ -535,7 +568,12 @@ bool CDefaultFloatingAlgorithm::snapTarget(SP<ITarget> target, eFloatingSnap sna
             if (RECORD.preTileBox.w > 0 && RECORD.preTileBox.h > 0) {
                 const bool MATCHED        = boxMatchesWithin(POS, RECORD.tiledBox, EDGE_TILE_MATCH_TOLERANCE);
                 const CBox DEPARTED_OUTER = POS.copy().addExtents(reservedExtents(target));
-                setTargetGeom(fitBoxInWorkArea(RECORD.preTileBox, target), target);
+                const CBox RESTORE_BOX    = fitBoxInWorkArea(RECORD.preTileBox, target);
+                WIN->abortSizeChangeAnimation(false);
+                auto cap = WIN->captureSizeChangeSnapshot();
+                setTargetGeom(RESTORE_BOX, target);
+                if (cap.has_value())
+                    WIN->beginSizeChangeTransition(std::move(*cap));
                 if (MATCHED)
                     reclaimSubdividedColumn(target, DEPARTED_OUTER);
             }

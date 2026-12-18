@@ -297,7 +297,8 @@ CBox CWindowFadeout::renderBox() const {
 }
 
 float CWindowFadeout::alpha() const {
-    return m_alpha->value();
+    const float A = m_alpha->value();
+    return m_window.expired() ? A : A * A;
 }
 
 bool CWindowFadeout::done() const {
@@ -309,6 +310,9 @@ SFadeoutRenderEffects CWindowFadeout::effects() const {
     effects.dimAroundAlpha *= alpha();
 
     const auto MONITOR = m_monitor.lock();
+    if (MONITOR && !m_window.expired())
+        effects.clipBox = currentBox().translate(-MONITOR->m_position).scale(MONITOR->m_scale).round();
+
     if (m_blur && MONITOR) {
         effects.preBlur = SFadeoutPreBlur{
             .box           = currentBox().translate(-MONITOR->m_position).scale(MONITOR->m_scale).round(),

@@ -65,7 +65,7 @@ static std::optional<Vector2D> getSurfaceExpectedSize(PHLWINDOW pWindow, SP<CWLS
 }
 
 static bool isCompositorSizeAnimating(const PHLWINDOW& window) {
-    if (!window || !window->sizeChangeAnimationActive())
+    if (!window || !window->shouldStretchSurfaceForSizeChange())
         return false;
 
     if (Layout::mgr() && Layout::mgr()->dragController() && Layout::mgr()->dragController()->target() && Layout::mgr()->dragController()->target()->window() == window &&

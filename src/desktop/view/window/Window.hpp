@@ -323,10 +323,11 @@ namespace Desktop::View {
         bool                               canAnimateSizeChange() const;
         std::optional<SSizeChangeSnapshot> captureSizeChangeSnapshot();
         void                               beginSizeChangeTransition(SSizeChangeSnapshot capture);
-        void                               abortSizeChangeAnimation();
+        void                               abortSizeChangeAnimation(bool warpPending = true);
         bool                               isSizeChangePending() const;
         SP<Desktop::CWindowFadeout>        sizeChangeGhost() const;
         bool                               sizeChangeAnimationActive() const;
+        bool                               shouldStretchSurfaceForSizeChange() const;
 
         //
         PHLWINDOWREF m_self;
@@ -392,15 +393,19 @@ namespace Desktop::View {
         void                           minimizeWindow(const PHLWINDOW& self);
         void                           restoreMinimizedWindow(const PHLWINDOW& self);
         void                           onSizeChangeResizeSettled();
+        void                           onSizeChangeCommit();
+        bool                           sizeChangeSurfaceMatchesOld() const;
         void                           startSizeChangeCrossFade();
         void                           cancelSizeChangeTimer();
-        bool                           m_minimized               = false;
-        bool                           m_minimizeVisualTakenOver = false;
-        bool                           m_unmapping               = false;
-        bool                           m_sizeChangePending       = false;
+        bool                           m_minimized                   = false;
+        bool                           m_minimizeVisualTakenOver     = false;
+        bool                           m_unmapping                   = false;
+        bool                           m_sizeChangePending           = false;
+        bool                           m_capturingSizeChangeSnapshot = false;
         SP<Render::IFramebuffer>       m_minimizeSnapshot;
         WP<Desktop::CWindowFadeout>    m_minimizeGhost;
         CBox                           m_sizeChangeOldBox;
+        Vector2D                       m_sizeChangeOldSurfaceSize;
         WP<Desktop::CWindowFadeout>    m_sizeChangeGhost;
         SP<EventLoop::CEventLoopTimer> m_sizeChangeTimer;
 

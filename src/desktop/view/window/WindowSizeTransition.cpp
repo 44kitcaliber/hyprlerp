@@ -10,8 +10,12 @@
 #include "../../../layout/LayoutManager.hpp"
 #include "../../../eventLoop/EventLoopManager.hpp"
 #include "../../../eventLoop/EventLoopTimer.hpp"
+#include "../../../protocols/core/Compositor.hpp"
 #include "../../../render/Framebuffer.hpp"
 #include "../../../render/Renderer.hpp"
+#include "../../../render/scene/SceneSelection.hpp"
+
+#include <hyprutils/utils/ScopeGuard.hpp>
 
 using namespace Desktop;
 using namespace Desktop::View;
@@ -45,7 +49,9 @@ std::optional<CWindow::SSizeChangeSnapshot> CWindow::captureSizeChangeSnapshot()
     if (OLD_BOX.w < 1 || OLD_BOX.h < 1)
         return std::nullopt;
 
-    auto snapshot = Render::renderer()->makeSnapshotFB(m_self.lock());
+    m_capturingSizeChangeSnapshot = true;
+    const Hyprutils::Utils::CScopeGuard captureGuard([this] { m_capturingSizeChangeSnapshot = false; });
+    auto                                snapshot = Render::renderer()->makeSnapshotFB(m_self.lock(), Render::eSceneMode::MONITOR, false);
     if (!snapshot)
         return std::nullopt;
 
@@ -73,9 +79,10 @@ void CWindow::beginSizeChangeTransition(SSizeChangeSnapshot capture) {
     if (const auto EXISTING = m_sizeChangeGhost.lock())
         EXISTING->cancel();
 
-    m_sizeChangeOldBox  = capture.oldBox;
-    m_sizeChangeGhost   = ghost;
-    m_sizeChangePending = true;
+    m_sizeChangeOldBox         = capture.oldBox;
+    m_sizeChangeOldSurfaceSize = (m_wlSurface && m_wlSurface->resource()) ? m_wlSurface->resource()->m_current.size : Vector2D{};
+    m_sizeChangeGhost          = ghost;
+    m_sizeChangePending        = true;
     Desktop::fadingOutState()->add(ghost);
 
     if (m_backend->hasPendingResize()) {
@@ -99,7 +106,7 @@ void CWindow::beginSizeChangeTransition(SSizeChangeSnapshot capture) {
     startSizeChangeCrossFade();
 }
 
-void CWindow::abortSizeChangeAnimation() {
+void CWindow::abortSizeChangeAnimation(bool warpPending) {
     const bool WAS_PENDING = m_sizeChangePending;
     m_sizeChangePending    = false;
     cancelSizeChangeTimer();
@@ -108,7 +115,7 @@ void CWindow::abortSizeChangeAnimation() {
         GHOST->cancel();
     m_sizeChangeGhost.reset();
 
-    if (WAS_PENDING) {
+    if (WAS_PENDING && warpPending) {
         m_realPosition->warp();
         m_realSize->warp();
         Render::renderer()->damageWindow(m_self.lock());
@@ -128,8 +135,40 @@ bool CWindow::sizeChangeAnimationActive() const {
     return GHOST && !m_sizeChangePending && !GHOST->done();
 }
 
+bool CWindow::shouldStretchSurfaceForSizeChange() const {
+    return sizeChangeAnimationActive() || m_sizeChangePending || m_capturingSizeChangeSnapshot;
+}
+
+bool CWindow::sizeChangeSurfaceMatchesOld() const {
+    if (m_sizeChangeOldSurfaceSize.x < 1.0 || m_sizeChangeOldSurfaceSize.y < 1.0)
+        return false;
+
+    const auto SURF = m_wlSurface ? m_wlSurface->resource() : nullptr;
+    if (!SURF)
+        return false;
+
+    const Vector2D GOAL_SIZE = size(GEOMETRIC_GOAL);
+    if (std::abs(GOAL_SIZE.x - m_sizeChangeOldBox.w) <= 1.0 && std::abs(GOAL_SIZE.y - m_sizeChangeOldBox.h) <= 1.0)
+        return false;
+
+    return SURF->m_current.size == m_sizeChangeOldSurfaceSize;
+}
+
 void CWindow::onSizeChangeResizeSettled() {
     if (!m_sizeChangePending)
+        return;
+
+    if (sizeChangeSurfaceMatchesOld())
+        return;
+
+    startSizeChangeCrossFade();
+}
+
+void CWindow::onSizeChangeCommit() {
+    if (!m_sizeChangePending || m_backend->hasPendingResize())
+        return;
+
+    if (sizeChangeSurfaceMatchesOld())
         return;
 
     startSizeChangeCrossFade();

@@ -4156,7 +4156,7 @@ SP<IFramebuffer> IHyprRenderer::acquireSnapshotFB(PHLMONITOR pMonitor, const Vec
 }
 
 SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow) {
-    return makeSnapshotFB(pWindow, eSceneMode::MONITOR);
+    return makeSnapshotFB(pWindow, eSceneMode::MONITOR, true);
 }
 
 static bool windowNeedsSnapshotBlur(const PHLWINDOW& pWindow, const Render::SWindowRenderPresentation& presentation) {
@@ -4185,7 +4185,7 @@ static bool windowNeedsSnapshotBlur(const PHLWINDOW& pWindow, const Render::SWin
     return hasSubsurfaceBackdrop;
 }
 
-SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mode) {
+SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mode, bool withDecorations) {
     if (m_context.active())
         return nullptr;
 
@@ -4206,7 +4206,7 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mod
 
     const auto PRESENTATION = resolveWindowSnapshotPresentation(pWindow->presentation().renderPresentation(mode));
     const auto NOW          = Time::steadyNow();
-    const bool WANT_BLUR    = !WORKSPACE && windowNeedsSnapshotBlur(pWindow, PRESENTATION);
+    const bool WANT_BLUR    = withDecorations && !WORKSPACE && windowNeedsSnapshotBlur(pWindow, PRESENTATION);
 
     // Cap opaque animation snapshots on 4K+/HiDPI outputs to half-res (e.g. 1920x1080 on 4K).
     // Blurred snapshots stay at monitor resolution so blurUV and blurShapes align 1:1 with backdropFB.
@@ -4340,7 +4340,8 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mod
 
     LOG(Log::DEBUG, "renderer: cleared a snapshot of {:x}", rc<uintptr_t>(pWindow.get()));
 
-    renderWindow(m_context, pWindow, PMONITOR, PRESENTATION, NOW, !pWindow->backend().traits().suggestsNoBorder, RENDER_PASS_ALL);
+    renderWindow(m_context, pWindow, PMONITOR, PRESENTATION, NOW, withDecorations && !pWindow->backend().traits().suggestsNoBorder,
+                 withDecorations ? RENDER_PASS_ALL : RENDER_PASS_MAIN);
 
     if (DOWNSCALE_SNAP)
         currentPass(m_context).add(makeUnique<CRendererHintsPassElement>(CRendererHintsPassElement::SData{SRenderModifData{}}));
