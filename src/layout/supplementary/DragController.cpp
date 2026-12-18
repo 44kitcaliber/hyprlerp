@@ -32,6 +32,12 @@ static bool isResizeMode(eMouseBindMode mode) {
     return mode == MBIND_RESIZE || mode == MBIND_RESIZE_FORCE_RATIO || mode == MBIND_RESIZE_BLOCK_RATIO;
 }
 
+// Client-initiated xdg_toplevel.move (e.g. GPUI apps that start move on press) needs a small
+// motion threshold so stationary clicks don't unmaximize or flash a grab cursor.
+static int64_t effectiveDragThreshold(int64_t configured, bool exclusiveDeviceGrab, eMouseBindMode mode) {
+    return (exclusiveDeviceGrab && mode == MBIND_MOVE) ? std::max<int64_t>(configured, 4) : configured;
+}
+
 static std::string_view cursorForResizeEdge(eRectCorner edge) {
     if (edgeTop(edge) && edgeLeft(edge))
         return "nw-resize";
@@ -270,54 +276,55 @@ void CDragStateController::dragBegin(SP<ITarget> target, eMouseBindMode mode, st
 
     // Try to pick up dragged window now if drag_threshold is disabled
     // or at least update dragging related variables for the cursors
-    m_dragThresholdReached = *PDRAGTHRESHOLD <= 0;
+    m_dragThresholdReached = effectiveDragThreshold(*PDRAGTHRESHOLD, m_exclusiveDeviceGrab, m_dragMode) <= 0;
     if (updateDragWindow())
         return;
 
-    // get the grab corner
-    static auto RESIZECORNER = CConfigValue<Config::INTEGER>("general:resize_corner");
-    if (m_forcedGrabbedCorner && *m_forcedGrabbedCorner != CORNER_NONE) {
-        m_grabbedCorner = *m_forcedGrabbedCorner;
-        Pointer::Cursor::overrideController()->setOverride(std::string{cursorForResizeEdge(m_grabbedCorner)}, Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
-    } else if (*RESIZECORNER != 0 && *RESIZECORNER <= 4 && DRAGGINGTARGET->floating()) {
-        switch (*RESIZECORNER) {
-            case 1:
+    if (isResizeMode(m_dragMode)) {
+        // get the grab corner
+        static auto RESIZECORNER = CConfigValue<Config::INTEGER>("general:resize_corner");
+        if (m_forcedGrabbedCorner && *m_forcedGrabbedCorner != CORNER_NONE) {
+            m_grabbedCorner = *m_forcedGrabbedCorner;
+            Pointer::Cursor::overrideController()->setOverride(std::string{cursorForResizeEdge(m_grabbedCorner)}, Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+        } else if (*RESIZECORNER != 0 && *RESIZECORNER <= 4 && DRAGGINGTARGET->floating()) {
+            switch (*RESIZECORNER) {
+                case 1:
+                    m_grabbedCorner = CORNER_TOPLEFT;
+                    Pointer::Cursor::overrideController()->setOverride("nw-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+                    break;
+                case 2:
+                    m_grabbedCorner = CORNER_TOPRIGHT;
+                    Pointer::Cursor::overrideController()->setOverride("ne-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+                    break;
+                case 3:
+                    m_grabbedCorner = CORNER_BOTTOMRIGHT;
+                    Pointer::Cursor::overrideController()->setOverride("se-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+                    break;
+                case 4:
+                    m_grabbedCorner = CORNER_BOTTOMLEFT;
+                    Pointer::Cursor::overrideController()->setOverride("sw-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+                    break;
+            }
+        } else if (m_beginDragXY.x < m_beginDragPositionXY.x + m_beginDragSizeXY.x / 2.F) {
+            if (m_beginDragXY.y < m_beginDragPositionXY.y + m_beginDragSizeXY.y / 2.F) {
                 m_grabbedCorner = CORNER_TOPLEFT;
                 Pointer::Cursor::overrideController()->setOverride("nw-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
-                break;
-            case 2:
-                m_grabbedCorner = CORNER_TOPRIGHT;
-                Pointer::Cursor::overrideController()->setOverride("ne-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
-                break;
-            case 3:
-                m_grabbedCorner = CORNER_BOTTOMRIGHT;
-                Pointer::Cursor::overrideController()->setOverride("se-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
-                break;
-            case 4:
+            } else {
                 m_grabbedCorner = CORNER_BOTTOMLEFT;
                 Pointer::Cursor::overrideController()->setOverride("sw-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
-                break;
-        }
-    } else if (m_beginDragXY.x < m_beginDragPositionXY.x + m_beginDragSizeXY.x / 2.F) {
-        if (m_beginDragXY.y < m_beginDragPositionXY.y + m_beginDragSizeXY.y / 2.F) {
-            m_grabbedCorner = CORNER_TOPLEFT;
-            Pointer::Cursor::overrideController()->setOverride("nw-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+            }
         } else {
-            m_grabbedCorner = CORNER_BOTTOMLEFT;
-            Pointer::Cursor::overrideController()->setOverride("sw-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+            if (m_beginDragXY.y < m_beginDragPositionXY.y + m_beginDragSizeXY.y / 2.F) {
+                m_grabbedCorner = CORNER_TOPRIGHT;
+                Pointer::Cursor::overrideController()->setOverride("ne-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+            } else {
+                m_grabbedCorner = CORNER_BOTTOMRIGHT;
+                Pointer::Cursor::overrideController()->setOverride("se-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+            }
         }
-    } else {
-        if (m_beginDragXY.y < m_beginDragPositionXY.y + m_beginDragSizeXY.y / 2.F) {
-            m_grabbedCorner = CORNER_TOPRIGHT;
-            Pointer::Cursor::overrideController()->setOverride("ne-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
-        } else {
-            m_grabbedCorner = CORNER_BOTTOMRIGHT;
-            Pointer::Cursor::overrideController()->setOverride("se-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
-        }
-    }
-
-    if (!isResizeMode(m_dragMode))
+    } else if (m_dragThresholdReached) {
         Pointer::Cursor::overrideController()->setOverride("grabbing", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+    }
 
     if (m_exclusiveDeviceGrab)
         Seat::mgr()->setPointerFocus(nullptr, {});
@@ -380,7 +387,12 @@ bool CDragStateController::dragEnd() {
     if (m_target.lock() != draggingTarget)
         return true;
 
-    Hyprutils::Utils::CScopeGuard notifyEnded([this] { m_events.ended.emit(); });
+    const bool                    HAD_EXCLUSIVE_GRAB = m_exclusiveDeviceGrab;
+    Hyprutils::Utils::CScopeGuard notifyEnded([this, HAD_EXCLUSIVE_GRAB] {
+        m_events.ended.emit();
+        if (HAD_EXCLUSIVE_GRAB && !m_exclusiveDeviceGrab && Input::mgr() && Input::mgr()->anyHidHasCap(HID_INPUT_CAPABILITY_POINTER))
+            Input::mgr()->simulateMouseMovement();
+    });
 
     m_mouseMoveEventCount = 1;
 
@@ -407,7 +419,7 @@ bool CDragStateController::dragEnd() {
     }
     m_splitResizeActive = false;
 
-    if (m_dragMode == MBIND_MOVE && draggingTarget->window()) {
+    if (m_dragThresholdReached && m_dragMode == MBIND_MOVE && draggingTarget->window()) {
         draggingTarget->damageEntire();
 
         const auto DRAGGING_WINDOW = draggingTarget->window();
@@ -452,13 +464,13 @@ bool CDragStateController::dragEnd() {
     draggingTarget->damageEntire();
 
     const bool KEEP_RESTORE_BOX =
-        draggingTarget->floating() && draggingTarget->window() && Fullscreen::controller()->isFullscreen(draggingTarget->window(), Fullscreen::FSMODE_MAXIMIZED);
+        !m_dragThresholdReached || (draggingTarget->floating() && draggingTarget->window() && Fullscreen::controller()->isFullscreen(draggingTarget->window(), Fullscreen::FSMODE_MAXIMIZED));
     if (!KEEP_RESTORE_BOX)
         Layout::mgr()->setTargetGeom(draggingTarget->position(), draggingTarget);
 
     Desktop::focusState()->fullWindowFocus(draggingTarget->window(), Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
 
-    if (draggingTarget->floating())
+    if (m_dragThresholdReached && draggingTarget->floating())
         emitWindowGeom(draggingTarget);
 
     m_wasDraggingWindow = false;
@@ -492,12 +504,15 @@ void CDragStateController::mouseMoveInternal(const Vector2D& mousePos, bool bypa
     }
 
     // Yoink dragged window here instead if using drag_threshold and it has been reached
-    if (*PDRAGTHRESHOLD > 0 && !m_dragThresholdReached) {
-        if ((m_beginDragUntransformedXY.distanceSq(Pointer::mgr()->untransformedPosition()) <= std::pow(*PDRAGTHRESHOLD, 2) && m_beginDragXY == m_lastDragXY))
+    const int64_t EFFECTIVE_THRESHOLD = effectiveDragThreshold(*PDRAGTHRESHOLD, m_exclusiveDeviceGrab, m_dragMode);
+    if (EFFECTIVE_THRESHOLD > 0 && !m_dragThresholdReached) {
+        if ((m_beginDragUntransformedXY.distanceSq(Pointer::mgr()->untransformedPosition()) <= std::pow(EFFECTIVE_THRESHOLD, 2) && m_beginDragXY == m_lastDragXY))
             return;
         m_dragThresholdReached = true;
         if (updateDragWindow())
             return;
+        if (!isResizeMode(m_dragMode))
+            Pointer::Cursor::overrideController()->setOverride("grabbing", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
         m_events.motion.emit();
     }
 
