@@ -170,6 +170,7 @@ void CInputManager::onMouseMoved(IPointer::SMotionEvent e) {
     if (PROTO::inputCapture->isCaptured())
         return;
 
+    const auto prevCursorFloored = m_lastCursorPosFloored;
     mouseMoveUnified(e.timeMs, false, e.mouse);
 
     m_lastCursorMovement.reset();
@@ -180,7 +181,8 @@ void CInputManager::onMouseMoved(IPointer::SMotionEvent e) {
     if (e.mouse)
         m_lastMousePos = Pointer::mgr()->untransformedPosition();
 
-    Seat::mgr()->sendPointerFrame();
+    if (m_lastCursorPosFloored != prevCursorFloored)
+        Seat::mgr()->sendPointerFrame();
 }
 
 void CInputManager::onMouseWarp(IPointer::SMotionAbsoluteEvent e) {
@@ -189,6 +191,7 @@ void CInputManager::onMouseWarp(IPointer::SMotionAbsoluteEvent e) {
 
     Pointer::mgr()->warpAbsolute(e.absolute, e.device, e.output);
 
+    const auto prevCursorFloored = m_lastCursorPosFloored;
     mouseMoveUnified(e.timeMs, false, e.mouse);
 
     m_lastCursorMovement.reset();
@@ -199,7 +202,8 @@ void CInputManager::onMouseWarp(IPointer::SMotionAbsoluteEvent e) {
     if (e.mouse)
         m_lastMousePos = Pointer::mgr()->untransformedPosition();
 
-    Seat::mgr()->sendPointerFrame();
+    if (m_lastCursorPosFloored != prevCursorFloored)
+        Seat::mgr()->sendPointerFrame();
 }
 
 void CInputManager::simulateMouseMovement() {

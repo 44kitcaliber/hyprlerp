@@ -3,6 +3,7 @@
 #include "../config/ConfigValue.hpp"
 #include "../ipc/s2/S2.hpp"
 #include "../protocols/SessionLock.hpp"
+#include "../protocols/core/DataDevice.hpp"
 #include "../desktop/state/FocusState.hpp"
 #include "../seat/SeatManager.hpp"
 #include "../input/InputManager.hpp"
@@ -153,6 +154,8 @@ void CSessionLockManager::clearActiveInputForLock() {
         Input::mgr()->cancelActiveGestures(0, true);
         Input::mgr()->unconstrainMouse();
     }
+    if (PROTO::data)
+        PROTO::data->abortDndIfPresent();
     if (g_pMissionControl)
         g_pMissionControl->close(false);
     if (g_pShowDesktop)

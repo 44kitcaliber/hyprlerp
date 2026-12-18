@@ -68,6 +68,7 @@ namespace Pointer {
         void lockSoftwareAll();
         void unlockSoftwareAll();
         bool softwareLockedFor(PHLMONITOR pMonitor);
+        bool needsSoftwareCursorOn(PHLMONITOR pMonitor);
         bool hasVisibleHWCursor(PHLMONITOR pMonitor);
 
         void renderSoftwareCursorsFor(Render::CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& now, CRegion& damage /* logical */,

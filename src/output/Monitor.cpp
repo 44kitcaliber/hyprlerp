@@ -2015,7 +2015,7 @@ uint16_t CMonitor::isDSBlocked(bool full) {
             return reasons;
     }
 
-    if (Pointer::mgr()->softwareLockedFor(m_self.lock())) {
+    if (Pointer::mgr()->needsSoftwareCursorOn(m_self.lock())) {
         reasons |= DS_BLOCK_SW;
         if (!full)
             return reasons;

@@ -13,6 +13,7 @@
 #include "../animation/AnimationManager.hpp"
 #include "../ipc/s2/S2.hpp"
 #include "../fullscreen/FullscreenController.hpp"
+#include "../input/InputManager.hpp"
 #include "../output/Monitor.hpp"
 #include "../state/MonitorState.hpp"
 #include "../state/workspace/PlacementController.hpp"
@@ -68,7 +69,12 @@ bool Workspace::CHLWorkspace::visible() const {
 }
 
 void Workspace::CHLWorkspace::setVisible(bool visible) {
+    if (m_visible == visible)
+        return;
+
     m_visible = visible;
+    if (Input::mgr())
+        Input::mgr()->recheckIdleInhibitorStatus();
 }
 
 void Workspace::CHLWorkspace::init(PHLWORKSPACE self) {

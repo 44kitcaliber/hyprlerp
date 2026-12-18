@@ -154,6 +154,11 @@ bool CPointerManager::softwareLockedFor(PHLMONITOR mon) {
     return state->softwareLocks > 0 || (state->hardwareFailed && isCursorOn(state) && Render::renderer()->shouldRenderCursor());
 }
 
+bool CPointerManager::needsSoftwareCursorOn(PHLMONITOR mon) {
+    auto const state = stateFor(mon);
+    return (state->softwareLocks > 0 || state->hardwareFailed) && isCursorOn(state) && Render::renderer()->shouldRenderCursor();
+}
+
 bool CPointerManager::hasVisibleHWCursor(PHLMONITOR pMonitor) {
     auto const state = stateFor(pMonitor);
     return state->softwareLocks == 0 && !state->hardwareFailed && hasCursor() && Render::renderer()->shouldRenderCursor();

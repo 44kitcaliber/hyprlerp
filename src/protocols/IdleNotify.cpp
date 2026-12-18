@@ -36,9 +36,10 @@ bool CExtIdleNotification::good() {
 }
 
 void CExtIdleNotification::update(uint32_t elapsedMs) {
-    m_timer->updateTimeout(std::nullopt);
+    m_lastActivityArm = {};
 
     if (elapsedMs == 0 && PROTO::idle->isInhibited && m_obeyInhibitors) {
+        m_timer->updateTimeout(std::nullopt);
         reset();
         return;
     }
@@ -46,12 +47,31 @@ void CExtIdleNotification::update(uint32_t elapsedMs) {
     if (m_timeoutMs > elapsedMs) {
         reset();
         m_timer->updateTimeout(std::chrono::milliseconds(m_timeoutMs - elapsedMs));
-    } else
+    } else {
+        m_timer->updateTimeout(std::nullopt);
         onTimerFired();
+    }
 }
 
 void CExtIdleNotification::update() {
     update(0);
+}
+
+void CExtIdleNotification::onActivity(std::chrono::steady_clock::time_point now) {
+    if (PROTO::idle->isInhibited && m_obeyInhibitors) {
+        if (m_idled)
+            update(0);
+        return;
+    }
+
+    // Coalesce high-frequency pointer/key activity re-arms for >=1s idle timers so
+    // high-polling mice do not trigger thousands of timerfd_settime syscalls per second.
+    constexpr auto ACTIVITY_COALESCE = std::chrono::milliseconds(250);
+    if (!m_idled && m_timeoutMs >= 1000 && m_lastActivityArm != std::chrono::steady_clock::time_point{} && (now - m_lastActivityArm) < ACTIVITY_COALESCE)
+        return;
+
+    update(0);
+    m_lastActivityArm = now;
 }
 
 void CExtIdleNotification::onTimerFired() {
@@ -110,8 +130,12 @@ void CIdleNotifyProtocol::onGetNotification(CExtIdleNotifierV1* pMgr, uint32_t i
 }
 
 void CIdleNotifyProtocol::onActivity() {
+    if (m_notifications.empty())
+        return;
+
+    const auto now = std::chrono::steady_clock::now();
     for (auto const& n : m_notifications) {
-        n->update();
+        n->onActivity(now);
     }
 }
 

@@ -37,7 +37,25 @@ void CInputManager::newIdleInhibitor(std::any inhibitor) {
     recheckIdleInhibitorStatus();
 }
 
+static bool isViewVisibleForIdleInhibit(const SP<Desktop::View::IView>& view) {
+    if (!view || !view->mapped() || !view->acceptsInput())
+        return false;
+
+    const auto alphaModifier = dynamicPointerCast<Desktop::View::IAlphaModifiable>(view);
+    if (alphaModifier && !alphaModifier->alphaNonZero())
+        return false;
+
+    if (const auto window = Desktop::View::CWindow::fromView(view)) {
+        if (window->isHidden() || !window->m_workspace || !window->m_workspace->visible())
+            return false;
+    }
+
+    return true;
+}
+
 void CInputManager::recheckIdleInhibitorStatus() {
+    if (!PROTO::idle)
+        return;
 
     for (auto const& ii : m_idleInhibitors) {
         if (ii->nonDesktop) {
@@ -50,9 +68,7 @@ void CInputManager::recheckIdleInhibitorStatus() {
         if (!WLSurface || !WLSurface->view())
             continue;
 
-        const auto VIEW          = WLSurface->view();
-        const auto ALPHAMODIFIER = dynamicPointerCast<Desktop::View::IAlphaModifiable>(VIEW);
-        if (VIEW->mapped() && VIEW->acceptsInput() && (!ALPHAMODIFIER || ALPHAMODIFIER->alphaNonZero())) {
+        if (isViewVisibleForIdleInhibit(WLSurface->view())) {
             PROTO::idle->setInhibit(true);
             return;
         }
@@ -98,9 +114,7 @@ bool CInputManager::isWindowInhibiting(const PHLWINDOW& w, bool onlyHl) {
                 if (!WLSurface || !WLSurface->view())
                     return;
 
-                const auto VIEW          = WLSurface->view();
-                const auto ALPHAMODIFIER = dynamicPointerCast<Desktop::View::IAlphaModifiable>(VIEW);
-                if (VIEW->mapped() && VIEW->acceptsInput() && (!ALPHAMODIFIER || ALPHAMODIFIER->alphaNonZero()))
+                if (isViewVisibleForIdleInhibit(WLSurface->view()))
                     *sc<bool*>(data) = true;
             },
             &isInhibiting);
