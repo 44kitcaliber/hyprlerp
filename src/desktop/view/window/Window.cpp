@@ -27,6 +27,7 @@
 #include "../LayerSurface.hpp"
 #include "../Popup.hpp"
 #include "../Subsurface.hpp"
+#include "../../DockOcclusion.hpp"
 #include "../../state/FocusState.hpp"
 #include "../../state/FloatState.hpp"
 #include "../../state/FadingOutState.hpp"
@@ -647,6 +648,9 @@ void CWindow::setHidden(bool hidden) {
         Desktop::focusState()->resetWindowFocus();
 
     setSuspended(isHidden());
+
+    if (auto* occ = Desktop::dockOcclusionIfActive())
+        occ->recomputeForWindow(m_self.lock());
 }
 
 bool CWindow::isHidden() const {

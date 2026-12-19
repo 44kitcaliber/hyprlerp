@@ -1,6 +1,7 @@
 #include "ShowDesktop.hpp"
 
 #include "../Compositor.hpp"
+#include "../desktop/DockOcclusion.hpp"
 #include "../desktop/state/FocusState.hpp"
 #include "../desktop/state/WindowState.hpp"
 #include "../desktop/view/window/Window.hpp"
@@ -239,7 +240,15 @@ void CShowDesktopController::clearListeners() {
     m_listeners.activeWorkspace.reset();
 }
 
+bool CShowDesktopController::isPushed(const PHLWINDOW& window) const {
+    if (!m_active || !window)
+        return false;
+    return std::ranges::any_of(m_entries, [&](const SEntry& e) { return e.window.lock() == window; });
+}
+
 void CShowDesktopController::postState(bool active) {
     if (IPC::Socket2::sock())
         IPC::Socket2::sock()->postEvent({"showdesktop", active ? "1" : "0"});
+    if (auto* occ = Desktop::dockOcclusionIfActive())
+        occ->recomputeAll();
 }

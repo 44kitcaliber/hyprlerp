@@ -63,6 +63,7 @@ using namespace Hyprutils::String;
 #include "../../desktop/view/Group.hpp"
 #include "../../desktop/rule/Engine.hpp"
 #include "../../desktop/history/WindowHistoryTracker.hpp"
+#include "../../desktop/DockOcclusion.hpp"
 #include "../../desktop/state/FocusState.hpp"
 #include "../../state/MonitorState.hpp"
 #include "../../state/workspace/PlacementController.hpp"
@@ -2137,6 +2138,29 @@ static std::string lerpLiquidStatsRequest(eHyprCtlOutputFormat format, std::stri
     return std::format("mask_builds={}\nkawase_hits={}\nkawase_misses={}\nblur_mask=1\nblur_v1=1\n", builds, kawase.hits, kawase.misses);
 }
 
+static std::string lerpDockRectRequest(eHyprCtlOutputFormat, std::string args) {
+    std::istringstream iss(args);
+    std::string        cmd, monName, first;
+    if (!(iss >> cmd >> monName >> first) || monName.empty())
+        return "invalid";
+
+    if (first == "clear") {
+        if (auto* occ = Desktop::dockOcclusionIfActive())
+            occ->clearRect(monName);
+        return "ok";
+    }
+
+    double x = 0.0, w = 0.0, h = 0.0;
+    try {
+        x = std::stod(first);
+    } catch (...) { return "invalid"; }
+    if (!(iss >> w >> h) || h <= 0.0)
+        return "invalid";
+
+    const bool busy = Desktop::dockOcclusion()->setRect(monName, x, w, h);
+    return busy ? "ok:1" : "ok:0";
+}
+
 template <typename F>
 static SCommand legacyCommand(std::string name, eCommandMatch match, F handler) {
     return SCommand{
@@ -2174,6 +2198,7 @@ void IPC::Socket1::registerBuiltinCommands(CSocket1& socket) {
     socket.registerCommand(legacyCommand("status", COMMAND_MATCH_EXACT, statusRequest));
     socket.registerCommand(legacyCommand("deprecated-config", COMMAND_MATCH_EXACT, deprecatedConfigRequest));
     socket.registerCommand(legacyCommand("lerp-liquid-stats", COMMAND_MATCH_EXACT, lerpLiquidStatsRequest));
+    socket.registerCommand(legacyCommand("lerpdockrect", COMMAND_MATCH_PREFIX, lerpDockRectRequest));
 
     socket.registerCommand(legacyCommand("reloadshaders", COMMAND_MATCH_PREFIX, reloadShaders));
     socket.registerCommand(legacyCommand("monitors", COMMAND_MATCH_PREFIX, monitorsRequest));

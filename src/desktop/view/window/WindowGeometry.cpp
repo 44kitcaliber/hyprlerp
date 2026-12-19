@@ -1,3 +1,4 @@
+#include "../../DockOcclusion.hpp"
 #include "Window.hpp"
 #include "WindowPresentation.hpp"
 #include "../../../config/ConfigValue.hpp"
@@ -70,6 +71,8 @@ void CWindow::setBox(const CBox& box) {
     setOpeningAnimToMove(m_realPosition, box.pos());
     setOpeningAnimToMove(m_realSize, box.size());
     CGeometricMovableAnimated::setBox(box);
+    if (auto* occ = Desktop::dockOcclusionIfActive())
+        occ->recomputeForWindow(m_self.lock());
 }
 
 void CWindow::finishAnimation() {
@@ -118,6 +121,8 @@ void CWindow::applyPendingGeometry() {
     setOpeningAnimToMove(m_realPosition, PENDING->box.pos());
     setOpeningAnimToMove(m_realSize, PENDING->box.size());
     CGeometricMovableAnimated::setBox(PENDING->box);
+    if (auto* occ = Desktop::dockOcclusionIfActive())
+        occ->recomputeForWindow(SELF);
 
     static auto PANIMATIONS   = CConfigValue<Config::INTEGER>("animations:enabled");
     const bool  WARP_POSITION = PENDING->warp || m_ruleApplicator->noAnim().valueOr(!*PANIMATIONS || !m_realPosition->enabled());

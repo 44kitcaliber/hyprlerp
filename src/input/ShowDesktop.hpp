@@ -11,6 +11,7 @@ class CShowDesktopController {
     bool isActive() const {
         return m_active;
     }
+    bool isPushed(const PHLWINDOW& window) const;
 
     bool begin();
     void setProgress(float progress);
