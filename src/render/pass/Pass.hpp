@@ -7,6 +7,7 @@ class CGradientValueData;
 
 namespace Render {
     class ITexture;
+    struct SRenderModifData;
 
     class CRenderPass {
       public:
@@ -28,16 +29,25 @@ namespace Render {
 
         struct SPassElementData {
             CRegion          elementDamage;
+            CRegion          opaquePhys;
             UP<IPassElement> element;
-            bool             discard  = false;
-            bool             occluded = false;
+            bool             discard         = false;
+            bool             occluded        = false;
+            bool             opaquePhysReady = false;
         };
 
-        std::vector<SPassElementData> m_passElements;
+        std::vector<SPassElementData>  m_passElements;
+        std::vector<CRegion>           m_elBlurRegions;
+        std::vector<uint64_t>          m_backdropHashes;
+        std::vector<bool>              m_cachedBlurEl;
+        std::vector<SRenderModifData*> m_elemModif;
 
-        void                          simplify(CRenderContext& ctx, bool willBlur);
-        void                          planBackdropScopes(CRenderContext& ctx);
-        void                          renderDebugData(CRenderContext& ctx);
+        const CRegion&                 getOpaquePhys(SPassElementData& el, CRenderContext& ctx, double scale);
+        void expandUncachedBlurHalo(size_t idx, IPassElement* el, CRenderContext& ctx, const std::vector<bool>& cachedBlurEl, const CBox& monBounds, const CRegion& initialDamage,
+                                    CRegion& activeDamage, SRenderModifData* modif = nullptr);
+        void simplify(CRenderContext& ctx, bool willBlur, const std::vector<bool>& cachedBlurEl, bool trackModifs = false);
+        void planBackdropScopes(CRenderContext& ctx);
+        void renderDebugData(CRenderContext& ctx);
 
         struct {
             bool         present = false;

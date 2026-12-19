@@ -226,6 +226,7 @@ namespace Render {
         virtual SP<ITexture> renderText(Hyprgraphics::CTextResource::STextResourceData&& data);
         SP<ITexture>         loadAsset(const std::string& filename);
         virtual bool         shouldUseNewBlurOptimizations(CRenderContext& ctx, PHLLS pLayer, PHLWINDOW pWindow);
+        bool                 floatingWindowHasBackdropOnly(const PHLMONITOR& pMonitor, const PHLWINDOW& pWindow);
         virtual bool         explicitSyncSupported()                                                                                                                            = 0;
         virtual bool         fp16Supported()                                                                                                                                    = 0;
         virtual std::vector<SDRMFormat> getDRMFormats()                                                                                                                         = 0;
@@ -262,6 +263,9 @@ namespace Render {
         virtual void             expandBlurDamage(CRegion& damage, float multiplier = 1.F) const = 0;
         virtual void             expandBlurDamage(const CRenderContext& ctx, CRegion& damage, float multiplier = 1.F) const {
             expandBlurDamage(damage, multiplier);
+        }
+        virtual void expandBlurDamage(const CRenderContext& ctx, std::optional<eBlurType> /*variant*/, CRegion& damage, float multiplier = 1.F) const {
+            expandBlurDamage(ctx, damage, multiplier);
         }
         virtual bool hasCachedBlurBackdrop(const CRenderContext& /*ctx*/, std::optional<eBlurType> /*variant*/, uint64_t /*backdropHash*/, float /*strength*/,
                                            const CRegion& /*region*/) const {

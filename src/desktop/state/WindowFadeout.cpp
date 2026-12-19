@@ -213,8 +213,8 @@ void CWindowFadeout::cancel() {
         return;
 
     m_cancelled = true;
+    damageFadeoutBox();
     m_window.reset();
-    damageFadeoutMonitor(m_monitor);
 
     if (m_alpha) {
         m_alpha->resetAllCallbacks();
@@ -253,7 +253,7 @@ void CWindowFadeout::startAnimation() {
         m_realSize->warp();
     if (m_noAnim || !*PANIMATIONS || !m_alpha->enabled())
         m_alpha->warp();
-    damageFadeoutMonitor(m_monitor);
+    damageFadeoutBox();
 }
 
 void CWindowFadeout::discard() {
@@ -261,7 +261,7 @@ void CWindowFadeout::discard() {
     m_alpha->setValueAndWarp(0.F);
     m_realPosition->warp();
     m_realSize->warp();
-    damageFadeoutMonitor(m_monitor);
+    damageFadeoutBox();
 }
 
 PHLMONITORREF CWindowFadeout::monitor() const {

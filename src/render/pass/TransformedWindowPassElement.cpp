@@ -1,4 +1,5 @@
 #include "TransformedWindowPassElement.hpp"
+#include "../Context.hpp"
 
 CTransformedWindowPassElement::CTransformedWindowPassElement(CTransformedWindowPassElement::SData&& data) : m_data(std::move(data)) {
     ;
@@ -24,5 +25,5 @@ CRegion CTransformedWindowPassElement::opaqueRegion(Render::CRenderContext& ctx)
 }
 
 bool CTransformedWindowPassElement::disableSimplification(Render::CRenderContext& ctx) {
-    return true;
+    return ctx.m_data.renderModif.enabled && !ctx.m_data.renderModif.modifs.empty();
 }

@@ -51,6 +51,7 @@ namespace Render::GL {
         void             refreshBlurProvider() override;
         void             expandBlurDamage(CRegion& damage, float multiplier = 1.F) const override;
         void             expandBlurDamage(const CRenderContext& ctx, CRegion& damage, float multiplier = 1.F) const override;
+        void             expandBlurDamage(const CRenderContext& ctx, std::optional<eBlurType> variant, CRegion& damage, float multiplier = 1.F) const override;
         bool hasCachedBlurBackdrop(const CRenderContext& ctx, std::optional<eBlurType> variant, uint64_t backdropHash, float strength, const CRegion& region) const override;
         bool blurProviderIsAnimated(CRenderContext& ctx) const override;
         bool blurProviderRequiresLiveBlur() const override;

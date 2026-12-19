@@ -10,6 +10,7 @@
 #include <render/pass/BackdropScopePassElement.hpp>
 #include <render/pass/Pass.hpp>
 #include <render/pass/RectPassElement.hpp>
+#include <render/pass/TexPassElement.hpp>
 
 #include "../helpers/TestMocks.hpp"
 
@@ -379,6 +380,92 @@ namespace {
         EXPECT_EQ(recPartial->backdropHash, recFull->backdropHash);
         EXPECT_FALSE(recPartial->damage.copy().intersect(CBox{150, 880, 40, 40}).empty());
         EXPECT_TRUE(recPartial->damage.copy().intersect(CBox{700, 850, 200, 100}).empty());
+    }
+
+    TEST_F(CPassOcclusionTest, BackdropScopeExcludesOwnDecorationsFromBackdropHash) {
+        Render::CRenderContext ctx;
+        initContext(ctx);
+
+        auto recA = makeShared<SPassRecord>();
+        {
+            Render::CRenderPass pass;
+            auto                scope = makeShared<SBackdropScope>();
+            pass.add(makeUnique<CRectPassElement>(CRectPassElement::SRectData{.box = CBox{0, 0, 1000, 1000}, .color = Colors::BLUE}));
+            pass.add(makeUnique<CBackdropScopePassElement>(CBackdropScopePassElement::eAction::BEGIN, scope));
+            // Window's own decoration inside its backdrop scope at position A
+            pass.add(makeUnique<CRectPassElement>(CRectPassElement::SRectData{.box = CBox{100, 100, 400, 300}, .color = Colors::RED}));
+            pass.add(makeUnique<CRecordingPassElement>(CBox{120, 120, 360, 260}, CRegion{}, true, recA));
+            pass.add(makeUnique<CBackdropScopePassElement>(CBackdropScopePassElement::eAction::END, scope));
+            pass.render(ctx, CRegion{CBox{0, 0, 1000, 1000}});
+        }
+
+        auto recB = makeShared<SPassRecord>();
+        {
+            Render::CRenderPass pass;
+            auto                scope = makeShared<SBackdropScope>();
+            pass.add(makeUnique<CRectPassElement>(CRectPassElement::SRectData{.box = CBox{0, 0, 1000, 1000}, .color = Colors::BLUE}));
+            pass.add(makeUnique<CBackdropScopePassElement>(CBackdropScopePassElement::eAction::BEGIN, scope));
+            // Same backdrop, but own decoration inside scope moved/resized
+            pass.add(makeUnique<CRectPassElement>(CRectPassElement::SRectData{.box = CBox{140, 130, 420, 310}, .color = Colors::GREEN}));
+            pass.add(makeUnique<CRecordingPassElement>(CBox{160, 150, 380, 270}, CRegion{}, true, recB));
+            pass.add(makeUnique<CBackdropScopePassElement>(CBackdropScopePassElement::eAction::END, scope));
+            pass.render(ctx, CRegion{CBox{0, 0, 1000, 1000}});
+        }
+
+        ASSERT_TRUE(recA->drawn);
+        ASSERT_TRUE(recB->drawn);
+        ASSERT_NE(recA->backdropHash, 0ULL);
+        EXPECT_EQ(recA->backdropHash, recB->backdropHash);
+    }
+
+    TEST_F(CPassOcclusionTest, ClippedTexAndRectBoundingBoxesRespectClipBounds) {
+        Render::CRenderContext ctx;
+        initContext(ctx);
+        m_monitor->m_scale = 1.25F;
+
+        CTexPassElement clippedByRegion{CTexPassElement::SRenderData{
+            .box        = {-400, -200, 3840, 1800},
+            .clipRegion = CRegion{CBox{0, 40, 1920, 960}},
+        }};
+        const auto      bbRegion = clippedByRegion.boundingBox(ctx);
+        ASSERT_TRUE(bbRegion.has_value());
+        EXPECT_EQ(*bbRegion, (CBox{0, 32, 1536, 768}));
+
+        CTexPassElement clippedByBox{CTexPassElement::SRenderData{
+            .box     = {0, 0, 1920, 1080},
+            .clipBox = {125, 250, 500, 250},
+        }};
+        const auto      bbBox = clippedByBox.boundingBox(ctx);
+        ASSERT_TRUE(bbBox.has_value());
+        EXPECT_EQ(*bbBox, (CBox{100, 200, 400, 200}));
+
+        CRectPassElement rectClipped{CRectPassElement::SRectData{
+            .box     = {0, 0, 1920, 1080},
+            .clipBox = {250, 125, 250, 500},
+        }};
+        const auto       bbRect = rectClipped.boundingBox(ctx);
+        ASSERT_TRUE(bbRect.has_value());
+        EXPECT_EQ(*bbRect, (CBox{200, 100, 200, 400}));
+    }
+
+    TEST_F(CPassOcclusionTest, TopRoundedTitleBarRectReportsOpaqueInterior) {
+        Render::CRenderContext ctx;
+        initContext(ctx);
+        m_monitor->m_scale = 1.25F;
+
+        CRectPassElement titleBar{CRectPassElement::SRectData{
+            .box     = {0, 0, 1250, 100},
+            .color   = CHyprColor{0.15F, 0.15F, 0.18F, 1.F},
+            .round   = Math::SCornerRadii{25.F, 25.F, 0.F, 0.F},
+            .clipBox = {0, 0, 1250, 35},
+        }};
+        auto             opaque = titleBar.opaqueRegion(ctx);
+        EXPECT_FALSE(opaque.empty());
+        // Center of titlebar (x=20..980, y=0..28) must be opaque
+        EXPECT_TRUE((CRegion{CBox{25, 2, 950, 24}}.subtract(opaque).empty()));
+        // Top-left and top-right rounded corners must NOT be marked opaque
+        EXPECT_TRUE((opaque.copy().intersect(CBox{0, 0, 18, 18}).empty()));
+        EXPECT_TRUE((opaque.copy().intersect(CBox{982, 0, 18, 18}).empty()));
     }
 
 }

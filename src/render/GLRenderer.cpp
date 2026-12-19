@@ -15,6 +15,7 @@
 #include "../desktop/view/window/WindowPresentation.hpp"
 #include "../event/EventBus.hpp"
 #include "../output/Monitor.hpp"
+#include "../output/MonitorFrameScheduler.hpp"
 #include "pass/TexPassElement.hpp"
 #include "pass/SurfacePassElement.hpp"
 #include "../debug/log/Logger.hpp"
@@ -183,15 +184,25 @@ void CHyprGLRenderer::submitBufferUses(std::vector<SSurfaceBufferUse> uses, PHLM
     Render::GL::gl()->checkResetStatus();
 
     if LIKELY (eglSync && eglSync->isValid()) {
-        auto       completionFD      = eglSync->fd().duplicate();
-        const bool asyncReleaseReady = completionFD.isValid() && attachSurfaceBufferReleaseFences(uses, eglSync->fd());
+        const bool                     asyncReleaseReady = attachSurfaceBufferReleaseFences(uses, eglSync->fd());
+        const bool                     notifyScheduler   = inFenceMonitor && inFenceMonitor->m_frameScheduler && inFenceMonitor->m_frameScheduler->usesFenceTiming();
+        const bool                     needsAsyncRelease = !uses.empty() || static_cast<bool>(renderingDoneCallback) || notifyScheduler;
+        Hyprutils::OS::CFileDescriptor completionFD;
+        if (asyncReleaseReady && needsAsyncRelease)
+            completionFD = eglSync->fd().duplicate();
         if (inFenceMonitor) {
             inFenceMonitor->m_inFence = eglSync->takeFd();
 #ifdef SYNC_IOC_SET_DEADLINE
             if (inFenceMonitor->m_inFence.isValid() && inFenceMonitor->m_refreshRate > 0.F) {
-                const auto        now        = Time::steadyNow();
-                const auto        target     = inFenceMonitor->predictNextPresentTime(now);
-                const auto        deadline   = std::max(now, target - std::chrono::nanoseconds(1'000'000));
+                const auto now    = Time::steadyNow();
+                auto       target = (inFenceMonitor->m_frameScheduler && inFenceMonitor->m_frameScheduler->targetVBlank().has_value()) ?
+                    *inFenceMonitor->m_frameScheduler->targetVBlank() :
+                    inFenceMonitor->predictNextPresentTime(now);
+                if (inFenceMonitor->m_frameScheduler && inFenceMonitor->m_frameScheduler->isStagingThirdFrame())
+                    target += inFenceMonitor->refreshInterval();
+                const auto        interval   = inFenceMonitor->refreshInterval();
+                const auto        lead       = std::clamp(interval / 4, std::chrono::nanoseconds(1'500'000), std::chrono::nanoseconds(3'500'000));
+                const auto        deadline   = std::max(now, target - lead);
                 const int64_t     deadlineNs = std::max<int64_t>(0, std::chrono::duration_cast<std::chrono::nanoseconds>(deadline.time_since_epoch()).count());
                 sync_set_deadline args{.deadline_ns = sc<uint64_t>(deadlineNs), .pad = 0};
                 ioctl(inFenceMonitor->m_inFence.get(), SYNC_IOC_SET_DEADLINE, &args);
@@ -202,7 +213,7 @@ void CHyprGLRenderer::submitBufferUses(std::vector<SSurfaceBufferUse> uses, PHLM
 
         // This may run inline. Finish all monitor bookkeeping before handing off.
         eglSync.reset();
-        if (!asyncReleaseReady) {
+        if (!asyncReleaseReady || (needsAsyncRelease && !completionFD.isValid())) {
             LOG(Log::ERR, "renderer: Failed to prepare release fences, waiting for GPU completion");
             // A missing completion FD or release fence cannot protect explicit-sync clients.
             glFinish();
@@ -212,7 +223,22 @@ void CHyprGLRenderer::submitBufferUses(std::vector<SSurfaceBufferUse> uses, PHLM
             return;
         }
 
-        releaseSurfaceBuffersOnReadable(std::move(completionFD), std::move(uses), renderingDoneCallback);
+        if (needsAsyncRelease) {
+            if (notifyScheduler) {
+                static uint64_t s_inFenceToken = 0;
+                const uint64_t  token          = ++s_inFenceToken;
+                inFenceMonitor->m_frameScheduler->armInFenceWatch(token);
+                PHLMONITORREF monRef = inFenceMonitor;
+                releaseSurfaceBuffersOnReadable(std::move(completionFD), std::move(uses), [monRef, token, cb = renderingDoneCallback]() {
+                    if (cb)
+                        cb();
+                    if (const auto m = monRef.lock(); m && m->m_frameScheduler)
+                        m->m_frameScheduler->onInFenceWatchFired(token);
+                });
+            } else {
+                releaseSurfaceBuffersOnReadable(std::move(completionFD), std::move(uses), renderingDoneCallback);
+            }
+        }
     } else {
         LOG(Log::ERR, "renderer: Explicit sync failed, waiting for GPU completion");
 
@@ -449,6 +475,18 @@ void CHyprGLRenderer::expandBlurDamage(const CRenderContext& ctx, CRegion& damag
     }
 }
 
+void CHyprGLRenderer::expandBlurDamage(const CRenderContext& ctx, std::optional<eBlurType> variant, CRegion& damage, float multiplier) const {
+    RASSERT(m_blur, "Cannot expand blur damage without a blur provider");
+    if (variant.has_value()) {
+        const auto idx = sc<size_t>(*variant);
+        if (idx < m_variantProviders.size() && m_variantProviders[idx]) {
+            m_variantProviders[idx]->expandDamage(ctx, damage, multiplier);
+            return;
+        }
+    }
+    m_blur->expandDamage(ctx, damage, multiplier);
+}
+
 bool CHyprGLRenderer::hasCachedBlurBackdrop(const CRenderContext& ctx, std::optional<eBlurType> variant, uint64_t backdropHash, float strength, const CRegion& region) const {
     if (backdropHash == 0 || region.empty())
         return false;
@@ -492,12 +530,13 @@ void CHyprGLRenderer::preRender(PHLMONITOR pMonitor) {
 
     bool hasWindows = false;
     for (const auto& w : Desktop::windowState()->windows()) {
-        const auto& XRAY_RULE           = w->m_ruleApplicator->xray();
-        const bool  XRAY                = XRAY_RULE.hasValue() ? XRAY_RULE.valueOrDefault() : *PBLURXRAY;
-        const auto  PWORKSPACE          = w->presentation().workspace();
-        const bool  ON_ACTIVE_WORKSPACE = PWORKSPACE && (PWORKSPACE == pMonitor->m_activeWorkspace || PWORKSPACE == pMonitor->m_activeSpecialWorkspace);
+        const auto& XRAY_RULE             = w->m_ruleApplicator->xray();
+        const bool  XRAY                  = XRAY_RULE.hasValue() ? XRAY_RULE.valueOrDefault() : *PBLURXRAY;
+        const auto  PWORKSPACE            = w->presentation().workspace();
+        const bool  ON_ACTIVE_WORKSPACE   = PWORKSPACE && (PWORKSPACE == pMonitor->m_activeWorkspace || PWORKSPACE == pMonitor->m_activeSpecialWorkspace);
+        const bool  FLOATING_USES_PREBLUR = w->isFloating() && !w->presentation().onSpecialWorkspace() && !XRAY_RULE.hasValue() && floatingWindowHasBackdropOnly(pMonitor, w);
         if (!ON_ACTIVE_WORKSPACE || !w->mapped() || w->isHidden() || !w->presentation().renderPresentation().alphaVisible || !shouldRenderWindow(w, pMonitor) ||
-            ((w->isFloating() || w->presentation().onSpecialWorkspace()) && !XRAY) || !w->shouldBlur())
+            ((w->isFloating() || w->presentation().onSpecialWorkspace()) && !XRAY && !FLOATING_USES_PREBLUR) || !w->shouldBlur())
             continue;
 
         hasWindows = true;

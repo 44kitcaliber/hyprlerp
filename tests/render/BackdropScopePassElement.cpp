@@ -107,3 +107,16 @@ TEST(BackdropScopePlanner, TransformedWindowPreservesPrecomputedBlurMode) {
     EXPECT_FALSE(transformed.needsLiveBlur(ctx));
     EXPECT_TRUE(transformed.needsPrecomputeBlur(ctx));
 }
+
+TEST(BackdropScopePlanner, TransformedWindowSimplificationScopedToRenderModif) {
+    Render::CRenderContext        ctx;
+    CTransformedWindowPassElement transformed{CTransformedWindowPassElement::SData{}};
+
+    EXPECT_FALSE(transformed.disableSimplification(ctx));
+
+    ctx.m_data.renderModif.enabled = true;
+    EXPECT_FALSE(transformed.disableSimplification(ctx));
+
+    ctx.m_data.renderModif.modifs.emplace_back(Render::SRenderModifData::RMOD_TYPE_SCALE, 0.5F);
+    EXPECT_TRUE(transformed.disableSimplification(ctx));
+}

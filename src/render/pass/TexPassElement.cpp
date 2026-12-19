@@ -1,6 +1,7 @@
 #include "TexPassElement.hpp"
 #include "../../helpers/MotionBlur.hpp"
 #include "../Renderer.hpp"
+#include <cmath>
 
 CBox SMotionBlurData::extents() const {
     if (!enabled)
@@ -38,14 +39,36 @@ bool CTexPassElement::usesLiveBlur(Render::CRenderContext& ctx) {
 }
 
 std::optional<CBox> CTexPassElement::boundingBox(Render::CRenderContext& ctx) {
-    if (m_data.motionBlur.enabled)
-        return m_data.motionBlur.extents().copy().scale(1.F / ctx.m_data.pMonitor->m_scale).round();
+    CBox box = m_data.motionBlur.enabled ? m_data.motionBlur.extents() : m_data.box;
+    if (!m_data.clipBox.empty())
+        box = box.intersection(m_data.clipBox);
+    if (!m_data.clipRegion.empty())
+        box = box.intersection(m_data.clipRegion.getExtents());
 
-    return m_data.box.copy().scale(1.F / ctx.m_data.pMonitor->m_scale).round();
+    return box.scale(1.F / ctx.m_data.pMonitor->m_scale).round();
 }
 
 CRegion CTexPassElement::opaqueRegion(Render::CRenderContext& ctx) {
-    return {}; // TODO:
+    if (!ctx.m_data.pMonitor || ctx.m_data.pMonitor->m_scale <= 0.F || m_data.box.empty() || m_data.box.rot != 0.F)
+        return {};
+    if (m_data.a < 1.F || m_data.overallA < 1.F || m_data.blur || m_data.liquid || m_data.useBlurShapes || m_data.discardActive || m_data.motionBlur.enabled)
+        return {};
+    if (!m_data.clipBox.empty() || !m_data.clipRegion.empty() || m_data.roundingBox.has_value())
+        return {};
+    if (!m_data.tex || !m_data.tex->m_opaque)
+        return {};
+    if (m_data.round.max() > 0.F)
+        return {};
+
+    const double invScale = 1.0 / ctx.m_data.pMonitor->m_scale;
+    const double x1       = std::ceil(m_data.box.x * invScale);
+    const double y1       = std::ceil(m_data.box.y * invScale);
+    const double x2       = std::floor((m_data.box.x + m_data.box.w) * invScale);
+    const double y2       = std::floor((m_data.box.y + m_data.box.h) * invScale);
+    if (x2 <= x1 || y2 <= y1)
+        return {};
+
+    return CBox{x1, y1, x2 - x1, y2 - y1};
 }
 
 void CTexPassElement::discard(Render::CRenderContext& ctx) {

@@ -12,6 +12,8 @@
 #include "render/pass/ClearPassElement.hpp"
 #include "render/transformer/TransformerList.hpp"
 #include "gl/SelfFramedProbe.hpp"
+#include "gl/LayerAlphaMask.hpp"
+#include "gl/WindowOpaqueProbe.hpp"
 #include <hyprutils/memory/SharedPtr.hpp>
 #include <hyprutils/memory/UniquePtr.hpp>
 #include <hyprutils/utils/ScopeGuard.hpp>
@@ -202,6 +204,27 @@ static CBox transformClipBox(Render::SRenderData& renderData, CBox clip) {
     return clip;
 }
 
+static CRegion clipScreenDamageToBox(const Render::SRenderData& renderData, const CRegion& screenDamage, const CBox& localBox) {
+    if (renderData.renderingTransformedSource)
+        return screenDamage.copy();
+
+    const bool hasModif = renderData.renderModif.enabled && !renderData.renderModif.modifs.empty();
+    if (!hasModif)
+        return screenDamage.copy().intersect(localBox);
+
+    const bool hasRotate = std::ranges::any_of(renderData.renderModif.modifs, [](const auto& m) {
+        return m.first == Render::SRenderModifData::RMOD_TYPE_ROTATE || m.first == Render::SRenderModifData::RMOD_TYPE_ROTATECENTER;
+    });
+    if (hasRotate)
+        return screenDamage.copy();
+
+    CBox transformedBox = localBox;
+    auto modif          = renderData.renderModif;
+    modif.applyToBox(transformedBox);
+    transformedBox.expand(1.0);
+    return screenDamage.copy().intersect(transformedBox);
+}
+
 void IElementRenderer::drawRect(CRenderContext& ctx, WP<CRectPassElement> element, const CRegion& damage) {
     auto& data         = element->m_data;
     auto& m_renderData = ctx.m_data;
@@ -288,8 +311,13 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
         return;
     }
 
-    if (m_data.mainSurface && m_data.pWindow && !m_data.popup && !ctx.readOnlyEffects() && !ctx.m_renderingSnapshot)
+    if (m_data.mainSurface && m_data.pWindow && !m_data.popup && !ctx.readOnlyEffects() && !ctx.m_renderingSnapshot) {
         Render::GL::SelfFramedProbe::update(m_data.pWindow);
+        Render::GL::WindowOpaqueProbe::update(m_data.pWindow, m_data.surface, TEXTURE);
+    }
+
+    if (m_data.mainSurface && m_data.pLS && !m_data.popup && !ctx.readOnlyEffects() && !ctx.m_renderingSnapshot)
+        Render::GL::LayerAlphaMask::update(m_data.pLS, TEXTURE);
 
     const auto INTERACTIVERESIZEINPROGRESS = m_data.pWindow && Layout::mgr()->dragController()->target() && Layout::mgr()->dragController()->mode() == MBIND_RESIZE;
     TRACY_GPU_ZONE("RenderSurface");
@@ -298,11 +326,16 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
 
     const float ALPHA         = m_data.alpha * m_data.fadeAlpha * (PSURFACE ? PSURFACE->m_alphaModifier : 1.F);
     const float OVERALL_ALPHA = PSURFACE ? PSURFACE->m_overallOpacity : 1.F;
-    const bool  BLUR          = m_data.blur && (!TEXTURE->m_opaque || ALPHA < 1.F || OVERALL_ALPHA < 1.F);
+    const bool  WINDOWOPAQUE =
+        m_data.pWindow && m_data.pWindow->wlSurface()->resource() == m_data.surface ? m_data.pWindow->presentation().opaque(m_data.workspacePresentation) : false;
+    const bool FORCE_RGBX      = m_data.pWindow && !m_data.popup && m_data.mainSurface && m_data.pWindow->m_ruleApplicator->RGBX().valueOrDefault();
+    const bool SURFACE_OPAQUE  = WINDOWOPAQUE || TEXTURE->m_opaque || FORCE_RGBX;
+    const bool HAS_EXPLICIT_FX = m_data.liquid || m_data.useBlurShapes || m_data.blurMask > 0.F;
+    const bool BLUR            = m_data.blur && (!SURFACE_OPAQUE || HAS_EXPLICIT_FX || ALPHA < 1.F || OVERALL_ALPHA < 1.F);
 
-    auto        windowBox = element->getTexBox();
+    auto       windowBox = element->getTexBox();
 
-    const auto  PROJSIZEUNSCALED = windowBox.size();
+    const auto PROJSIZEUNSCALED = windowBox.size();
 
     windowBox.scale(m_data.pMonitor->m_scale);
     windowBox.round();
@@ -333,13 +366,41 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
         }
     }
 
-    const auto surfaceDamage = [&m_renderData, &windowBox] {
+    std::optional<CRegion> sparseLayerRegion;
+    if (m_data.mainSurface && m_data.pLS && !m_data.popup && !m_renderData.renderingTransformedSource && !HAS_RENDER_MODIF && ((!BLUR && !m_data.liquid) || m_data.useBlurShapes)) {
+        sparseLayerRegion = Render::GL::LayerAlphaMask::nonEmptyRegion(m_data.pLS, TEXTURE, m_data.surface, windowBox);
+        if (sparseLayerRegion.has_value()) {
+            if (m_data.useBlurShapes && !m_data.blurShapes.empty() && m_data.surface && m_data.surface->m_current.size.x > 0 && m_data.surface->m_current.size.y > 0) {
+                const Vector2D shapeScale = windowBox.size() / m_data.surface->m_current.size;
+                for (const auto& sh : m_data.blurShapes) {
+                    CBox b{
+                        windowBox.x + sh.box.x * shapeScale.x,
+                        windowBox.y + sh.box.y * shapeScale.y,
+                        sh.box.width * shapeScale.x,
+                        sh.box.height * shapeScale.y,
+                    };
+                    b.expand(2.0);
+                    b = b.intersection(windowBox);
+                    if (b.width >= 1.0 && b.height >= 1.0)
+                        sparseLayerRegion->add(b);
+                }
+            }
+            sparseLayerRegion->intersect(m_renderData.damage);
+            if (sparseLayerRegion->empty()) {
+                element->discard(ctx);
+                return;
+            }
+        }
+    }
+
+    const auto surfaceDamage = [&m_renderData, &windowBox, &sparseLayerRegion] {
         if (m_renderData.renderingTransformedSource)
             return m_renderData.damage.copy();
 
-        CRegion renderDamage = m_renderData.damage.copy().intersect(windowBox);
-        m_renderData.renderModif.applyToRegion(renderDamage);
-        return renderDamage;
+        if (sparseLayerRegion.has_value())
+            return sparseLayerRegion->copy();
+
+        return clipScreenDamageToBox(m_renderData, m_renderData.damage, windowBox);
     };
 
     // Use nearest sampling for exact 1:1 untransformed pixel-aligned buffers (or misaligned FSV1).
@@ -359,10 +420,6 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
         roundingPower = 2.0f;
     }
 
-    const bool WINDOWOPAQUE =
-        m_data.pWindow && m_data.pWindow->wlSurface()->resource() == m_data.surface ? m_data.pWindow->presentation().opaque(m_data.workspacePresentation) : false;
-    const bool FORCE_RGBX      = m_data.pWindow && !m_data.popup && m_data.mainSurface && m_data.pWindow->m_ruleApplicator->RGBX().valueOrDefault();
-    const bool SURFACE_OPAQUE  = WINDOWOPAQUE || TEXTURE->m_opaque || FORCE_RGBX;
     const bool CANDISABLEBLEND = ALPHA >= 1.f && OVERALL_ALPHA >= 1.f && !rounding.isRounded() && SURFACE_OPAQUE;
 
     if (CANDISABLEBLEND)
@@ -413,9 +470,9 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
                         }),
 
                         surfaceDamage());
-        } else if (ALPHA >= 1.F && OVERALL_ALPHA >= 1.F && m_data.discardMode == 0 && !m_renderData.renderingTransformedSource && !m_data.roundingBox.has_value() &&
-                   m_data.surfaceCounter == 0 &&
-                   ((SURFACE_OPAQUE && rounding.isRounded()) || (!SURFACE_OPAQUE && !m_data.liquid && m_data.surface && !m_data.surface->m_current.opaque.empty())) &&
+        } else if (ALPHA >= 1.F && OVERALL_ALPHA >= 1.F && !m_renderData.renderingTransformedSource && !m_data.roundingBox.has_value() && m_data.surfaceCounter == 0 &&
+                   ((SURFACE_OPAQUE && (rounding.isRounded() || (m_data.mainSurface && m_data.pWindow && m_data.pWindow->sizeChangeAnimationActive()))) ||
+                    (!SURFACE_OPAQUE && !m_data.liquid && m_data.surface && !m_data.surface->m_current.opaque.empty())) &&
                    (!HAS_RENDER_MODIF || std::ranges::none_of(m_renderData.renderModif.modifs, [](const auto& m) {
                        return m.first == SRenderModifData::RMOD_TYPE_ROTATE || m.first == SRenderModifData::RMOD_TYPE_ROTATECENTER;
                    }))) {
@@ -449,8 +506,9 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
                     if (const auto CROP = m_data.pWindow->clientGeometryCrop(); CROP.has_value() && CROP->w > 0 && CROP->h > 0)
                         srcBox = *CROP;
                 }
-                if (!srcBox.has_value() && m_data.surface->m_current.size == PROJSIZEUNSCALED && PROJSIZEUNSCALED.x > 0 && PROJSIZEUNSCALED.y > 0)
-                    srcBox = CBox{{}, PROJSIZEUNSCALED};
+                if (!srcBox.has_value() && m_data.surface->m_current.size.x > 0 && m_data.surface->m_current.size.y > 0 &&
+                    (m_data.surface->m_current.size == PROJSIZEUNSCALED || (m_data.mainSurface && m_data.pWindow && m_data.pWindow->shouldStretchSurfaceForSizeChange())))
+                    srcBox = CBox{{}, m_data.surface->m_current.size};
 
                 if (srcBox.has_value() && modBox.width > 2.0 && modBox.height > 2.0) {
                     const Vector2D scale = modBox.size() / srcBox->size();
@@ -667,6 +725,17 @@ namespace {
             roi.translate(data.box.pos());
             renderModif.applyToRegion(roi);
 
+            if (auto sparse = Render::GL::LayerAlphaMask::nonEmptyRegion(ls, data.tex, surface, data.box); sparse.has_value()) {
+                if (sparse->empty())
+                    return false;
+                const double padPx = 16.0 * (surface->m_current.size.x > 0 ? data.box.width / surface->m_current.size.x : 1.0);
+                sparse->expand(padPx);
+                renderModif.applyToRegion(*sparse);
+                roi.intersect(*sparse);
+                if (roi.empty())
+                    return false;
+            }
+
             inverseOpaque.intersect(roi);
             if (liquidBox) {
                 CBox roiBox = roi.getExtents().intersection(surfaceBox);
@@ -722,21 +791,19 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
     }};
 
     if (element->m_data.blur) {
-        // make a damage region for this window
-        CRegion texDamage = element->m_data.useProvidedDamage ? element->m_data.damage : m_renderData.damage;
-        if (!element->m_data.useProvidedDamage && !m_renderData.renderingTransformedSource)
-            texDamage.intersect(element->m_data.box.x, element->m_data.box.y, element->m_data.box.width, element->m_data.box.height);
+        // make a damage region for this window (always in screen / post-renderModif space)
+        CRegion texDamage = element->m_data.useProvidedDamage ? element->m_data.damage.copy() : clipScreenDamageToBox(m_renderData, m_renderData.damage, element->m_data.box);
 
         // While renderTextureInternalWithDamage will clip the blur as well,
         // clipping texDamage here allows blur generation to be optimized.
-        if (!element->m_data.clipRegion.empty())
-            texDamage.intersect(element->m_data.clipRegion);
+        if (!element->m_data.clipRegion.empty()) {
+            CRegion transformedClip = element->m_data.clipRegion.copy();
+            m_renderData.renderModif.applyToRegion(transformedClip);
+            texDamage.intersect(transformedClip);
+        }
 
         if (texDamage.empty())
             return;
-
-        if (!element->m_data.useProvidedDamage)
-            m_renderData.renderModif.applyToRegion(texDamage);
 
         element->m_data.damage = texDamage;
 
@@ -773,6 +840,7 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
 
         //   vvv TODO: layered blur fbs?
         SP<IFramebuffer> blurredFB;
+        CRegion          blurShapeSplitRegion;
         if (element->m_data.blockBlurOptimization.value_or(false)) {
             inverseOpaque.translate(box.pos());
             m_renderData.renderModif.applyToRegion(inverseOpaque);
@@ -837,6 +905,7 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
                         if (padded.width >= 1.0 && padded.height >= 1.0)
                             shapeRegion.add(padded);
                     }
+                    blurShapeSplitRegion = shapeRegion;
                     inverseOpaque.intersect(shapeRegion);
                 } else {
                     inverseOpaque.clear();
@@ -885,7 +954,26 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
             element->m_data.blurredBG = Render::renderer()->getBlurTexture(ctx);
 
         transformClipRegion();
-        draw(ctx, element, damage);
+        if (element->m_data.useBlurShapes && !blurShapeSplitRegion.empty() && !m_renderData.renderingTransformedSource && !element->m_data.motionBlur.enabled) {
+            const CRegion fullTexDmg = element->m_data.damage.empty() ? damage : element->m_data.damage;
+            CRegion       blurDmg    = fullTexDmg.copy().intersect(blurShapeSplitRegion);
+            CRegion       nonBlurDmg = fullTexDmg.copy().subtract(blurShapeSplitRegion);
+            if (!blurDmg.empty()) {
+                element->m_data.damage = blurDmg;
+                draw(ctx, element, blurDmg);
+            }
+            if (!nonBlurDmg.empty()) {
+                element->m_data.blur          = false;
+                element->m_data.liquid        = false;
+                element->m_data.liquidDirect  = false;
+                element->m_data.useBlurShapes = false;
+                element->m_data.blurredBG.reset();
+                element->m_data.damage = nonBlurDmg;
+                draw(ctx, element, nonBlurDmg);
+            }
+        } else {
+            draw(ctx, element, damage);
+        }
     } else {
         transformClipRegion();
         draw(ctx, element, damage);

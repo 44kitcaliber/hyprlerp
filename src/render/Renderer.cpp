@@ -1001,14 +1001,20 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
     // render window decorations first, if not fullscreen full
     if (mode == RENDER_PASS_ALL || mode == RENDER_PASS_MAIN) {
 
-        const bool      TRANSFORMEDWINDOW = pWindow->effects().hasActiveTransformers();
-        UP<CRenderPass> transformedPass;
-        UP<CScopeGuard> passRedirect;
-        const bool      windowBlur         = renderdata.blur;
-        const bool      windowBlurUsesLive = windowBlur && !shouldUseNewBlurOptimizations(ctx, nullptr, pWindow);
-        const auto      backdropScope      = makeShared<SBackdropScope>();
-
-        addPassElement(ctx, makeUnique<CBackdropScopePassElement>(CBackdropScopePassElement::eAction::BEGIN, backdropScope));
+        const bool         TRANSFORMEDWINDOW = pWindow->effects().hasActiveTransformers();
+        UP<CRenderPass>    transformedPass;
+        UP<CScopeGuard>    passRedirect;
+        static auto        PBLUR              = CConfigValue<Config::BOOL>("decoration:blur:enabled");
+        const bool         WIN_NO_BLUR        = presentation.noBlur || pWindow->m_ruleApplicator->noBlur().valueOrDefault() || pWindow->m_ruleApplicator->RGBX().valueOrDefault();
+        const bool         WIN_CAN_BLUR       = !standalone && ALLOW_SNAPSHOT_BLUR && !TRANSFORMEDWINDOW && *PBLUR && !WIN_NO_BLUR;
+        const bool         windowBlur         = renderdata.blur;
+        const bool         windowBlurUsesLive = windowBlur && !shouldUseNewBlurOptimizations(ctx, nullptr, pWindow);
+        const bool         needBackdropScope  = !presentation.noBlur && (windowBlur || WIN_CAN_BLUR || (renderdata.decorate && *PBLUR));
+        SP<SBackdropScope> backdropScope;
+        if (needBackdropScope) {
+            backdropScope = makeShared<SBackdropScope>();
+            addPassElement(ctx, makeUnique<CBackdropScopePassElement>(CBackdropScopePassElement::eAction::BEGIN, backdropScope));
+        }
 
         if (TRANSFORMEDWINDOW) {
             transformedPass = makeUnique<CRenderPass>();
@@ -1042,12 +1048,9 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
         const auto  GEOM            = pWindow->effectiveClientGeometry();
         const bool  OFFSET_FALLBACK = !pWindow->backend().isX11() && !CROP.has_value() && GEOM.pos() != Vector2D{};
 
-        static auto PBLUR          = CConfigValue<Config::BOOL>("decoration:blur:enabled");
         static auto PLIQUIDENABLED = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:enabled");
-        const auto  WIN_BLUR_VAR   = Render::parseBlurVariant(Desktop::Rule::BlurEffects::windowBlurVariant(pWindow->m_ruleApplicator.get()));
-        const float WIN_BLUR_MASK  = Desktop::Rule::BlurEffects::windowBlurMask(pWindow->m_ruleApplicator.get());
-        const bool  WIN_NO_BLUR    = pWindow->m_ruleApplicator->noBlur().valueOrDefault() || pWindow->m_ruleApplicator->RGBX().valueOrDefault();
-        const bool  WIN_CAN_BLUR   = !standalone && ALLOW_SNAPSHOT_BLUR && !TRANSFORMEDWINDOW && *PBLUR && !WIN_NO_BLUR;
+        const auto  WIN_BLUR_VAR   = WIN_CAN_BLUR ? Render::parseBlurVariant(Desktop::Rule::BlurEffects::windowBlurVariant(pWindow->m_ruleApplicator.get())) : std::nullopt;
+        const float WIN_BLUR_MASK  = WIN_CAN_BLUR ? Desktop::Rule::BlurEffects::windowBlurMask(pWindow->m_ruleApplicator.get()) : 0.F;
 
         renderdata.surfaceCounter = 0;
         pWindow->wlSurface()->resource()->breadthfirst(
@@ -1172,7 +1175,8 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
             renderdata.blur = windowBlur;
         }
 
-        addPassElement(ctx, makeUnique<CBackdropScopePassElement>(CBackdropScopePassElement::eAction::END, backdropScope));
+        if (backdropScope)
+            addPassElement(ctx, makeUnique<CBackdropScopePassElement>(CBackdropScopePassElement::eAction::END, backdropScope));
     }
 
     ctx.m_data.clipBox = CBox();
@@ -2145,6 +2149,70 @@ SP<IFramebuffer> IHyprRenderer::getWorkBuffer(CRenderContext& ctx, std::optional
     return ctx.sceneResources() ? ctx.sceneResources()->prepareWorkBuffer(std::move(framebuffer)) : framebuffer;
 }
 
+bool IHyprRenderer::floatingWindowHasBackdropOnly(const PHLMONITOR& pMonitor, const PHLWINDOW& pWindow) {
+    if (!pMonitor || !pWindow || !pWindow->isFloating())
+        return false;
+
+    const auto PWORKSPACE = pWindow->presentation().workspace();
+    if (!PWORKSPACE || PWORKSPACE != pMonitor->m_activeWorkspace || pWindow->presentation().onSpecialWorkspace())
+        return false;
+
+    if ((pWindow->m_state & WINDOW_STATE_PINNED) || pWindow->presentation().movingFromMonitor() || Fullscreen::controller()->getPresentedFullscreenWindow(PWORKSPACE))
+        return false;
+
+    if (pWindow->m_ruleApplicator->dimAround().valueOrDefault())
+        return false;
+
+    if (PWORKSPACE->m_renderOffset->isBeingAnimated() || PWORKSPACE->m_renderOffset->value() != Vector2D{} || PWORKSPACE->m_alpha->isBeingAnimated() ||
+        PWORKSPACE->m_alpha->value() < 1.F)
+        return false;
+
+    if (!Desktop::fadingOutState()->fadeouts().empty())
+        return false;
+
+    static auto  PBLURSIZE   = CConfigValue<Config::INTEGER>("decoration:blur:size");
+    static auto  PBLURPASSES = CConfigValue<Config::INTEGER>("decoration:blur:passes");
+    const int    passes      = std::clamp(sc<int>(*PBLURPASSES), 1, 8);
+    const double blurRadius  = sc<double>(std::max<int64_t>(1, *PBLURSIZE)) * sc<double>(1 << passes);
+    const double margin      = std::ceil(blurRadius / std::max(0.5, sc<double>(pMonitor->m_scale))) + 24.0;
+
+    const bool   selfTransformed = pWindow->effects().hasActiveTransformers();
+    CBox         queryBox        = pWindow->getWindowMainSurfaceBox();
+    queryBox.translate(pWindow->presentation().floatingOffset());
+    queryBox.expand(margin);
+
+    bool seenSelf = false;
+    for (const auto& w : Desktop::windowState()->windows()) {
+        if (!w)
+            continue;
+
+        if (w == pWindow) {
+            seenSelf = true;
+            continue;
+        }
+
+        if (!w->mapped() || w->isHidden() || !w->presentation().renderPresentation().alphaVisible || !shouldRenderWindow(w, pMonitor))
+            continue;
+
+        if (w->presentation().onSpecialWorkspace() || (w->m_state & WINDOW_STATE_PINNED))
+            continue;
+
+        // Floating windows are rendered in window-list order after all tiled windows.
+        if (w->isFloating() && seenSelf)
+            continue;
+
+        if (selfTransformed || w->effects().hasActiveTransformers() || w->m_ruleApplicator->dimAround().valueOrDefault())
+            return false;
+
+        CBox otherBox = w->getFullWindowBoundingBox();
+        otherBox.translate(w->presentation().floatingOffset());
+        if (!otherBox.intersection(queryBox).empty())
+            return false;
+    }
+
+    return true;
+}
+
 bool IHyprRenderer::shouldUseNewBlurOptimizations(CRenderContext& ctx, PHLLS pLayer, PHLWINDOW pWindow) {
     if (ctx.m_renderingSnapshot)
         return false;
@@ -2164,8 +2232,19 @@ bool IHyprRenderer::shouldUseNewBlurOptimizations(CRenderContext& ctx, PHLLS pLa
     if (pLayer && pLayer->m_ruleApplicator->xray().valueOrDefault() == 0)
         return false;
 
-    if ((*PBLURNEWOPTIMIZE && pWindow && !pWindow->isFloating() && !pWindow->presentation().onSpecialWorkspace()) || *PBLURXRAY)
+    if (*PBLURXRAY)
         return true;
+
+    if (*PBLURNEWOPTIMIZE && pWindow && !pWindow->presentation().onSpecialWorkspace()) {
+        if (!pWindow->isFloating())
+            return true;
+
+        const auto PMONITOR  = ctx.m_data.pMonitor.lock();
+        const bool BLURREADY = ctx.readOnlyEffects() ? (ctx.sceneResources() && (!ctx.sceneResources()->blurDirty() || preBlurQueued(ctx))) :
+                                                       (PMONITOR && (!PMONITOR->m_blurFBDirty || preBlurQueued(ctx)));
+        if (BLURREADY && floatingWindowHasBackdropOnly(PMONITOR, pWindow))
+            return true;
+    }
 
     if ((pLayer && pLayer->m_ruleApplicator->xray().valueOrDefault() == 1) || (pWindow && pWindow->m_ruleApplicator->xray().valueOrDefault()))
         return true;
@@ -2630,9 +2709,11 @@ void IHyprRenderer::preBlurForCurrentMonitor(CRenderContext& ctx, const CRegion&
 
     // render onto blurFB
     {
-        auto guard = bindTempFB(ctx, destination);
-
-        draw(ctx, CClearPassElement::SClearData{{0, 0, 0, 0}});
+        auto              guard      = bindTempFB(ctx, destination);
+        const auto        backend    = glBackend();
+        const bool        savedBlend = backend && backend->blendEnabled();
+        const CScopeGuard restoreBlend([this, savedBlend] { blend(savedBlend); });
+        blend(false);
 
         draw(ctx,
              CTexPassElement::SRenderData{
@@ -2964,8 +3045,7 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     });
 
     // if we have no tracking or full tracking, invalidate the entire monitor
-    if (*PDAMAGETRACKINGMODE == DAMAGE_TRACKING_NONE || *PDAMAGETRACKINGMODE == DAMAGE_TRACKING_MONITOR || pMonitor->m_forceFullFrames > 0 || damageBlinkCleanup > 0 ||
-        MISSION_ACTIVE)
+    if (*PDAMAGETRACKINGMODE == DAMAGE_TRACKING_NONE || *PDAMAGETRACKINGMODE == DAMAGE_TRACKING_MONITOR || pMonitor->m_forceFullFrames > 0 || damageBlinkCleanup > 0)
         damage = {0, 0, sc<int>(pMonitor->m_transformedSize.x) * 10, sc<int>(pMonitor->m_transformedSize.y) * 10};
 
     finalDamage = damage;
@@ -3064,6 +3144,13 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     Event::bus()->m_events.render.stage.emit({RENDER_POST, pMonitor, std::nullopt});
 
     pMonitor->m_output->state->addDamage(frameDamage);
+    if (damageTransaction) {
+        // Record only newly expanded damage (e.g. uncached blur expansion) beyond the
+        // buffer-age input damage; never feed previous-frame age damage back into m_current.
+        CRegion extraDamage = renderResult.finalDamage.copy().subtract(damage);
+        if (!extraDamage.empty())
+            damageTransaction->addDamage(extraDamage);
+    }
     bool submitted = true;
     if (commit)
         submitted = commitPendingAndDoExplicitSync(pMonitor, std::move(damageTransaction), renderResult.finalDamage);
@@ -3783,6 +3870,10 @@ void IHyprRenderer::damageSurface(SP<CWLSurfaceResource> pSurface, double x, dou
     for (auto const& m : State::monitorState()->monitors()) {
         if (!m->m_output)
             continue;
+        if (ownerWindow && g_pMissionControl && g_pMissionControl->shouldRender(m)) {
+            g_pMissionControl->damageWindowSurface(ownerWindow);
+            continue;
+        }
         if (!extents.overlaps(m->logicalBox()))
             continue;
 
@@ -4132,8 +4223,11 @@ SP<IFramebuffer> IHyprRenderer::acquireSnapshotFB(PHLMONITOR pMonitor, const Vec
     if (usePool) {
         for (auto& pooled : m_snapshotFBPool) {
             if (pooled && pooled.strongRef() == 1 && pooled->isAllocated() && pooled->m_size == size && pooled->m_drmFormat == fmt) {
-                if (const auto tex = pooled->getTexture())
+                if (const auto tex = pooled->getTexture(); tex && tex->minFilter != GL_LINEAR) {
+                    tex->bind();
+                    tex->setTexParameter(GL_TEXTURE_MAX_LEVEL, 1000);
                     tex->minFilter = GL_LINEAR;
+                }
                 return pooled;
             }
         }
@@ -4219,7 +4313,17 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mod
     // Damage spans full monitor pixel space so pass elements (which intersect damage
     // with pre-renderModif monitor-space boxes before applying SNAP_SCALE) never clip
     // windows outside SNAP_SIZE, while still clearing the entire pooled FBO.
-    CRegion          fakeDamage{0, 0, sc<int>(PMONITOR->m_transformedSize.x), sc<int>(PMONITOR->m_transformedSize.y)};
+    // For decorationless size-change snapshots at 1:1 scale, restrict damage & clear to the window box.
+    CRegion fakeDamage = (!WORKSPACE && !WANT_BLUR && !withDecorations && !DOWNSCALE_SNAP) ?
+        CRegion{pWindow->getFullWindowBoundingBox()
+                    .translate(-PMONITOR->m_position + PRESENTATION.floatingOffset + PRESENTATION.workspaceOffset)
+                    .scale(PMONITOR->m_scale)
+                    .expand(4.0)
+                    .round()
+                    .intersection(CBox{{}, PMONITOR->m_transformedSize})} :
+        CRegion{0, 0, sc<int>(PMONITOR->m_transformedSize.x), sc<int>(PMONITOR->m_transformedSize.y)};
+    if (fakeDamage.empty())
+        fakeDamage = CRegion{0, 0, sc<int>(PMONITOR->m_transformedSize.x), sc<int>(PMONITOR->m_transformedSize.y)};
 
     const DRMFormat  fmt          = WORKSPACE ? DRM_FORMAT_ARGB8888 : snapshotFormat(PMONITOR);
     SP<IFramebuffer> PFRAMEBUFFER = acquireSnapshotFB(PMONITOR, SNAP_SIZE, fmt, WORKSPACE ? "workspace window snapshot" : "window snapshot", !WORKSPACE);
@@ -4350,6 +4454,12 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mod
 
     finishing = true;
     endRender();
+
+    if (const auto GL_BACKDROP = dynamicPointerCast<Render::GL::CGLFramebuffer>(backdropFB); GL_BACKDROP && GL_BACKDROP->isAllocated()) {
+        Render::GL::CFramebufferBindingGuard fbGuard{glBackend()};
+        GL_BACKDROP->bind();
+        GL_BACKDROP->invalidate({GL_COLOR_ATTACHMENT0});
+    }
 
     LOG(Log::DEBUG, "renderer: made a snapshot of {:x}", rc<uintptr_t>(pWindow.get()));
 
@@ -4569,10 +4679,17 @@ void IHyprRenderer::renderFadeouts(CRenderContext& ctx, PHLMONITOR monitor, Desk
             addPassElement(ctx, makeUnique<CRectPassElement>(data));
         }
 
+        if (const auto WIN = fadeout->followedWindow(); WIN && WIN->isSizeChangePending() && WIN->sizeChangeSurfaceMatchesOld())
+            continue;
+
+        const float FADEOUT_ALPHA = fadeout->alpha();
+        if (FADEOUT_ALPHA < 0.004F)
+            continue;
+
         CTexPassElement::SRenderData data;
         data.tex                   = FB->getTexture();
         data.box                   = fadeout->renderBox();
-        data.a                     = fadeout->alpha();
+        data.a                     = FADEOUT_ALPHA;
         data.damage                = fakeDamage;
         data.blur                  = EFFECTS.textureBlur.enabled;
         data.blurA                 = EFFECTS.textureBlur.alpha;

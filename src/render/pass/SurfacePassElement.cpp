@@ -10,6 +10,8 @@
 #include "../../input/InputManager.hpp"
 #include "../../layout/LayoutManager.hpp"
 #include "../Renderer.hpp"
+#include "../gl/LayerAlphaMask.hpp"
+#include "../gl/WindowOpaqueProbe.hpp"
 #include "../SurfaceGeometry.hpp"
 
 #include <hyprutils/math/Box.hpp>
@@ -220,6 +222,12 @@ CRegion CSurfacePassElement::liveBlurRegion(Render::CRenderContext& ctx) {
             roi.scale(TEX_BOX.size() / m_data.surface->m_current.size);
             roi.translate(TEX_BOX.pos());
             roi.intersect(TEX_BOX);
+            if (auto sparse = Render::GL::LayerAlphaMask::nonEmptyRegion(m_data.pLS, m_data.texture, m_data.surface, TEX_BOX); sparse.has_value()) {
+                if (sparse->empty())
+                    return {};
+                sparse->expand(16.0);
+                roi.intersect(*sparse);
+            }
             return roi;
         }
         if (m_data.liquidMaskCache && m_data.liquidMaskCache->valid && m_data.pMonitor && m_data.pMonitor->m_scale > 0.F) {
@@ -318,13 +326,18 @@ CRegion CSurfacePassElement::opaqueRegion(Render::CRenderContext& ctx) {
         }
     }
 
-    if (m_data.surface && m_data.surface->m_current.size == Vector2D{m_data.w, m_data.h}) {
-        if (auto region = projectOpaqueRects(CBox{{}, {m_data.w, m_data.h}}); !region.empty())
+    const bool canProjectOpaque = m_data.surface && m_data.surface->m_current.size.x > 0 && m_data.surface->m_current.size.y > 0 &&
+        (m_data.surface->m_current.size == Vector2D{m_data.w, m_data.h} ||
+         (m_data.mainSurface && m_data.pWindow && !isInteractiveResize(m_data.pWindow) &&
+          (m_data.pWindow->shouldStretchSurfaceForSizeChange() || (m_data.pWindow->sizeAnimation() && m_data.pWindow->sizeAnimation()->isBeingAnimated()))));
+    if (canProjectOpaque) {
+        if (auto region = projectOpaqueRects(CBox{{}, m_data.surface->m_current.size}); !region.empty())
             return region;
     }
 
-    const bool forceRGBX = m_data.pWindow && !m_data.popup && m_data.mainSurface && m_data.pWindow->m_ruleApplicator->RGBX().valueOrDefault();
-    if ((m_data.texture && m_data.texture->m_opaque) || forceRGBX) {
+    const bool forceRGBX  = m_data.pWindow && !m_data.popup && m_data.mainSurface && m_data.pWindow->m_ruleApplicator->RGBX().valueOrDefault();
+    const bool autoOpaque = m_data.pWindow && !m_data.popup && m_data.mainSurface && Render::GL::WindowOpaqueProbe::isOpaque(m_data.pWindow, m_data.surface);
+    if ((m_data.texture && m_data.texture->m_opaque) || forceRGBX || autoOpaque) {
         const auto texBox = *boundingBox(ctx);
         const auto box    = insetBox(texBox);
         return box.empty() ? CRegion{} : clipRoundedCorners(CRegion{box}, texBox);

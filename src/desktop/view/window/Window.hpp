@@ -325,6 +325,7 @@ namespace Desktop::View {
         void                               beginSizeChangeTransition(SSizeChangeSnapshot capture);
         void                               abortSizeChangeAnimation(bool warpPending = true);
         bool                               isSizeChangePending() const;
+        bool                               sizeChangeSurfaceMatchesOld() const;
         SP<Desktop::CWindowFadeout>        sizeChangeGhost() const;
         bool                               sizeChangeAnimationActive() const;
         bool                               shouldStretchSurfaceForSizeChange() const;
@@ -394,7 +395,6 @@ namespace Desktop::View {
         void                           restoreMinimizedWindow(const PHLWINDOW& self);
         void                           onSizeChangeResizeSettled();
         void                           onSizeChangeCommit();
-        bool                           sizeChangeSurfaceMatchesOld() const;
         void                           startSizeChangeCrossFade();
         void                           cancelSizeChangeTimer();
         bool                           m_minimized                   = false;

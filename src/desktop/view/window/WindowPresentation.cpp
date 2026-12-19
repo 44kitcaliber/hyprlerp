@@ -16,6 +16,7 @@
 #include "../../../render/decorations/DecorationPositioner.hpp"
 #include "../../../render/WindowRenderPresentation.hpp"
 #include "../../../render/Renderer.hpp"
+#include "../../../render/gl/WindowOpaqueProbe.hpp"
 #include "../../../render/scene/SceneSelection.hpp"
 #include "../../state/FocusState.hpp"
 
@@ -235,7 +236,7 @@ bool CWindowPresentation::opaque(const Render::SWindowRenderPresentation& presen
     if (alphaValue(WINDOW_ALPHA_FADE) != 1.f || alphaValue(WINDOW_ALPHA_FULLSCREEN) != 1.f || alphaValue(WINDOW_ALPHA_ACTIVE) != 1.f)
         return false;
 
-    if (m_window.wlSurface()->small() && !m_window.wlSurface()->m_fillIgnoreSmall)
+    if (m_window.wlSurface()->small() && !m_window.wlSurface()->m_fillIgnoreSmall && !m_window.shouldStretchSurfaceForSizeChange())
         return false;
 
     if (presentation.workspaceAlpha != 1.f)
@@ -258,7 +259,7 @@ bool CWindowPresentation::opaque(const Render::SWindowRenderPresentation& presen
             return true;
     }
 
-    return solitaryResource->m_current.texture->m_opaque;
+    return solitaryResource->m_current.texture->m_opaque || Render::GL::WindowOpaqueProbe::isOpaque(m_window.m_self.lock(), solitaryResource);
 }
 
 Render::SWindowRenderPresentation CWindowPresentation::renderPresentation() const {

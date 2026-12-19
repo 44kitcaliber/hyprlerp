@@ -71,7 +71,7 @@ void CWindowState::moveToZ(PHLWINDOW w, bool top) {
             moveToBottom(pw);
 
         if (pw->mapped())
-            Render::renderer()->damageMonitor(pw->m_monitor.lock());
+            Render::renderer()->damageWindow(pw);
     };
 
     // move transient stack together for both Wayland and X11
