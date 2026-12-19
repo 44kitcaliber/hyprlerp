@@ -16,7 +16,8 @@ CGLFramebuffer::CGLFramebuffer(const std::string& name) : IFramebuffer(name), m_
 bool CGLFramebuffer::internalAlloc(int w, int h, uint32_t drmFormat) {
     Render::GL::gl()->makeEGLCurrent();
     CFramebufferBindingGuard bindings{Render::GL::gl()};
-    m_tempBuf = false;
+    m_tempBuf     = false;
+    m_invalidated = false;
 
     const bool createdTex = !m_tex;
     if (createdTex) {
@@ -137,6 +138,7 @@ void CGLFramebuffer::detachStencil() {
 }
 
 void CGLFramebuffer::bind() {
+    m_invalidated = false;
     // temp buffer, created without CGLFramebuffer::internalAlloc.
     // that means its a temp buffer that we have to raw bind and not change the viewport.
     // the temp buffer code binds this fb to add attachments themself
@@ -307,6 +309,10 @@ GLuint CGLFramebuffer::getFBID() {
 }
 
 void CGLFramebuffer::invalidate(const std::vector<GLenum>& attachments) {
+    invalidate(std::span<const GLenum>{attachments.data(), attachments.size()});
+}
+
+void CGLFramebuffer::invalidate(std::span<const GLenum> attachments) {
     if (!isAllocated())
         return;
 
@@ -315,8 +321,10 @@ void CGLFramebuffer::invalidate(const std::vector<GLenum>& attachments) {
         glInvalidateFramebuffer(GL_FRAMEBUFFER, attachments.size(), attachments.data());
 
     // m_cleared tracks the color attachment only, see clearAfterInvalidation()
-    if (std::ranges::contains(attachments, sc<GLenum>(GL_COLOR_ATTACHMENT0)))
-        m_cleared = false;
+    if (std::ranges::contains(attachments, sc<GLenum>(GL_COLOR_ATTACHMENT0))) {
+        m_cleared     = false;
+        m_invalidated = true;
+    }
 }
 
 void CGLFramebuffer::clearAfterInvalidation() {

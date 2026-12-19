@@ -91,9 +91,8 @@ SP<ITexture> CHalfResMipCache::get(CHyprOpenGLImpl& gl, CRenderContext& ctx, con
             auto       shader = gl.useShader(gl.getShaderVariant(SH_FRAG_PASSTHRURGBA));
             shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, proj.getMatrix());
             shader->setUniformInt(SHADER_TEX, 0);
-            glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+            gl.bindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-            glBindVertexArray(0);
             tex->unbind();
 
             if (auto mipTex = entry.fb->getTexture()) {

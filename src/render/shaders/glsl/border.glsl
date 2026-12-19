@@ -2,8 +2,12 @@
 #define ALLOW_INCLUDES
 #extension GL_ARB_shading_language_include : enable
 #endif
+#if USE_CM
 #include "cm_helpers.glsl"
+#endif
+#if USE_GRADIENT
 #include "gradient.glsl"
+#endif
 #include "rounding.glsl"
 
 #if USE_MIRROR
@@ -11,8 +15,14 @@ vec4[2]
 #else
 vec4
 #endif
-    getBorder(vec2 v_texcoord, float alpha, vec2 fullSizeUntransformed, vec4 radiiOuter, float thick, vec4 radii, float roundingPower, vec2 topLeft, vec2 fullSize,
+    getBorder(vec2 v_texcoord, float alpha, vec2 fullSizeUntransformed, vec4 radiiOuter, float thick, vec4 radii, float roundingPower, vec2 topLeft, vec2 fullSize
+#if USE_GRADIENT
+              ,
               int gradientLength, vec4 gradient[10], float angle, int gradient2Length, vec4 gradient2[10], float angle2, float gradientLerp, vec4 gradientUV, vec4 gradient2UV
+#else
+              ,
+              vec4 solidColor
+#endif
 #if USE_CM
               ,
               int sourceTF, int targetTF, mat3 convertMatrix, vec2 srcTFRange, vec2 dstTFRange
@@ -59,9 +69,8 @@ vec4
 
 #if USE_ROUNDING
     if (min(pixCoord.x, pixCoord.y) > 0.0 && radius > 0.0) {
-        float dist      = pow(pow(pixCoord.x, roundingPower) + pow(pixCoord.y, roundingPower), 1.0 / roundingPower);
-        float distOuter = pow(pow(pixCoordOuter.x, roundingPower) + pow(pixCoordOuter.y, roundingPower), 1.0 / roundingPower);
-        float h         = (thick / 2.0);
+        float dist = distanceWithRounding(pixCoord, roundingPower);
+        float h    = (thick / 2.0);
 
         if (dist < radius - h) {
             // lower
@@ -70,26 +79,24 @@ vec4
             done = true;
         } else if (min(pixCoordOuter.x, pixCoordOuter.y) > 0.0) {
             // higher
+            float distOuter  = distanceWithRounding(pixCoordOuter, roundingPower);
             float normalized = 1.0 - smoothstep(0.0, 1.0, (distOuter - radiusOuter + SMOOTHING_CONSTANT) / (SMOOTHING_CONSTANT * 2.0));
             additionalAlpha *= normalized;
             done = true;
-        } else if (distOuter < radiusOuter - h) {
-            additionalAlpha = 1.0;
-            done            = true;
+        } else {
+            float distOuter = distanceWithRounding(max(pixCoordOuter, vec2(0.0)), roundingPower);
+            if (distOuter < radiusOuter - h) {
+                additionalAlpha = 1.0;
+                done            = true;
+            }
         }
     }
 #endif
 
     // now check for other shit
     if (!done) {
-        // distance to all straight bb borders
-        float distanceT = originalPixCoord[1];
-        float distanceB = fullSizeUntransformed[1] - originalPixCoord[1];
-        float distanceL = originalPixCoord[0];
-        float distanceR = fullSizeUntransformed[0] - originalPixCoord[0];
-
-        // get the smallest
-        float smallest = min(min(distanceT, distanceB), min(distanceL, distanceR));
+        vec2  edgeDist = min(originalPixCoord, fullSizeUntransformed - originalPixCoord);
+        float smallest = min(edgeDist.x, edgeDist.y);
 
         if (smallest > thick)
             discard;
@@ -98,8 +105,12 @@ vec4
     if (additionalAlpha == 0.0)
         discard;
 
+#if USE_GRADIENT
     pixColor = getColorForCoord(gradientUV.xy + v_texcoord * gradientUV.zw, gradient2UV.xy + v_texcoord * gradient2UV.zw, gradientLength, gradient, angle, gradient2Length,
                                 gradient2, angle2, gradientLerp);
+#else
+    pixColor = solidColor;
+#endif
     pixColor.rgb *= pixColor[3];
 
 #if USE_CM

@@ -192,7 +192,7 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
 
     float rim     = clamp(liquidRim, 0.0, 2.0) * strength;
     float sp      = clamp(liquidSplay, 0.0, 1.0);
-    vec2  light   = length(liquidLightDir) > 1e-4 ? normalize(liquidLightDir) : liquidDefaultLight;
+    vec2  light   = dot(liquidLightDir, liquidLightDir) > 1e-4 ? liquidLightDir : liquidDefaultLight;
     float lDot    = dot(g, light);
     float primary = pow(max(lDot, 0.0), mix(4.2, 1.3, sp));
     float opposed = pow(max(-lDot, 0.0), mix(4.8, 1.6, sp)) * mix(0.55, 0.78, sp);

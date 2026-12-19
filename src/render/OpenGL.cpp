@@ -9,6 +9,7 @@
 #include <random>
 #include <pango/pangocairo.h>
 #include "OpenGL.hpp"
+#include "OcclusionCull.hpp"
 #include "../desktop/view/window/WindowPresentation.hpp"
 #include "Renderer.hpp"
 #include "SceneResources.hpp"
@@ -64,6 +65,8 @@
 #include "gl/GLFramebuffer.hpp"
 #include "gl/GLTexture.hpp"
 #include "gl/SelfFramedProbe.hpp"
+#include "gl/LayerAlphaMask.hpp"
+#include "gl/WindowOpaqueProbe.hpp"
 #include "gl/blur/Liquid.hpp"
 
 using namespace Hyprutils::OS;
@@ -522,10 +525,31 @@ CHyprOpenGLImpl::~CHyprOpenGLImpl() {
     m_monitorBGFBs.clear();
     releaseLiquidScratchFBs(*this);
     SelfFramedProbe::cleanup();
-    if (m_liquidLinearSampler && m_eglDisplay && m_eglContext != EGL_NO_CONTEXT) {
+    LayerAlphaMask::cleanup();
+    WindowOpaqueProbe::cleanup();
+    if (m_eglDisplay && m_eglContext != EGL_NO_CONTEXT) {
         makeEGLCurrent();
-        glDeleteSamplers(1, &m_liquidLinearSampler);
-        m_liquidLinearSampler = 0;
+        if (m_liquidLinearSampler) {
+            glDeleteSamplers(1, &m_liquidLinearSampler);
+            m_liquidLinearSampler = 0;
+        }
+        if (m_sharedQuadVao) {
+            glDeleteVertexArrays(1, &m_sharedQuadVao);
+            m_sharedQuadVao = 0;
+        }
+        if (m_sharedQuadVbo) {
+            glDeleteBuffers(1, &m_sharedQuadVbo);
+            m_sharedQuadVbo = 0;
+        }
+        if (m_sharedUvVao) {
+            glDeleteVertexArrays(1, &m_sharedUvVao);
+            m_sharedUvVao = 0;
+        }
+        if (m_sharedUvVbo) {
+            glDeleteBuffers(1, &m_sharedUvVbo);
+            m_sharedUvVbo = 0;
+        }
+        m_boundVao = 0;
     }
 
     if (m_eglDisplay && m_eglContext != EGL_NO_CONTEXT)
@@ -1050,10 +1074,14 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
     ctx.m_data.mainFB.reset();
     ctx.m_data.outFB.reset();
     // invalidate our render FBs to signal to the driver we don't need them anymore
+    static constexpr std::array<GLenum, 2> UNUSED_FB_ATTACHMENTS = {GL_DEPTH_STENCIL_ATTACHMENT, GL_COLOR_ATTACHMENT0};
     ctx.m_data.pMonitor->resources()->forEachUnusedFB(
         [](const auto& fb) {
+            auto* glfb = GLFB(fb);
+            if (glfb->isInvalidated())
+                return;
             fb->bind();
-            GLFB(fb)->invalidate({GL_DEPTH_STENCIL_ATTACHMENT, GL_COLOR_ATTACHMENT0});
+            glfb->invalidate(UNUSED_FB_ATTACHMENTS);
         },
         false);
 
@@ -1384,44 +1412,56 @@ void CHyprOpenGLImpl::renderRectWithDamageInternal(CRenderContext& ctx, const CB
     CBox newBox = box;
     ctx.m_data.renderModif.applyToBox(newBox);
 
-    const auto ROUNDING     = data.round.clamped(newBox.size());
-    const bool BLEND_BEFORE = m_blend;
-    if (col.a >= 1.F && !ROUNDING.isRounded())
-        blend(false);
-    const auto& glMatrix = Render::renderer()->projectBoxToTarget(ctx, newBox);
-
-    auto        shader = useShader(getShaderVariant(SH_FRAG_QUAD, (ROUNDING.isRounded() ? SH_FEAT_ROUNDING : SH_FEAT_UNKNOWN) | globalFeatures(ctx)));
-    shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
+    const auto  ROUND        = (data.round * ctx.m_data.renderModif.combinedScale()).clamped(newBox.size());
+    const bool  BLEND_BEFORE = m_blend;
+    const auto& glMatrix     = Render::renderer()->projectBoxToTarget(ctx, newBox);
 
     // premultiply the color as well as we don't work with straight alpha
     const auto premultiplied = CHyprColor(col.r * col.a, col.g * col.a, col.b * col.a, col.a);
     const auto converted     = Render::renderer()->getConvertedColor(ctx, premultiplied);
-    shader->setUniformFloat4(SHADER_COLOR, converted.r, converted.g, converted.b, converted.a);
-    shader->setUniformFloat4(SHADER_COLOR_SRGB, premultiplied.r, premultiplied.g, premultiplied.b, premultiplied.a);
+    const auto TOPLEFT       = newBox.pos();
+    const auto FULLSIZE      = newBox.size();
 
-    const auto TOPLEFT  = newBox.pos();
-    const auto FULLSIZE = newBox.size();
+    auto       drawQuadPass = [&](bool rounded, const CRegion& passDamage) {
+        if (passDamage.empty())
+            return;
+        auto shader = useShader(getShaderVariant(SH_FRAG_QUAD, (rounded ? SH_FEAT_ROUNDING : SH_FEAT_UNKNOWN) | globalFeatures(ctx)));
+        shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
+        shader->setUniformFloat4(SHADER_COLOR, converted.r, converted.g, converted.b, converted.a);
+        shader->setUniformFloat4(SHADER_COLOR_SRGB, premultiplied.r, premultiplied.g, premultiplied.b, premultiplied.a);
+        if (rounded) {
+            shader->setUniformFloat2(SHADER_TOP_LEFT, sc<float>(TOPLEFT.x), sc<float>(TOPLEFT.y));
+            shader->setUniformFloat2(SHADER_FULL_SIZE, sc<float>(FULLSIZE.x), sc<float>(FULLSIZE.y));
+            shader->setUniformFloat4(SHADER_RADIUS, ROUND.topLeft, ROUND.topRight, ROUND.bottomRight, ROUND.bottomLeft);
+            shader->setUniformFloat(SHADER_ROUNDING_POWER, data.roundingPower);
+        }
+        bindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+        drawArraysWithDamage(ctx, passDamage, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
+    };
 
-    // Rounded corners
-    shader->setUniformFloat2(SHADER_TOP_LEFT, sc<float>(TOPLEFT.x), sc<float>(TOPLEFT.y));
-    shader->setUniformFloat2(SHADER_FULL_SIZE, sc<float>(FULLSIZE.x), sc<float>(FULLSIZE.y));
-    const auto ROUND = (data.round * ctx.m_data.renderModif.combinedScale()).clamped(newBox.size());
-    shader->setUniformFloat4(SHADER_RADIUS, ROUND.topLeft, ROUND.topRight, ROUND.bottomRight, ROUND.bottomLeft);
-    shader->setUniformFloat(SHADER_ROUNDING_POWER, data.roundingPower);
+    CRegion effectiveDamage = *data.damage;
+    if (ctx.m_data.clipBox.width != 0 && ctx.m_data.clipBox.height != 0)
+        effectiveDamage.intersect(CBox{ctx.m_data.clipBox.x, ctx.m_data.clipBox.y, ctx.m_data.clipBox.width, ctx.m_data.clipBox.height});
 
-    glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
-
-    if (ctx.m_data.clipBox.width != 0 && ctx.m_data.clipBox.height != 0) {
-        CRegion damageClip{ctx.m_data.clipBox.x, ctx.m_data.clipBox.y, ctx.m_data.clipBox.width, ctx.m_data.clipBox.height};
-        damageClip.intersect(*data.damage);
-
-        if (!damageClip.empty())
-            drawArraysWithDamage(ctx, damageClip, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
+    if (col.a >= 1.F && ROUND.isRounded() && std::abs(newBox.rot) < 1e-5 && !ctx.m_data.transformDamage && newBox.width * newBox.height >= 32768.0 && !effectiveDamage.empty()) {
+        CRegion clipped  = effectiveDamage.copy().intersect(newBox);
+        CRegion interior = clipped;
+        Render::subtractRoundedCorners(interior, newBox, ROUND, 1.0, 1.0);
+        CRegion corners = clipped.copy().subtract(interior);
+        if (!interior.empty()) {
+            blend(false);
+            drawQuadPass(false, interior);
+        }
+        if (!corners.empty()) {
+            blend(true);
+            drawQuadPass(true, corners);
+        }
     } else {
-        drawArraysWithDamage(ctx, *data.damage, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
+        if (col.a >= 1.F && !ROUND.isRounded())
+            blend(false);
+        drawQuadPass(ROUND.isRounded(), effectiveDamage);
     }
 
-    glBindVertexArray(0);
     disableScissor();
     blend(BLEND_BEFORE);
 }
@@ -1941,7 +1981,7 @@ void CHyprOpenGLImpl::renderTextureInternal(CRenderContext& ctx, SP<ITexture> te
     } else
         shader->setUniformFloat4(SHADER_TEX_UV_RECT, 0.0F, 0.0F, 0.0F, 0.0F);
 
-    GLCALL(glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO)));
+    bindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
     if (!ctx.m_data.clipBox.empty() || !data.clipRegion.empty()) {
         CRegion damageClip = ctx.m_data.clipBox;
@@ -1960,10 +2000,6 @@ void CHyprOpenGLImpl::renderTextureInternal(CRenderContext& ctx, SP<ITexture> te
     } else {
         drawArraysWithDamage(ctx, *data.damage, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
     }
-
-    GLCALL(glBindVertexArray(0));
-    bindArrayBuffer(0);
-    drawTex->unbind();
 }
 
 void CHyprOpenGLImpl::renderTextureMesh(CRenderContext& ctx, SP<ITexture> tex, const CBox& box, const std::vector<SMeshRenderVertex>& vertices, STextureRenderData data) {
@@ -2000,30 +2036,44 @@ void CHyprOpenGLImpl::renderTextureMesh(CRenderContext& ctx, SP<ITexture> tex, c
     shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
     shader->setUniformInt(SHADER_TEX, 0);
     shader->setUniformFloat4(SHADER_TEX_UV_RECT, 0.0F, 0.0F, 0.0F, 0.0F);
-    GLCALL(glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_UV_VAO)));
-    bindArrayBuffer(shader->getUniformLocation(SHADER_SHADER_UV_VBO));
-
+    const GLint uvVao = shader->getUniformLocation(SHADER_SHADER_UV_VAO);
+    const GLint uvVbo = shader->getUniformLocation(SHADER_SHADER_UV_VBO);
+    bindVertexArray(uvVao != 0 ? sc<GLuint>(uvVao) : sharedUvVao());
+    bindArrayBuffer(uvVbo != 0 ? sc<GLuint>(uvVbo) : sharedUvVbo());
     glBufferData(GL_ARRAY_BUFFER, sizeof(SMeshRenderVertex) * vertices.size(), vertices.data(), GL_STREAM_DRAW);
 
-    if (!ctx.m_data.clipBox.empty() || !data.clipRegion.empty()) {
-        CRegion damageClip = ctx.m_data.clipBox;
+    auto drawMeshRegion = [&](const CRegion& reg) {
+        if (reg.empty())
+            return;
+        if (!ctx.m_data.clipBox.empty() || !data.clipRegion.empty()) {
+            CRegion damageClip = ctx.m_data.clipBox;
 
-        if (!data.clipRegion.empty()) {
-            if (ctx.m_data.clipBox.empty())
-                damageClip = data.clipRegion;
-            else
-                damageClip.intersect(data.clipRegion);
+            if (!data.clipRegion.empty()) {
+                if (ctx.m_data.clipBox.empty())
+                    damageClip = data.clipRegion;
+                else
+                    damageClip.intersect(data.clipRegion);
+            }
+
+            damageClip.intersect(reg);
+
+            if (!damageClip.empty())
+                drawArraysWithDamage(ctx, damageClip, ctx.m_data.transformDamage, GL_TRIANGLES, sc<GLsizei>(vertices.size()));
+        } else {
+            drawArraysWithDamage(ctx, reg, ctx.m_data.transformDamage, GL_TRIANGLES, sc<GLsizei>(vertices.size()));
         }
+    };
 
-        if (!damageClip.empty())
-            drawArraysWithDamage(ctx, damageClip, ctx.m_data.transformDamage, GL_TRIANGLES, sc<GLsizei>(vertices.size()));
+    if (data.opaqueDamage && !data.opaqueDamage->empty()) {
+        CRegion blendDmg = data.damage->copy().subtract(*data.opaqueDamage);
+        blend(false);
+        drawMeshRegion(*data.opaqueDamage);
+        blend(true);
+        if (!blendDmg.empty())
+            drawMeshRegion(blendDmg);
     } else {
-        drawArraysWithDamage(ctx, *data.damage, ctx.m_data.transformDamage, GL_TRIANGLES, sc<GLsizei>(vertices.size()));
+        drawMeshRegion(*data.damage);
     }
-
-    GLCALL(glBindVertexArray(0));
-    bindArrayBuffer(0);
-    tex->unbind();
 }
 
 void CHyprOpenGLImpl::renderTexturePrimitive(CRenderContext& ctx, SP<ITexture> tex, const CBox& box) {
@@ -2057,13 +2107,11 @@ void CHyprOpenGLImpl::renderTexturePrimitive(CRenderContext& ctx, SP<ITexture> t
     auto shader = useShader(getShaderVariant(SH_FRAG_PASSTHRURGBA));
     shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
     shader->setUniformInt(SHADER_TEX, 0);
-    glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+    bindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
     drawArraysWithDamage(ctx, ctx.m_data.damage, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
 
     disableScissor();
-    glBindVertexArray(0);
-    tex->unbind();
 }
 
 void CHyprOpenGLImpl::renderTextureMatte(CRenderContext& ctx, SP<ITexture> tex, const CBox& box, SP<IFramebuffer> matte) {
@@ -2090,13 +2138,11 @@ void CHyprOpenGLImpl::renderTextureMatte(CRenderContext& ctx, SP<ITexture> tex, 
     auto matteTex = matte->getTexture();
     matteTex->bind();
 
-    glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+    bindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
     drawArraysWithDamage(ctx, ctx.m_data.damage, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
 
     disableScissor();
-    glBindVertexArray(0);
-    tex->unbind();
 }
 
 void CHyprOpenGLImpl::renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITexture> tex, const CBox& box, const STextureRenderData& data) {
@@ -2282,6 +2328,17 @@ static SShaderVariant getDecoVariant(CRenderContext& ctx) {
     return {.features = features, .sourceTF = settings.sourceTF, .targetTF = settings.targetTF};
 }
 
+namespace {
+    void subtractRoundedInterior(CRegion& region, const CBox& box, double edgeInset, double cornerInset) {
+        if (std::abs(box.rot) >= 1e-5)
+            return;
+        if (box.width > 2.0 * cornerInset && box.height > 2.0 * edgeInset)
+            region.subtract(CBox{box.x + cornerInset, box.y + edgeInset, box.width - 2.0 * cornerInset, box.height - 2.0 * edgeInset});
+        if (box.width > 2.0 * edgeInset && box.height > 2.0 * cornerInset)
+            region.subtract(CBox{box.x + edgeInset, box.y + cornerInset, box.width - 2.0 * edgeInset, box.height - 2.0 * cornerInset});
+    }
+}
+
 void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const Config::CGradientValueData& grad, SBorderRenderData data) {
     auto& m_renderData = ctx.m_data;
     RASSERT((box.width > 0 && box.height > 0), "Tried to render rect with width/height < 0!");
@@ -2313,7 +2370,9 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
     const auto outerRound = data.outerRound == Math::SCornerRadii{-1.F} ? round : (data.outerRound * modifScale).clamped(newBox.size());
 
     CRegion    borderRegion = clippedDamage(ctx, newBox);
-    borderRegion.subtract(innerBox.copy().expand(-scaledBorderSize - std::max(round.max(), outerRound.max())));
+    const auto maxCornerR   = std::ceil(std::max(round.max(), outerRound.max()));
+    const auto edgePad      = sc<double>(scaledBorderSize) + 2.0;
+    subtractRoundedInterior(borderRegion, innerBox, edgePad, edgePad + maxCornerR);
     if (borderRegion.empty())
         return;
 
@@ -2323,26 +2382,34 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
     blend(true);
 
     WP<CShader> shader;
+    const bool  isSolidBorder = grad.m_colors.size() == 1;
+    const auto  gradFeat      = isSolidBorder ? SH_FEAT_UNKNOWN : SH_FEAT_GRADIENT;
 
     const bool  skipCM = !m_cmSupported || !Render::renderer()->workBufferImageDescription(ctx)->needsCM(getDefaultImageDescription());
     if (!skipCM) {
-        shader = useShader(getShaderVariant(SH_FRAG_BORDER1, getDecoVariant(ctx)));
+        auto v = getDecoVariant(ctx);
+        v.features |= gradFeat;
+        shader = useShader(getShaderVariant(SH_FRAG_BORDER1, v));
         passCMUniforms(ctx, shader, getDefaultImageDescription());
     } else
-        shader = useShader(getShaderVariant(SH_FRAG_BORDER1, SH_FEAT_ROUNDING | globalFeatures(ctx)));
+        shader = useShader(getShaderVariant(SH_FRAG_BORDER1, SH_FEAT_ROUNDING | gradFeat | globalFeatures(ctx)));
 
     shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
-    shader->setUniform4fv(SHADER_GRADIENT, grad.m_colorsOkLabA.size() / 4, grad.m_colorsOkLabA);
-    shader->setUniformInt(SHADER_GRADIENT_LENGTH, grad.m_colorsOkLabA.size() / 4);
-    shader->setUniformFloat(SHADER_ANGLE, sc<int>(grad.m_angle / (std::numbers::pi / 180.0)) % 360 * (std::numbers::pi / 180.0));
-    shader->setUniformFloat(SHADER_ALPHA, data.a);
-    shader->setUniformInt(SHADER_GRADIENT2_LENGTH, 0);
+    if (isSolidBorder) {
+        shader->setUniformFloat4(SHADER_COLOR, sc<float>(grad.m_colors[0].r), sc<float>(grad.m_colors[0].g), sc<float>(grad.m_colors[0].b), sc<float>(grad.m_colors[0].a));
+    } else {
+        shader->setUniform4fv(SHADER_GRADIENT, grad.m_colorsOkLabA.size() / 4, grad.m_colorsOkLabA);
+        shader->setUniformInt(SHADER_GRADIENT_LENGTH, grad.m_colorsOkLabA.size() / 4);
+        shader->setUniformFloat(SHADER_ANGLE, sc<int>(grad.m_angle / (std::numbers::pi / 180.0)) % 360 * (std::numbers::pi / 180.0));
+        shader->setUniformInt(SHADER_GRADIENT2_LENGTH, 0);
 
-    // Transformed sources are drawn into a cropped canvas, but the gradient stays monitor-relative.
-    const auto MONITOR_OFFSET = m_renderData.renderingTransformedSource ? box.pos() - innerBox.pos() : Vector2D{};
-    const auto GRADIENT_UV    = resolveBorderGradientUV(newBox, m_renderData.pMonitor->m_transformedSize, grad.m_wholeMonitor, MONITOR_OFFSET);
-    shader->setUniformFloat4(SHADER_GRADIENT_UV, GRADIENT_UV.x, GRADIENT_UV.y, GRADIENT_UV.w, GRADIENT_UV.h);
-    shader->setUniformFloat4(SHADER_GRADIENT2_UV, 0.F, 0.F, 1.F, 1.F);
+        // Transformed sources are drawn into a cropped canvas, but the gradient stays monitor-relative.
+        const auto MONITOR_OFFSET = m_renderData.renderingTransformedSource ? box.pos() - innerBox.pos() : Vector2D{};
+        const auto GRADIENT_UV    = resolveBorderGradientUV(newBox, m_renderData.pMonitor->m_transformedSize, grad.m_wholeMonitor, MONITOR_OFFSET);
+        shader->setUniformFloat4(SHADER_GRADIENT_UV, GRADIENT_UV.x, GRADIENT_UV.y, GRADIENT_UV.w, GRADIENT_UV.h);
+        shader->setUniformFloat4(SHADER_GRADIENT2_UV, 0.F, 0.F, 1.F, 1.F);
+    }
+    shader->setUniformFloat(SHADER_ALPHA, data.a);
 
     const auto TOPLEFT  = newBox.pos();
     const auto FULLSIZE = newBox.size();
@@ -2355,11 +2422,9 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
     shader->setUniformFloat(SHADER_ROUNDING_POWER, data.roundingPower);
     shader->setUniformFloat(SHADER_THICK, scaledBorderSize);
 
-    glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+    bindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
     drawArraysWithDamage(ctx, borderRegion, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
-
-    glBindVertexArray(0);
 
     blend(BLEND);
 }
@@ -2396,7 +2461,9 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
     const auto outerRound = data.outerRound == Math::SCornerRadii{-1.F} ? round : (data.outerRound * modifScale).clamped(newBox.size());
 
     CRegion    borderRegion = clippedDamage(ctx, newBox);
-    borderRegion.subtract(innerBox.copy().expand(-scaledBorderSize - std::max(round.max(), outerRound.max())));
+    const auto maxCornerR   = std::ceil(std::max(round.max(), outerRound.max()));
+    const auto edgePad      = sc<double>(scaledBorderSize) + 2.0;
+    subtractRoundedInterior(borderRegion, innerBox, edgePad, edgePad + maxCornerR);
     if (borderRegion.empty())
         return;
 
@@ -2408,10 +2475,12 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
     WP<CShader> shader;
     const bool  skipCM = !m_cmSupported || !Render::renderer()->workBufferImageDescription(ctx)->needsCM(getDefaultImageDescription());
     if (!skipCM) {
-        shader = useShader(getShaderVariant(SH_FRAG_BORDER1, getDecoVariant(ctx)));
+        auto v = getDecoVariant(ctx);
+        v.features |= SH_FEAT_GRADIENT;
+        shader = useShader(getShaderVariant(SH_FRAG_BORDER1, v));
         passCMUniforms(ctx, shader, getDefaultImageDescription());
     } else
-        shader = useShader(getShaderVariant(SH_FRAG_BORDER1, SH_FEAT_ROUNDING | globalFeatures(ctx)));
+        shader = useShader(getShaderVariant(SH_FRAG_BORDER1, SH_FEAT_ROUNDING | SH_FEAT_GRADIENT | globalFeatures(ctx)));
 
     shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
     shader->setUniform4fv(SHADER_GRADIENT, grad1.m_colorsOkLabA.size() / 4, grad1.m_colorsOkLabA);
@@ -2441,11 +2510,10 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
     shader->setUniformFloat(SHADER_ROUNDING_POWER, data.roundingPower);
     shader->setUniformFloat(SHADER_THICK, scaledBorderSize);
 
-    glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+    bindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
     drawArraysWithDamage(ctx, borderRegion, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
 
-    glBindVertexArray(0);
     blend(BLEND);
 }
 
@@ -2490,7 +2558,7 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
                                         .clamped(scaledWindowBox.size());
                 hasCutout         = true;
 
-                drawRegion.subtract(scaledWindowBox.copy().expand(-std::ceil(cutoutRadius.max())));
+                subtractRoundedInterior(drawRegion, scaledWindowBox, 2.0, std::ceil(cutoutRadius.max()) + 1.0);
             }
         }
     }
@@ -2505,25 +2573,25 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
 
     blend(true);
 
-    const auto TF      = m_renderData.currentFB->imageDescription()->value().transferFunction;
-    const bool needsCM = TF != CM_TRANSFER_FUNCTION_EXT_LINEAR;
-    auto       shader  = useShader(getShaderVariant(SH_FRAG_SHADOW, (needsCM ? SH_FEAT_CM : SH_FEAT_UNKNOWN) | globalFeatures(ctx), TF));
-
-    shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
-
     CHyprColor color;
     if (!grad1.m_colors.empty())
         color = grad1.m_colors[0];
 
     const auto converted     = Render::renderer()->getConvertedColor(ctx, color.stripA());
     const bool isSolidShadow = grad1.m_colorsOkLabA.size() <= 4 && grad2.m_colorsOkLabA.empty();
+    const bool isPureBlack   = isSolidShadow && converted.r == 0.F && converted.g == 0.F && converted.b == 0.F;
+
+    const auto TF       = m_renderData.currentFB->imageDescription()->value().transferFunction;
+    const bool needsCM  = m_cmSupported && TF != CM_TRANSFER_FUNCTION_EXT_LINEAR && !isPureBlack;
+    const auto features = (needsCM ? SH_FEAT_CM : SH_FEAT_UNKNOWN) | (isSolidShadow ? SH_FEAT_UNKNOWN : SH_FEAT_GRADIENT) | globalFeatures(ctx);
+    auto       shader   = useShader(getShaderVariant(SH_FRAG_SHADOW, features, TF));
+
+    shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
+
     shader->setUniformFloat4(SHADER_COLOR, converted.r, converted.g, converted.b, color.a);
     shader->setUniformFloat4(SHADER_COLOR_SRGB, color.r, color.g, color.b, color.a);
 
-    if (isSolidShadow) {
-        shader->setUniformInt(SHADER_GRADIENT_LENGTH, 0);
-        shader->setUniformInt(SHADER_GRADIENT2_LENGTH, 0);
-    } else {
+    if (!isSolidShadow) {
         shader->setUniform4fv(SHADER_GRADIENT, grad1.m_colorsOkLabA.size() / 4, grad1.m_colorsOkLabA);
         shader->setUniformInt(SHADER_GRADIENT_LENGTH, grad1.m_colorsOkLabA.size() / 4);
         shader->setUniformFloat(SHADER_ANGLE, sc<int>(grad1.m_angle / (std::numbers::pi / 180.0)) % 360 * (std::numbers::pi / 180.0));
@@ -2531,9 +2599,9 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
             shader->setUniform4fv(SHADER_GRADIENT2, grad2.m_colorsOkLabA.size() / 4, grad2.m_colorsOkLabA);
         shader->setUniformInt(SHADER_GRADIENT2_LENGTH, grad2.m_colorsOkLabA.size() / 4);
         shader->setUniformFloat(SHADER_ANGLE2, sc<int>(grad2.m_angle / (std::numbers::pi / 180.0)) % 360 * (std::numbers::pi / 180.0));
+        shader->setUniformFloat(SHADER_GRADIENT_LERP, lerp);
     }
     shader->setUniformFloat(SHADER_ALPHA, a);
-    shader->setUniformFloat(SHADER_GRADIENT_LERP, lerp);
 
     const float modifScale  = ctx.m_data.renderModif.combinedScale();
     const float scaledRange = range * modifScale;
@@ -2556,11 +2624,9 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
     shader->setUniformFloat4(SHADER_THICK, hasCutout ? cutoutRadius.topLeft : 0.F, hasCutout ? cutoutRadius.topRight : 0.F, hasCutout ? cutoutRadius.bottomRight : 0.F,
                              hasCutout ? cutoutRadius.bottomLeft : 0.F);
 
-    glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+    bindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
     drawArraysWithDamage(ctx, drawRegion, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
-
-    glBindVertexArray(0);
 }
 
 void CHyprOpenGLImpl::renderInnerGlow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad,
@@ -2582,6 +2648,12 @@ void CHyprOpenGLImpl::renderInnerGlow(CRenderContext& ctx, const CBox& box, Math
     ctx.m_data.renderModif.applyToBox(newBox);
 
     CRegion drawRegion = clippedDamage(ctx, newBox);
+    if (drawRegion.empty())
+        return;
+
+    round                  = round.clamped(Vector2D{newBox.width, newBox.height});
+    const double edgeInset = std::ceil(sc<double>(range) + 2.0);
+    subtractRoundedInterior(drawRegion, newBox, edgeInset, std::ceil(sc<double>(range) + std::max(sc<double>(round.max()), sc<double>(range) / 6.0) + 2.0));
     if (drawRegion.empty())
         return;
 
@@ -2607,22 +2679,27 @@ void CHyprOpenGLImpl::renderInnerGlow(CRenderContext& ctx, const CBox& box, Math
     if (!grad1.m_colors.empty())
         color = grad1.m_colors[0];
 
+    const bool isSolidGlow = grad1.m_colorsOkLabA.size() <= 4 && grad2.m_colorsOkLabA.empty();
     shader->setUniformFloat4(SHADER_COLOR, color.r, color.g, color.b, color.a);
 
-    shader->setUniform4fv(SHADER_GRADIENT, grad1.m_colorsOkLabA.size() / 4, grad1.m_colorsOkLabA);
-    shader->setUniformInt(SHADER_GRADIENT_LENGTH, grad1.m_colorsOkLabA.size() / 4);
-    shader->setUniformFloat(SHADER_ANGLE, sc<int>(grad1.m_angle / (std::numbers::pi / 180.0)) % 360 * (std::numbers::pi / 180.0));
-    if (!grad2.m_colorsOkLabA.empty())
-        shader->setUniform4fv(SHADER_GRADIENT2, grad2.m_colorsOkLabA.size() / 4, grad2.m_colorsOkLabA);
-    shader->setUniformInt(SHADER_GRADIENT2_LENGTH, grad2.m_colorsOkLabA.size() / 4);
-    shader->setUniformFloat(SHADER_ANGLE2, sc<int>(grad2.m_angle / (std::numbers::pi / 180.0)) % 360 * (std::numbers::pi / 180.0));
+    if (isSolidGlow) {
+        shader->setUniformInt(SHADER_GRADIENT_LENGTH, 0);
+        shader->setUniformInt(SHADER_GRADIENT2_LENGTH, 0);
+    } else {
+        shader->setUniform4fv(SHADER_GRADIENT, grad1.m_colorsOkLabA.size() / 4, grad1.m_colorsOkLabA);
+        shader->setUniformInt(SHADER_GRADIENT_LENGTH, grad1.m_colorsOkLabA.size() / 4);
+        shader->setUniformFloat(SHADER_ANGLE, sc<int>(grad1.m_angle / (std::numbers::pi / 180.0)) % 360 * (std::numbers::pi / 180.0));
+        if (!grad2.m_colorsOkLabA.empty())
+            shader->setUniform4fv(SHADER_GRADIENT2, grad2.m_colorsOkLabA.size() / 4, grad2.m_colorsOkLabA);
+        shader->setUniformInt(SHADER_GRADIENT2_LENGTH, grad2.m_colorsOkLabA.size() / 4);
+        shader->setUniformFloat(SHADER_ANGLE2, sc<int>(grad2.m_angle / (std::numbers::pi / 180.0)) % 360 * (std::numbers::pi / 180.0));
+    }
     shader->setUniformFloat(SHADER_ALPHA, a);
     shader->setUniformFloat(SHADER_GRADIENT_LERP, lerp);
 
     const auto TOPLEFT     = Vector2D(0, 0);
     const auto BOTTOMRIGHT = Vector2D(newBox.width, newBox.height);
     const auto FULLSIZE    = Vector2D(newBox.width, newBox.height);
-    round                  = round.clamped(FULLSIZE);
 
     shader->setUniformFloat2(SHADER_TOP_LEFT, sc<float>(TOPLEFT.x), sc<float>(TOPLEFT.y));
     shader->setUniformFloat2(SHADER_BOTTOM_RIGHT, sc<float>(BOTTOMRIGHT.x), sc<float>(BOTTOMRIGHT.y));
@@ -2632,11 +2709,9 @@ void CHyprOpenGLImpl::renderInnerGlow(CRenderContext& ctx, const CBox& box, Math
     shader->setUniformFloat(SHADER_RANGE, range);
     shader->setUniformFloat(SHADER_SHADOW_POWER, GLOWPOWER);
 
-    glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+    bindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
     drawArraysWithDamage(ctx, drawRegion, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
-
-    glBindVertexArray(0);
 }
 
 bool CHyprOpenGLImpl::saveBufferForMirror(CRenderContext& ctx, const CBox& box) {
@@ -2678,6 +2753,14 @@ WP<CShader> CHyprOpenGLImpl::useShader(WP<CShader> prog) {
     m_currentProgram = prog->program();
 
     return prog;
+}
+
+void CHyprOpenGLImpl::useRawProgram(GLuint prog) {
+    if (m_currentProgram == prog)
+        return;
+
+    glUseProgram(prog);
+    m_currentProgram = prog;
 }
 
 void CHyprOpenGLImpl::destroyMonitorResources(PHLMONITORREF pMonitor) {
@@ -2765,6 +2848,19 @@ void CHyprOpenGLImpl::bindArrayBuffer(GLuint buffer) {
 
     GLCALL(glBindBuffer(GL_ARRAY_BUFFER, buffer));
     m_boundArrayBuffer = buffer;
+}
+
+void CHyprOpenGLImpl::bindVertexArray(GLuint vao) {
+    if (m_boundVao == vao)
+        return;
+
+    GLCALL(glBindVertexArray(vao));
+    m_boundVao = vao;
+}
+
+void CHyprOpenGLImpl::onVertexArrayDeleted(GLuint vao) {
+    if (m_boundVao == vao)
+        m_boundVao = 0;
 }
 
 void CHyprOpenGLImpl::bindFramebuffer(GLenum target, GLuint fb) {

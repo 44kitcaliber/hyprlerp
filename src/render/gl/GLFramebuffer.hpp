@@ -4,6 +4,7 @@
 #include "../Texture.hpp"
 #include "../Framebuffer.hpp"
 #include <drm_fourcc.h>
+#include <span>
 
 namespace Render::GL {
     class CGLFramebuffer : public IFramebuffer {
@@ -22,6 +23,10 @@ namespace Render::GL {
         void   unbind();
         GLuint getFBID();
         void   invalidate(const std::vector<GLenum>& attachments);
+        void   invalidate(std::span<const GLenum> attachments);
+        bool   isInvalidated() const {
+            return m_invalidated;
+        }
 
         // clear at most once per invalidate()
         void clearAfterInvalidation();
@@ -30,9 +35,10 @@ namespace Render::GL {
         bool internalAlloc(int w, int h, DRMFormat format = DRM_FORMAT_ARGB8888) override;
 
       private:
-        GLuint m_fb      = -1;
-        bool   m_tempBuf = false;
-        bool   m_cleared = false;
+        GLuint m_fb          = -1;
+        bool   m_tempBuf     = false;
+        bool   m_cleared     = false;
+        bool   m_invalidated = false;
 
         // hyprlerp: lazy stencil attachment state
         bool m_stencilAttached = false;

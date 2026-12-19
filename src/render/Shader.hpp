@@ -223,8 +223,8 @@ class CShader {
     void   setUniformFloat2(eShaderUniform location, GLfloat v0, GLfloat v1);
     void   setUniformFloat3(eShaderUniform location, GLfloat v0, GLfloat v1, GLfloat v2);
     void   setUniformFloat4(eShaderUniform location, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3);
-    void   setUniformMatrix3fv(eShaderUniform location, GLsizei count, GLboolean transpose, std::array<GLfloat, 9> value);
-    void   setUniformMatrix4x2fv(eShaderUniform location, GLsizei count, GLboolean transpose, std::array<GLfloat, 8> value);
+    void   setUniformMatrix3fv(eShaderUniform location, GLsizei count, GLboolean transpose, const std::array<GLfloat, 9>& value);
+    void   setUniformMatrix4x2fv(eShaderUniform location, GLsizei count, GLboolean transpose, const std::array<GLfloat, 8>& value);
     void   setUniform1fv(eShaderUniform location, GLsizei count, std::span<const float> value);
     void   setUniform2fv(eShaderUniform location, GLsizei count, std::span<const float> value);
     void   setUniform4fv(eShaderUniform location, GLsizei count, std::span<const float> value);
@@ -274,5 +274,6 @@ class CShader {
     GLuint      m_pendingVert     = 0;
     GLuint      m_pendingFrag     = 0;
     bool        m_loadedFromCache = false;
+    bool        m_usesSharedVao   = false;
     std::string m_pendingCacheKey;
 };

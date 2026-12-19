@@ -36,6 +36,9 @@ bool Render::attachSurfaceBufferReleaseFences(std::vector<SSurfaceBufferUse>& us
 }
 
 void Render::releaseSurfaceBuffersOnReadable(Hyprutils::OS::CFileDescriptor fd, std::vector<SSurfaceBufferUse> uses, std::function<void()> callback) {
+    if (uses.empty() && !callback)
+        return;
+
     EventLoop::mgr()->doOnReadable(std::move(fd), [buffers = std::move(uses), callback = std::move(callback)]() mutable {
         buffers.clear();
         if (callback)

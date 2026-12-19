@@ -91,6 +91,12 @@ void CGLElementRenderer::draw(CRenderContext& ctx, WP<CTexPassElement> element, 
     const bool  FORCE_BLUR_BLEND      = m_data.forceBlurBlend || LIQUID_ACTIVE || BLUR_MASK_ACTIVE || BLUR_SHAPES_ACTIVE;
     const bool  BYPASSES_BLUR_WRAPPER = m_data.blur && FORCE_BLUR_BLEND;
 
+    const bool  prevBlend  = Render::GL::gl()->blendEnabled();
+    const bool  opaqueDraw = m_data.tex && (m_data.tex->m_type == TEXTURE_RGBX || m_data.tex->m_opaque) && m_data.a >= 1.F && m_data.overallA >= 1.F && m_data.round.max() == 0.F &&
+        !m_data.blur && !m_data.discardActive && !m_data.motionBlur.enabled && std::abs(m_data.box.rot) < 0.0001F && !ctx.m_gl.applyFinalShader;
+    if (opaqueDraw && prevBlend)
+        Render::GL::gl()->blend(false);
+
     Render::GL::gl()->renderTexture(
         ctx, //
         m_data.tex, m_data.box,
@@ -133,6 +139,9 @@ void CGLElementRenderer::draw(CRenderContext& ctx, WP<CTexPassElement> element, 
             .liquidDirectShape           = m_data.liquidDirectShape,
             .blurShapes                  = BLUR_SHAPES_ACTIVE ? std::span<const SBlurShape>{m_data.blurShapesRender} : std::span<const SBlurShape>{},
         });
+
+    if (opaqueDraw && prevBlend)
+        Render::GL::gl()->blend(true);
 };
 
 void CGLElementRenderer::draw(CRenderContext& ctx, WP<CTextureMatteElement> element, const CRegion& damage) {

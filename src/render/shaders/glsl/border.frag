@@ -5,12 +5,15 @@
 precision     highp float;
 in vec2       v_texcoord;
 
+#include "defines.h"
+
 uniform mat3  targetPrimariesXYZ;
 
 uniform vec2  fullSizeUntransformed;
 uniform vec4  radiusOuter;
 uniform float thick;
 
+#if USE_GRADIENT
 // Gradients are in OkLabA!!!! {l, a, b, alpha}
 uniform vec4  gradient[10];
 uniform vec4  gradient2[10];
@@ -21,19 +24,23 @@ uniform float angle2;
 uniform float gradientLerp;
 uniform vec4  gradientUV;
 uniform vec4  gradient2UV;
+#else
+uniform vec4  color;
+#endif
 uniform float alpha;
 
 uniform vec4  radius;
 uniform float roundingPower;
 uniform vec2  topLeft;
 uniform vec2  fullSize;
-#include "defines.h"
 
 const int sourceTF = SOURCE_TF;
 const int targetTF = TARGET_TF;
 
 #include "rounding.glsl"
+#if USE_CM
 #include "CM.glsl"
+#endif
 #include "border.glsl"
 
 layout(location = 0) out vec4 fragColor;
@@ -46,8 +53,14 @@ void main() {
 #else
     fragColor =
 #endif
-        getBorder(v_texcoord, alpha, fullSizeUntransformed, radiusOuter, thick, radius, roundingPower, topLeft, fullSize, gradientLength, gradient, angle, gradient2Length,
-                  gradient2, angle2, gradientLerp, gradientUV, gradient2UV
+        getBorder(v_texcoord, alpha, fullSizeUntransformed, radiusOuter, thick, radius, roundingPower, topLeft, fullSize
+#if USE_GRADIENT
+                  ,
+                  gradientLength, gradient, angle, gradient2Length, gradient2, angle2, gradientLerp, gradientUV, gradient2UV
+#else
+                  ,
+                  color
+#endif
 #if USE_CM
                   ,
                   sourceTF, targetTF, convertMatrix, srcTFRange, dstTFRange

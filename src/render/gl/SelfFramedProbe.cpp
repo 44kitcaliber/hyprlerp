@@ -1,5 +1,6 @@
 #include "SelfFramedProbe.hpp"
 
+#include "AsyncReadback.hpp"
 #include "../../desktop/view/WLSurface.hpp"
 #include "../../desktop/view/window/Window.hpp"
 #include "../../fullscreen/FullscreenController.hpp"
@@ -66,10 +67,7 @@ namespace Render::GL::SelfFramedProbe {
             bool              confirmed         = false;
 
             // Active async PBO job (destroyed immediately after harvest so idle VRAM == 0).
-            GLuint                              pbo          = 0;
-            size_t                              totalBytes   = 0;
-            GLsync                              fence        = nullptr;
-            bool                                inFlight     = false;
+            SAsyncReadbackJob                   job;
             Vector2D                            pxPerLogical = {1.0, 1.0};
             std::optional<std::array<GLint, 4>> swizzle;
             std::array<SStripSpec, 8>           strips = {};
@@ -78,16 +76,7 @@ namespace Render::GL::SelfFramedProbe {
         std::unordered_map<const void*, SProbeEntry> g_entries;
 
         void                                         releaseJobGL(SProbeEntry& entry) {
-            if (entry.fence) {
-                glDeleteSync(entry.fence);
-                entry.fence = nullptr;
-            }
-            if (entry.pbo != 0) {
-                glDeleteBuffers(1, &entry.pbo);
-                entry.pbo = 0;
-            }
-            entry.totalBytes = 0;
-            entry.inFlight   = false;
+            entry.job.release();
         }
 
         void pruneExpired() {
@@ -149,7 +138,10 @@ namespace Render::GL::SelfFramedProbe {
                 g_scratchW = newW;
                 g_scratchH = newH;
             }
-            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_scratchFB);
+            if (Render::GL::gl())
+                Render::GL::gl()->bindFramebuffer(GL_DRAW_FRAMEBUFFER, g_scratchFB);
+            else
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_scratchFB);
             glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_scratchTex, 0);
             return glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
         }
@@ -338,34 +330,18 @@ namespace Render::GL::SelfFramedProbe {
         }
 
         void harvest(const PHLWINDOW& window, SProbeEntry& entry) {
-            if (entry.fence) {
-                const GLenum wait = glClientWaitSync(entry.fence, 0, 0);
-                if (wait == GL_TIMEOUT_EXPIRED) {
-                    Render::renderer()->damageWindow(window);
-                    return;
-                }
-
-                glDeleteSync(entry.fence);
-                entry.fence = nullptr;
-
-                if (wait == GL_WAIT_FAILED) {
-                    releaseJobGL(entry);
-                    return;
-                }
+            const auto status = entry.job.poll();
+            if (status == SAsyncReadbackJob::ePollStatus::PENDING) {
+                Render::renderer()->damageWindow(window);
+                return;
             }
-
-            if (entry.pbo == 0 || entry.totalBytes == 0) {
+            if (status == SAsyncReadbackJob::ePollStatus::FAILED) {
                 releaseJobGL(entry);
                 return;
             }
 
             SScanStrips sampled{};
-            bool        mappedOk = false;
-
-            glBindBuffer(GL_PIXEL_PACK_BUFFER, entry.pbo);
-            const auto* mapped = rc<const uint8_t*>(glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, sc<GLsizeiptr>(entry.totalBytes), GL_MAP_READ_BIT));
-            if (mapped) {
-                mappedOk                   = true;
+            const bool  mappedOk = entry.job.mapAndRead([&](const uint8_t* mapped) {
                 sampled.topEdgeMaxAlpha    = maxAlphaInStrip(mapped + entry.strips[0].offsetBytes, sc<size_t>(entry.strips[0].w) * sc<size_t>(entry.strips[0].h), entry.swizzle);
                 sampled.bottomEdgeMaxAlpha = maxAlphaInStrip(mapped + entry.strips[1].offsetBytes, sc<size_t>(entry.strips[1].w) * sc<size_t>(entry.strips[1].h), entry.swizzle);
                 sampled.leftEdgeMaxAlpha   = maxAlphaInStrip(mapped + entry.strips[2].offsetBytes, sc<size_t>(entry.strips[2].w) * sc<size_t>(entry.strips[2].h), entry.swizzle);
@@ -374,9 +350,7 @@ namespace Render::GL::SelfFramedProbe {
                 sampled.hScan2             = extractAlphaVector(mapped + entry.strips[5].offsetBytes, sc<size_t>(entry.strips[5].w) * sc<size_t>(entry.strips[5].h), entry.swizzle);
                 sampled.vScan1             = extractAlphaVector(mapped + entry.strips[6].offsetBytes, sc<size_t>(entry.strips[6].w) * sc<size_t>(entry.strips[6].h), entry.swizzle);
                 sampled.vScan2             = extractAlphaVector(mapped + entry.strips[7].offsetBytes, sc<size_t>(entry.strips[7].w) * sc<size_t>(entry.strips[7].h), entry.swizzle);
-                glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
-            }
-            glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+            });
 
             releaseJobGL(entry);
 
@@ -421,14 +395,8 @@ namespace Render::GL::SelfFramedProbe {
             if (totalBytes == 0)
                 return;
 
-            releaseJobGL(entry);
-
-            glGenBuffers(1, &entry.pbo);
-            if (entry.pbo == 0)
+            if (!entry.job.beginRead(totalBytes, 4))
                 return;
-
-            glBindBuffer(GL_PIXEL_PACK_BUFFER, entry.pbo);
-            glBufferData(GL_PIXEL_PACK_BUFFER, sc<GLsizeiptr>(totalBytes), nullptr, GL_STREAM_READ);
 
             Render::GL::CFramebufferBindingGuard fbGuard{glBackend};
             const bool                           prevScissor = glBackend->getCapStatus(GL_SCISSOR_TEST);
@@ -445,8 +413,6 @@ namespace Render::GL::SelfFramedProbe {
                 releaseJobGL(entry);
                 return;
             }
-
-            glPixelStorei(GL_PACK_ALIGNMENT, 4);
 
             const bool wide = isWideFormat(tex->m_drmFormat);
             bool       ok   = true;
@@ -473,9 +439,9 @@ namespace Render::GL::SelfFramedProbe {
 
             glBackend->bindFramebuffer(GL_READ_FRAMEBUFFER, g_readFB);
             glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
-            glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
 
-            if (!ok) {
+            if (!ok || !entry.job.finishRead()) {
+                glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
                 releaseJobGL(entry);
                 return;
             }
@@ -483,15 +449,12 @@ namespace Render::GL::SelfFramedProbe {
             const auto format      = tex->isDMA() ? nullptr : Hyprgraphics::Egl::getPixelFormatFromDRM(tex->m_drmFormat);
             entry.swizzle          = format ? format->swizzle : std::nullopt;
             entry.strips           = strips;
-            entry.totalBytes       = totalBytes;
             entry.pxPerLogical     = pxPerLogical;
             entry.lastTexSize      = tex->m_size;
             entry.lastRawSampleBox = sampleBox;
             entry.lastLogicalSize  = window->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
             entry.lastTexID        = tex->m_texID;
             entry.lastOpaqueEmpty  = opaqueEmpty;
-            entry.fence            = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-            entry.inFlight         = true;
 
             // Wake VFR once to harvest the fence on the next vblank.
             Render::renderer()->damageWindow(window);
@@ -562,7 +525,7 @@ namespace Render::GL::SelfFramedProbe {
         const bool isDragging =
             Layout::mgr() && Layout::mgr()->dragController() && Layout::mgr()->dragController()->target() && Layout::mgr()->dragController()->target()->window() == window;
         if (isMaximizedOrFS || isDragging) {
-            if (auto it = g_entries.find(window.get()); it != g_entries.end() && it->second.inFlight)
+            if (auto it = g_entries.find(window.get()); it != g_entries.end() && it->second.job.active())
                 releaseJobGL(it->second);
             return;
         }
@@ -586,7 +549,7 @@ namespace Render::GL::SelfFramedProbe {
 
         if (it == g_entries.end()) {
             if (g_entries.size() >= MAX_TRACKED_WINDOWS) {
-                auto victim = std::ranges::find_if(g_entries, [](const auto& kv) { return !kv.second.inFlight; });
+                auto victim = std::ranges::find_if(g_entries, [](const auto& kv) { return !kv.second.job.active(); });
                 if (victim == g_entries.end())
                     victim = g_entries.begin();
                 releaseJobGL(victim->second);
@@ -597,7 +560,7 @@ namespace Render::GL::SelfFramedProbe {
 
         auto& entry = it->second;
 
-        if (entry.inFlight) {
+        if (entry.job.active()) {
             harvest(window, entry);
             return;
         }

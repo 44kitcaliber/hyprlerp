@@ -20,6 +20,7 @@ uniform float range;
 uniform float shadowPower;
 uniform vec4  thick;
 
+#if USE_GRADIENT
 // Gradients are in OkLabA!!!! {l, a, b, alpha}
 uniform vec4  gradient[10];
 uniform vec4  gradient2[10];
@@ -28,6 +29,7 @@ uniform int   gradient2Length;
 uniform float angle;
 uniform float angle2;
 uniform float gradientLerp;
+#endif
 uniform float alpha;
 
 #if USE_CM
@@ -47,8 +49,11 @@ void main() {
 #else
     fragColor =
 #endif
-        getShadow(pixColor, colorSRGB, v_texcoord, radius, roundingPower, topLeft, fullSize, range, shadowPower, bottomRight, windowTopLeft, windowBottomRight, thick,
-                  gradientLength, gradient, angle, gradient2Length, gradient2, angle2, gradientLerp, alpha
+        getShadow(pixColor, colorSRGB, v_texcoord, radius, roundingPower, topLeft, fullSize, range, shadowPower, bottomRight, windowTopLeft, windowBottomRight, thick, alpha
+#if USE_GRADIENT
+                  ,
+                  gradientLength, gradient, angle, gradient2Length, gradient2, angle2, gradientLerp
+#endif
 #if USE_CM
                   ,
                   sourceTF

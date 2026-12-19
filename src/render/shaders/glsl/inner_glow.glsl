@@ -16,7 +16,18 @@ float innerGlowAlpha(float distFromEdge, float range, float glowPower) {
     if (distFromEdge <= 0.0)
         return 1.0;
 
-    return pow(1.0 - distFromEdge / range, glowPower);
+    float t = 1.0 - distFromEdge / range;
+    if (glowPower == 1.0)
+        return t;
+    if (glowPower == 2.0)
+        return t * t;
+    if (glowPower == 3.0)
+        return t * t * t;
+    if (glowPower == 4.0) {
+        float t2 = t * t;
+        return t2 * t2;
+    }
+    return pow(t, glowPower);
 }
 
 float innerGlowSmin(float a, float b, float k) {
@@ -53,10 +64,7 @@ vec4
 #endif
 #endif
     ) {
-    vec2 pixCoord = fullSize * v_texcoord;
-
-    if (gradientLength > 0 || gradient2Length > 0)
-        pixColor = getColorForCoord(v_texcoord, gradientLength, gradient, angle, gradient2Length, gradient2, angle2, gradientLerp);
+    vec2  pixCoord = fullSize * v_texcoord;
 
     // Match the border's inner corner contour and antialiasing.
     vec2  cornerCoord = pixCoord - fullSize * 0.5;
@@ -64,12 +72,13 @@ vec4
     cornerCoord       = abs(cornerCoord) - (fullSize * 0.5 - radius);
     cornerCoord      += vec2(1.0) / fullSize;
 
+    float cornerAlpha = 1.0;
     if (radius > 0.0 && min(cornerCoord.x, cornerCoord.y) > 0.0) {
         float dist = distanceWithRounding(cornerCoord, roundingPower);
         if (dist > radius + SMOOTHING_CONSTANT)
             discard;
 
-        pixColor.a *= 1.0 - smoothstep(radius - SMOOTHING_CONSTANT, radius + SMOOTHING_CONSTANT, dist);
+        cornerAlpha = 1.0 - smoothstep(radius - SMOOTHING_CONSTANT, radius + SMOOTHING_CONSTANT, dist);
     }
 
     // smooth-min of edge distances for rounded glow contours
@@ -82,8 +91,14 @@ vec4
     float distFromEdge = innerGlowSmin(innerGlowSmin(distT, distB, k), innerGlowSmin(distL, distR, k), k);
 
     float additionalAlpha = alpha * innerGlowAlpha(distFromEdge, range, glowPower);
+    if (additionalAlpha * cornerAlpha == 0.0)
+        discard;
 
-    if (pixColor.a * additionalAlpha == 0.0)
+    if (gradientLength > 0 || gradient2Length > 0)
+        pixColor = getColorForCoord(v_texcoord, gradientLength, gradient, angle, gradient2Length, gradient2, angle2, gradientLerp);
+
+    pixColor.a *= cornerAlpha;
+    if (pixColor.a == 0.0)
         discard;
 
     // premultiply

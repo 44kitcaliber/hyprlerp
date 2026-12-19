@@ -174,9 +174,10 @@ namespace Render::GL {
             bool                   blockBlurOptimization = false;
             SP<ITexture>           blurredBG;
             SP<ITexture>           blurAlphaMatte;
-            const CRegion*         damage  = nullptr;
-            SP<CWLSurfaceResource> surface = nullptr;
-            float                  a       = 1.F;
+            const CRegion*         damage       = nullptr;
+            const CRegion*         opaqueDamage = nullptr;
+            SP<CWLSurfaceResource> surface      = nullptr;
+            float                  a            = 1.F;
             Math::SCornerRadii     round;
             float                  roundingPower = 2.F;
             std::optional<CBox>    roundingBox;
@@ -255,20 +256,27 @@ namespace Render::GL {
         void onTextureDeleted(GLuint texID);
         void blendFunc(GLenum sfactor, GLenum dfactor);
         void bindArrayBuffer(GLuint buffer);
+        void bindVertexArray(GLuint vao);
+        void onVertexArrayDeleted(GLuint vao);
         void bindFramebuffer(GLenum target, GLuint fb);
         // GL implicitly rebinds 0 on every target the deleted fb was bound to, keep the shadow in sync
-        void onFramebufferDeleted(GLuint fb);
+        void   onFramebufferDeleted(GLuint fb);
 
-        void blend(bool enabled);
-        bool blendEnabled() const;
+        GLuint sharedQuadVao();
+        GLuint sharedQuadVbo();
+        GLuint sharedUvVao();
+        GLuint sharedUvVbo();
 
-        void disableScissor();
-        void setRawScissor(int x, int y, int w, int h);
-        void scissor(CRenderContext& ctx, const CBox&, bool transform = true);
-        void scissor(CRenderContext& ctx, const pixman_box32*, bool transform = true);
-        void scissor(CRenderContext& ctx, const int x, const int y, const int w, const int h, bool transform = true);
-        void drawArraysWithDamage(CRenderContext& ctx, const CRegion& damage, bool transformDamage, GLenum mode, GLsizei count);
-        void evictHalfResMipmap(GLuint texID) {
+        void   blend(bool enabled);
+        bool   blendEnabled() const;
+
+        void   disableScissor();
+        void   setRawScissor(int x, int y, int w, int h);
+        void   scissor(CRenderContext& ctx, const CBox&, bool transform = true);
+        void   scissor(CRenderContext& ctx, const pixman_box32*, bool transform = true);
+        void   scissor(CRenderContext& ctx, const int x, const int y, const int w, const int h, bool transform = true);
+        void   drawArraysWithDamage(CRenderContext& ctx, const CRegion& damage, bool transformDamage, GLenum mode, GLsizei count);
+        void   evictHalfResMipmap(GLuint texID) {
             m_halfMipCache.evict(texID);
         }
 
@@ -287,6 +295,7 @@ namespace Render::GL {
         bool                                      initShaders(const std::string& path = "");
 
         WP<CShader>                               useShader(WP<CShader> prog);
+        void                                      useRawProgram(GLuint prog);
 
         bool                                      explicitSyncSupported();
         bool                                      fp16Supported();
@@ -401,6 +410,12 @@ namespace Render::GL {
 
         SP<CShader>                    m_finalScreenShader;
         GLuint                         m_currentProgram = 0;
+
+        GLuint                         m_boundVao      = 0;
+        GLuint                         m_sharedQuadVao = 0;
+        GLuint                         m_sharedQuadVbo = 0;
+        GLuint                         m_sharedUvVao   = 0;
+        GLuint                         m_sharedUvVbo   = 0;
 
         SP<EventLoop::CEventLoopTimer> m_shaderCompilerReleaseTimer;
 

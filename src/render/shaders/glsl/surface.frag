@@ -112,26 +112,36 @@ void main() {
     vec2  genieUVNorm = clamp((v_texcoord - genieUVRect.xy) / max(genieUVRect.zw - genieUVRect.xy, vec2(1e-5)), 0.0, 1.0);
     float genieXSide  = genieUVNorm.x * 2.0 - 1.0;
     vec2  genieV      = vec2((genieVel.y + genieVel.z * genieXSide) * genieUVNorm.y, genieVel.x);
-#if !USE_EXTERNAL
-    float genieBias   = clamp(log2(max(1.0, length(genieV * vec2(textureSize(tex, 0))) * (0.65 / 15.0))), 0.0, 1.6);
+    vec2  geniePixV   = genieV * vec2(textureSize(tex, 0));
+    float geniePixLen = length(geniePixV);
+    vec4  pixColor;
+    if (geniePixLen < 1.5) {
+        pixColor = texture(tex, clamp(v_texcoord, genieUVRect.xy, genieUVRect.zw));
+#if !USE_RGBA
+        pixColor.a = 1.0;
 #endif
-    vec4  genieAcc    = vec4(0.0);
-    for (int i = 0; i < 15; ++i) {
-        float t   = (float(i) + 0.5) * (1.0 / 15.0) - 0.5;
-        float w   = 1.0 - abs(t) * 1.5;
-        vec2  uv  = v_texcoord - genieV * t;
-        vec2  inB = step(genieUVRect.xy, uv) * step(uv, genieUVRect.zw);
+    } else {
+#if !USE_EXTERNAL
+        float genieBias = clamp(log2(max(1.0, geniePixLen * (0.65 / 5.0))), 0.0, 1.8);
+#endif
+        vec4 genieAcc = vec4(0.0);
+        for (int i = 0; i < 5; ++i) {
+            float t   = float(i - 2) * 0.2;
+            float w   = 1.0 - abs(t) * 1.5;
+            vec2  uv  = v_texcoord - genieV * t;
+            vec2  inB = step(genieUVRect.xy, uv) * step(uv, genieUVRect.zw);
 #if USE_EXTERNAL
-        vec4  s   = texture(tex, clamp(uv, genieUVRect.xy, genieUVRect.zw));
+            vec4  s   = texture(tex, clamp(uv, genieUVRect.xy, genieUVRect.zw));
 #else
-        vec4  s   = texture(tex, clamp(uv, genieUVRect.xy, genieUVRect.zw), genieBias);
+            vec4  s   = texture(tex, clamp(uv, genieUVRect.xy, genieUVRect.zw), genieBias);
 #endif
 #if !USE_RGBA
-        s.a = 1.0;
+            s.a = 1.0;
 #endif
-        genieAcc += s * (w * inB.x * inB.y);
+            genieAcc += s * (w * inB.x * inB.y);
+        }
+        pixColor = genieAcc * (1.0 / 3.2);
     }
-    vec4 pixColor = genieAcc * (1.0 / 9.4);
 #else
 #if USE_RGBA
     vec4 pixColor = sampleSurface(tex, v_texcoord);
@@ -144,7 +154,7 @@ void main() {
 #endif
 
     float shapeAlpha  = pixColor.a;
-    float keyCoverage = applyLiquidKey(pixColor, liquidKey);
+    float keyCoverage = liquidKey.a > 0.0 ? applyLiquidKey(pixColor, liquidKey) : 0.0;
 
 #if USE_DISCARD && !USE_BLUR
     if (discardOpaque && pixColor.a * alpha == 1.0)

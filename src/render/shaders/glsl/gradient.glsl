@@ -5,6 +5,8 @@
 #ifndef GRADIENT_GLSL
 #define GRADIENT_GLSL
 
+#include "cm_helpers.glsl"
+
 vec4 okLabAToSrgb(vec4 lab) {
     float l_ = lab[0] + lab[1] * 0.3963377774 + lab[2] * 0.2158037573;
     float m_ = lab[0] + lab[1] * (-0.1055613458) + lab[2] * (-0.0638541728);

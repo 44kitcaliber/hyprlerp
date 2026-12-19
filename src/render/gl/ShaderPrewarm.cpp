@@ -56,6 +56,10 @@ void CShaderPrewarmer::buildQueue() {
     push(SH_FRAG_BLUR1);
     push(SH_FRAG_BLUR2);
     push(SH_FRAG_BLURFINISH);
+    push(SH_FRAG_BORDER1, SH_FEAT_ROUNDING);
+    push(SH_FRAG_SHADOW);
+    push(SH_FRAG_INNER_GLOW);
+    push(SH_FRAG_QUAD);
 
     if (liquid) {
         push(SH_FRAG_LIQUIDMASK);

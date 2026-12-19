@@ -74,10 +74,11 @@ std::string CShaderLoader::getDefines(const SShaderVariant& variant) {
         {"USE_LIQUID_FINISH", SH_FEAT_LIQUID_FINISH},
         {"USE_DOWNSCALE_AA", SH_FEAT_DOWNSCALE_AA},
         {"USE_GENIE_BLUR", SH_FEAT_GENIE_BLUR},
+        {"USE_GRADIENT", SH_FEAT_GRADIENT},
     });
 
     std::string           res;
-    res.reserve(351);
+    res.reserve(384);
     for (const auto& [name, flag] : defines) {
         std::format_to(std::back_inserter(res), "#define {} {}\n", name, (variant.features & flag) != 0 ? '1' : '0');
     }

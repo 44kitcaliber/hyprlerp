@@ -4,9 +4,9 @@ uniform mat3 proj;
 uniform vec4 color;
 uniform vec4 texUVRect;
 
-in vec2 pos;
-in vec2 texcoord;
-in vec2 texcoordMatte;
+layout(location = 0) in vec2 pos;
+layout(location = 1) in vec2 texcoord;
+layout(location = 2) in vec2 texcoordMatte;
 
 out vec4 v_color;
 out vec2 v_texcoord;

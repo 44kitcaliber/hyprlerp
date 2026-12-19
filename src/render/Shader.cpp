@@ -458,14 +458,25 @@ void CShader::getUniformLocations() {
 }
 
 void CShader::createVao() {
+    auto* gl = Render::GL::gl().get();
+    if (gl && m_uniformLocations[SHADER_POS_ATTRIB] == 0 && (m_uniformLocations[SHADER_TEX_ATTRIB] == 1 || m_uniformLocations[SHADER_TEX_ATTRIB] == -1)) {
+        m_usesSharedVao                          = true;
+        m_uniformLocations[SHADER_SHADER_VAO]    = sc<GLint>(gl->sharedQuadVao());
+        m_uniformLocations[SHADER_SHADER_VBO]    = sc<GLint>(gl->sharedQuadVbo());
+        m_uniformLocations[SHADER_SHADER_UV_VAO] = 0;
+        m_uniformLocations[SHADER_SHADER_UV_VBO] = 0;
+        return;
+    }
+
+    m_usesSharedVao  = false;
     GLuint shaderVao = 0, shaderVbo = 0, shaderUvVao = 0, shaderUvVbo = 0;
 
     glGenVertexArrays(1, &shaderVao);
-    glBindVertexArray(shaderVao);
+    gl->bindVertexArray(shaderVao);
 
     if (m_uniformLocations[SHADER_POS_ATTRIB] != -1) {
         glGenBuffers(1, &shaderVbo);
-        Render::GL::gl()->bindArrayBuffer(shaderVbo);
+        gl->bindArrayBuffer(shaderVbo);
         glBufferData(GL_ARRAY_BUFFER, sizeof(fullVerts), fullVerts.data(), GL_STATIC_DRAW);
         glEnableVertexAttribArray(m_uniformLocations[SHADER_POS_ATTRIB]);
         glVertexAttribPointer(m_uniformLocations[SHADER_POS_ATTRIB], 2, GL_FLOAT, GL_FALSE, sizeof(SVertex), (void*)offsetof(SVertex, x));
@@ -473,7 +484,7 @@ void CShader::createVao() {
 
     // UV VBO (static, default UVs never change)
     if (m_uniformLocations[SHADER_TEX_ATTRIB] != -1 && shaderVbo != 0) {
-        Render::GL::gl()->bindArrayBuffer(shaderVbo);
+        gl->bindArrayBuffer(shaderVbo);
         glEnableVertexAttribArray(m_uniformLocations[SHADER_TEX_ATTRIB]);
         glVertexAttribPointer(m_uniformLocations[SHADER_TEX_ATTRIB], 2, GL_FLOAT, GL_FALSE, sizeof(SVertex), (void*)offsetof(SVertex, u));
     }
@@ -481,10 +492,10 @@ void CShader::createVao() {
     // second, streamed pair, only bound by draws that override the UVs
     if (m_uniformLocations[SHADER_TEX_ATTRIB] != -1 && shaderVbo != 0) {
         glGenVertexArrays(1, &shaderUvVao);
-        glBindVertexArray(shaderUvVao);
+        gl->bindVertexArray(shaderUvVao);
 
         glGenBuffers(1, &shaderUvVbo);
-        Render::GL::gl()->bindArrayBuffer(shaderUvVbo);
+        gl->bindArrayBuffer(shaderUvVbo);
         glBufferData(GL_ARRAY_BUFFER, sizeof(fullVerts), fullVerts.data(), GL_DYNAMIC_DRAW);
         glEnableVertexAttribArray(m_uniformLocations[SHADER_POS_ATTRIB]);
         glVertexAttribPointer(m_uniformLocations[SHADER_POS_ATTRIB], 2, GL_FLOAT, GL_FALSE, sizeof(SVertex), (void*)offsetof(SVertex, x));
@@ -492,8 +503,8 @@ void CShader::createVao() {
         glVertexAttribPointer(m_uniformLocations[SHADER_TEX_ATTRIB], 2, GL_FLOAT, GL_FALSE, sizeof(SVertex), (void*)offsetof(SVertex, u));
     }
 
-    glBindVertexArray(0);
-    Render::GL::gl()->bindArrayBuffer(0);
+    gl->bindVertexArray(0);
+    gl->bindArrayBuffer(0);
 
     m_uniformLocations[SHADER_SHADER_VAO]    = shaderVao;
     m_uniformLocations[SHADER_SHADER_VBO]    = shaderVbo;
@@ -527,7 +538,7 @@ void CShader::setUniformInt2(eShaderUniform location, GLint v0, GLint v1) {
     auto& cached = uniformStatus.at(location);
 
     if (cached.index() != 0) {
-        const auto val = std::get<std::array<GLint, 2>>(cached);
+        const auto& val = std::get<std::array<GLint, 2>>(cached);
         if (val[0] == v0 && val[1] == v1)
             return;
     }
@@ -560,7 +571,7 @@ void CShader::setUniformFloat2(eShaderUniform location, GLfloat v0, GLfloat v1) 
     auto& cached = uniformStatus.at(location);
 
     if (cached.index() != 0) {
-        auto val = std::get<std::array<GLfloat, 2>>(cached);
+        const auto& val = std::get<std::array<GLfloat, 2>>(cached);
         if (EPSILON(val[0], v0) && EPSILON(val[1], v1))
             return;
     }
@@ -576,7 +587,7 @@ void CShader::setUniformFloat3(eShaderUniform location, GLfloat v0, GLfloat v1, 
     auto& cached = uniformStatus.at(location);
 
     if (cached.index() != 0) {
-        auto val = std::get<std::array<GLfloat, 3>>(cached);
+        const auto& val = std::get<std::array<GLfloat, 3>>(cached);
         if (EPSILON(val[0], v0) && EPSILON(val[1], v1) && EPSILON(val[2], v2))
             return;
     }
@@ -592,7 +603,7 @@ void CShader::setUniformFloat4(eShaderUniform location, GLfloat v0, GLfloat v1, 
     auto& cached = uniformStatus.at(location);
 
     if (cached.index() != 0) {
-        auto val = std::get<std::array<GLfloat, 4>>(cached);
+        const auto& val = std::get<std::array<GLfloat, 4>>(cached);
         if (EPSILON(val[0], v0) && EPSILON(val[1], v1) && EPSILON(val[2], v2) && EPSILON(val[3], v3))
             return;
     }
@@ -601,14 +612,14 @@ void CShader::setUniformFloat4(eShaderUniform location, GLfloat v0, GLfloat v1, 
     GLCALL(glUniform4f(m_uniformLocations[location], v0, v1, v2, v3));
 }
 
-void CShader::setUniformMatrix3fv(eShaderUniform location, GLsizei count, GLboolean transpose, std::array<GLfloat, 9> value) {
+void CShader::setUniformMatrix3fv(eShaderUniform location, GLsizei count, GLboolean transpose, const std::array<GLfloat, 9>& value) {
     if (m_uniformLocations.at(location) == -1)
         return;
 
     auto& cached = uniformStatus.at(location);
 
     if (cached.index() != 0) {
-        auto val = std::get<SUniformMatrix3Data>(cached);
+        const auto& val = std::get<SUniformMatrix3Data>(cached);
         if (val.count == count && val.transpose == transpose && compareFloat(val.value, value))
             return;
     }
@@ -617,14 +628,14 @@ void CShader::setUniformMatrix3fv(eShaderUniform location, GLsizei count, GLbool
     GLCALL(glUniformMatrix3fv(m_uniformLocations[location], count, transpose, value.data()));
 }
 
-void CShader::setUniformMatrix4x2fv(eShaderUniform location, GLsizei count, GLboolean transpose, std::array<GLfloat, 8> value) {
+void CShader::setUniformMatrix4x2fv(eShaderUniform location, GLsizei count, GLboolean transpose, const std::array<GLfloat, 8>& value) {
     if (m_uniformLocations.at(location) == -1)
         return;
 
     auto& cached = uniformStatus.at(location);
 
     if (cached.index() != 0) {
-        auto val = std::get<SUniformMatrix4Data>(cached);
+        const auto& val = std::get<SUniformMatrix4Data>(cached);
         if (val.count == count && val.transpose == transpose && compareFloat(val.value, value))
             return;
     }
@@ -690,26 +701,35 @@ void CShader::destroy() {
     if (m_program == 0)
         return;
 
-    GLuint shaderVao, shaderVbo, shaderUvVao, shaderUvVbo;
+    if (!m_usesSharedVao) {
+        GLuint shaderVao, shaderVbo, shaderUvVao, shaderUvVbo;
 
-    shaderVao   = m_uniformLocations[SHADER_SHADER_VAO] == -1 ? 0 : m_uniformLocations[SHADER_SHADER_VAO];
-    shaderVbo   = m_uniformLocations[SHADER_SHADER_VBO] == -1 ? 0 : m_uniformLocations[SHADER_SHADER_VBO];
-    shaderUvVao = m_uniformLocations[SHADER_SHADER_UV_VAO] == -1 ? 0 : m_uniformLocations[SHADER_SHADER_UV_VAO];
-    shaderUvVbo = m_uniformLocations[SHADER_SHADER_UV_VBO] == -1 ? 0 : m_uniformLocations[SHADER_SHADER_UV_VBO];
+        shaderVao   = m_uniformLocations[SHADER_SHADER_VAO] == -1 ? 0 : m_uniformLocations[SHADER_SHADER_VAO];
+        shaderVbo   = m_uniformLocations[SHADER_SHADER_VBO] == -1 ? 0 : m_uniformLocations[SHADER_SHADER_VBO];
+        shaderUvVao = m_uniformLocations[SHADER_SHADER_UV_VAO] == -1 ? 0 : m_uniformLocations[SHADER_SHADER_UV_VAO];
+        shaderUvVbo = m_uniformLocations[SHADER_SHADER_UV_VBO] == -1 ? 0 : m_uniformLocations[SHADER_SHADER_UV_VBO];
 
-    Render::GL::gl()->bindArrayBuffer(0);
+        if (auto* gl = Render::GL::gl().get()) {
+            gl->bindArrayBuffer(0);
+            if (shaderVao)
+                gl->onVertexArrayDeleted(shaderVao);
+            if (shaderUvVao)
+                gl->onVertexArrayDeleted(shaderUvVao);
+        }
 
-    if (shaderVao)
-        glDeleteVertexArrays(1, &shaderVao);
+        if (shaderVao)
+            glDeleteVertexArrays(1, &shaderVao);
 
-    if (shaderVbo)
-        glDeleteBuffers(1, &shaderVbo);
+        if (shaderVbo)
+            glDeleteBuffers(1, &shaderVbo);
 
-    if (shaderUvVao)
-        glDeleteVertexArrays(1, &shaderUvVao);
+        if (shaderUvVao)
+            glDeleteVertexArrays(1, &shaderUvVao);
 
-    if (shaderUvVbo)
-        glDeleteBuffers(1, &shaderUvVbo);
+        if (shaderUvVbo)
+            glDeleteBuffers(1, &shaderUvVbo);
+    }
+    m_usesSharedVao = false;
 
     glDeleteProgram(m_program);
     m_program = 0;
