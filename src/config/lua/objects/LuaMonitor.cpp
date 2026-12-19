@@ -8,6 +8,7 @@
 
 #include "../bindings/LuaBindingsInternal.hpp"
 #include "../../../output/Monitor.hpp"
+#include "../../../output/MonitorFrameScheduler.hpp"
 #include "../../../desktop/state/FocusState.hpp"
 #include "../../../state/workspace/PlacementController.hpp"
 
@@ -131,6 +132,14 @@ static int monitorIndex(lua_State* L) {
         lua_pushinteger(L, sc<int>(mon->m_output->physicalSize.y));
     else if (key == "refresh_rate")
         lua_pushnumber(L, mon->m_refreshRate);
+    else if (key == "present_count")
+        lua_pushinteger(L, mon->m_frameScheduler ? sc<lua_Integer>(mon->m_frameScheduler->presentCount()) : 0);
+    else if (key == "dropped_vblanks")
+        lua_pushinteger(L, mon->m_frameScheduler ? sc<lua_Integer>(mon->m_frameScheduler->droppedVBlanks()) : 0);
+    else if (key == "predicted_render_ms")
+        lua_pushnumber(L, mon->m_frameScheduler ? mon->m_frameScheduler->predictedRenderTime().count() / 1e6 : 0.0);
+    else if (key == "safety_margin_ms")
+        lua_pushnumber(L, mon->m_frameScheduler ? mon->m_frameScheduler->safetyMargin().count() / 1e6 : 0.0);
     else if (key == "x")
         lua_pushinteger(L, sc<int>(mon->m_position.x));
     else if (key == "y")

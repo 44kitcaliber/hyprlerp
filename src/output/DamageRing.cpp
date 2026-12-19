@@ -32,6 +32,15 @@ CRegion CDamageRing::CTransaction::getBufferDamage(int age) {
     return m_ring->getBufferDamageFor(m_damage, age);
 }
 
+void CDamageRing::CTransaction::addDamage(const CRegion& damage) {
+    if (!m_ring || m_ring->m_size.x <= 0 || m_ring->m_size.y <= 0 || damage.empty())
+        return;
+
+    CRegion clipped = damage.copy().intersect(CBox{{}, m_ring->m_size});
+    if (!clipped.empty())
+        m_damage.add(clipped);
+}
+
 void CDamageRing::CTransaction::commit() {
     if (!m_ring)
         return;

@@ -6,16 +6,19 @@
 #include "../eventLoop/EventLoopTimer.hpp"
 #include "OutputCommitCoordinator.hpp"
 #include <algorithm>
+#include <sys/timerfd.h>
+#include <unistd.h>
+#include <wayland-server-core.h>
 
 using namespace Render::GL;
 using namespace Monitor;
 
 namespace {
     constexpr int                      TRIPLE_BUFFER_HYSTERESIS_FRAMES = 10;
-    constexpr std::chrono::nanoseconds MIN_SAFETY_MARGIN{2'000'000};
-    constexpr std::chrono::nanoseconds MAX_BASE_SAFETY_MARGIN{4'000'000};
+    constexpr std::chrono::nanoseconds MIN_SAFETY_MARGIN{1'500'000};
+    constexpr std::chrono::nanoseconds MAX_BASE_SAFETY_MARGIN{2'500'000};
     constexpr std::chrono::nanoseconds MARGIN_MISS_BUMP{1'000'000};
-    constexpr std::chrono::nanoseconds MARGIN_HIT_DECAY{5'000};
+    constexpr std::chrono::nanoseconds MARGIN_HIT_DECAY{35'000};
     constexpr std::chrono::nanoseconds MIN_JIT_DELAY{500'000};
 }
 
@@ -24,6 +27,12 @@ CMonitorFrameScheduler::CMonitorFrameScheduler(PHLMONITOR m) : m_monitor(m) {
 }
 
 CMonitorFrameScheduler::~CMonitorFrameScheduler() {
+    if (m_compositeTimerSource) {
+        wl_event_source_remove(m_compositeTimerSource);
+        m_compositeTimerSource = nullptr;
+    }
+    m_compositeTimerFd.reset();
+
     if (m_compositeTimer) {
         m_compositeTimer->cancel();
         if (EventLoop::mgr())
@@ -33,7 +42,7 @@ CMonitorFrameScheduler::~CMonitorFrameScheduler() {
 }
 
 std::chrono::nanoseconds CMonitorFrameScheduler::baseSafetyMargin(std::chrono::nanoseconds interval) const {
-    return std::clamp(interval / 4, MIN_SAFETY_MARGIN, MAX_BASE_SAFETY_MARGIN);
+    return std::clamp(interval / 6, MIN_SAFETY_MARGIN, MAX_BASE_SAFETY_MARGIN);
 }
 
 void CMonitorFrameScheduler::cancelCompositeTimer() {
@@ -41,70 +50,101 @@ void CMonitorFrameScheduler::cancelCompositeTimer() {
         return;
 
     m_compositeTimerArmed = false;
+    if (m_compositeTimerFd.isValid()) {
+        itimerspec zero{};
+        timerfd_settime(m_compositeTimerFd.get(), 0, &zero, nullptr);
+    }
     if (m_compositeTimer)
         m_compositeTimer->updateTimeout(std::nullopt);
+}
+
+bool CMonitorFrameScheduler::armCompositeTimer(stc::time_point wakeAt, std::chrono::nanoseconds delay) {
+    if (!m_compositeTimerFd.isValid() && Core::compositor() && Core::compositor()->m_wlEventLoop) {
+        const int fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+        if (fd >= 0) {
+            auto* src = wl_event_loop_add_fd(
+                Core::compositor()->m_wlEventLoop, fd, WL_EVENT_READABLE,
+                [](int tfd, uint32_t, void* data) -> int {
+                    uint64_t expirations = 0;
+                    while (read(tfd, &expirations, sizeof(expirations)) == sizeof(expirations))
+                        ;
+                    auto* self = sc<CMonitorFrameScheduler*>(data);
+                    if (self->m_compositeTimerArmed)
+                        self->onCompositeTimer();
+                    return 0;
+                },
+                this);
+            if (src) {
+                m_compositeTimerFd     = Hyprutils::OS::CFileDescriptor{fd};
+                m_compositeTimerSource = src;
+            } else {
+                close(fd);
+            }
+        }
+    }
+
+    if (m_compositeTimerFd.isValid()) {
+        const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(wakeAt.time_since_epoch()).count();
+        itimerspec its{};
+        its.it_value.tv_sec  = ns / 1'000'000'000LL;
+        its.it_value.tv_nsec = std::max<long>(1, ns % 1'000'000'000LL);
+        if (timerfd_settime(m_compositeTimerFd.get(), TFD_TIMER_ABSTIME, &its, nullptr) == 0)
+            return true;
+    }
+
+    if (!m_compositeTimer && EventLoop::mgr()) {
+        m_compositeTimer =
+            makeShared<EventLoop::CEventLoopTimer>(std::nullopt, [](SP<EventLoop::CEventLoopTimer>, void* data) { sc<CMonitorFrameScheduler*>(data)->onCompositeTimer(); }, this);
+        EventLoop::mgr()->addTimer(m_compositeTimer);
+    }
+    if (m_compositeTimer) {
+        m_compositeTimer->updateTimeout(delay);
+        return true;
+    }
+    return false;
 }
 
 bool CMonitorFrameScheduler::newSchedulingEnabled() {
     static auto PENABLENEW = CConfigValue<Config::BOOL>("render:new_render_scheduling");
 
-    return *PENABLENEW && Render::renderer()->explicitSyncSupported() && m_monitor && !m_monitor->m_directScanoutIsActive && (!m_monitor->m_commitCoordinator->asyncEnabled());
+    return *PENABLENEW && Render::renderer()->explicitSyncSupported() && m_monitor && !m_monitor->m_directScanoutIsActive;
 }
 
-void CMonitorFrameScheduler::onSyncFired() {
-    const auto PMONITOR = m_monitor.lock();
-    if (!PMONITOR || !newSchedulingEnabled())
-        return;
+bool CMonitorFrameScheduler::usesFenceTiming() {
+    return newSchedulingEnabled();
+}
 
-    const auto NOW      = stc::now();
-    const auto ELAPSED  = NOW - m_lastRenderBegun;
-    const auto INTERVAL = PMONITOR->refreshInterval();
-
-    if (!m_journal.hasGpuTiming())
-        m_journal.record(ELAPSED, NOW, false);
-
-    const auto EMA    = m_journal.ema();
-    const bool MISSED = ELAPSED >= INTERVAL;
-    const bool HEAVY  = EMA >= (INTERVAL * 85) / 100;
-
-    if (MISSED || HEAVY)
-        m_tripleBufferFrames = TRIPLE_BUFFER_HYSTERESIS_FRAMES;
-    else if (m_tripleBufferFrames > 0 && ELAPSED < (INTERVAL * 65) / 100 && EMA < (INTERVAL * 70) / 100)
-        --m_tripleBufferFrames;
-
-    if (m_pendingThird)
-        return;
-
-    if (!MISSED && m_tripleBufferFrames == 0) {
-        LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> onSyncFired, didn't miss.", PMONITOR->m_name);
-        m_renderAtFrame = true;
-        return;
-    }
-
+void CMonitorFrameScheduler::tryOverlapThirdFrame(const PHLMONITOR& pMonitor) {
     // Only pre-render a third frame when the monitor actually has pending work; otherwise
     // keep frame-event scheduling active so we never stall waiting on a nonexistent present.
-    if (!PMONITOR->m_damage.hasChanged() && !PMONITOR->m_output->needsFrame && PMONITOR->m_forceFullFrames == 0) {
+    if (!pMonitor->m_damage.hasChanged() && !pMonitor->m_output->needsFrame && pMonitor->m_forceFullFrames == 0) {
         m_renderAtFrame = true;
         return;
     }
 
-    LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> onSyncFired, overlapping frame (missed={}, hysteresis={}).", PMONITOR->m_name, MISSED, m_tripleBufferFrames);
+    LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> overlapping frame (hysteresis={}).", pMonitor->m_name, m_tripleBufferFrames);
 
     cancelCompositeTimer();
-    m_lastRenderBegun = stc::now();
+    const auto NOW       = stc::now();
+    m_scheduledWakeup    = NOW;
+    m_lastRenderBegun    = NOW;
+    m_thirdSyncDone      = false;
+    m_hasTargetVBlank    = false;
+    m_jitDeferredCurrent = false;
 
     // get a ref to ourselves. renderMonitor can destroy this scheduler if it decides to perform a monitor reload
-    auto self      = m_self;
-    m_stagingThird = true;
+    auto self           = m_self;
+    m_stagingThird      = true;
+    m_armedInFenceToken = 0;
 
-    Render::renderer()->renderMonitor(PMONITOR, false);
+    Render::renderer()->renderMonitor(pMonitor, false);
 
     if (!self)
         return;
 
     m_stagingThird = false;
 
-    if (PMONITOR->m_commitCoordinator->hasStagedRender()) {
+    if (pMonitor->m_commitCoordinator->hasStagedRender()) {
         m_pendingThird  = true;
         m_renderAtFrame = false;
         onFinishRender();
@@ -114,21 +154,78 @@ void CMonitorFrameScheduler::onSyncFired() {
     }
 }
 
-void CMonitorFrameScheduler::onPresented(stc::time_point presentTime) {
+void CMonitorFrameScheduler::onSyncFired() {
     const auto PMONITOR = m_monitor.lock();
     if (!PMONITOR || !newSchedulingEnabled())
         return;
 
+    const auto NOW           = stc::now();
+    const auto FENCE_ELAPSED = std::max(NOW - m_scheduledWakeup, NOW - m_lastRenderBegun);
+    const auto INTERVAL      = PMONITOR->refreshInterval();
+
+    // Always record wakeup-to-fence duration directly when the explicit sync fence signals:
+    // this captures wakeup lateness + CPU submit + true GPU completion on the exact frame,
+    // and never drops samples on Intel RC6/turbo GL_GPU_DISJOINT_EXT events.
+    m_journal.record(FENCE_ELAPSED, NOW, true);
+
+    const auto EMA    = m_journal.ema();
+    const bool MISSED = FENCE_ELAPSED >= INTERVAL;
+    const bool HEAVY  = EMA >= (INTERVAL * 85) / 100;
+
+    if (PMONITOR->m_commitCoordinator->asyncEnabled()) {
+        m_tripleBufferFrames = 0;
+        m_renderAtFrame      = true;
+        return;
+    }
+
+    if (MISSED || HEAVY)
+        m_tripleBufferFrames = TRIPLE_BUFFER_HYSTERESIS_FRAMES;
+    else if (m_tripleBufferFrames > 0 && FENCE_ELAPSED < (INTERVAL * 65) / 100 && EMA < (INTERVAL * 70) / 100)
+        --m_tripleBufferFrames;
+
+    if (m_pendingThird) {
+        // Staged Frame N+1 finished GPU execution while Frame N is still awaiting vblank;
+        // remember this so onPresented() can immediately overlap Frame N+2 after committing N+1.
+        m_thirdSyncDone = true;
+        return;
+    }
+
+    if (!MISSED && m_tripleBufferFrames == 0) {
+        LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> onSyncFired, didn't miss.", PMONITOR->m_name);
+        m_renderAtFrame = true;
+        return;
+    }
+
+    tryOverlapThirdFrame(PMONITOR);
+}
+
+void CMonitorFrameScheduler::onPresented(stc::time_point presentTime) {
+    const auto PMONITOR = m_monitor.lock();
+    if (!PMONITOR)
+        return;
+
+    ++m_presentCount;
+
+    if (!newSchedulingEnabled())
+        return;
+
     if (m_hasTargetVBlank && !m_pendingThird) {
         const auto INTERVAL = PMONITOR->refreshInterval();
-        const auto BASE_MAR = baseSafetyMargin(INTERVAL);
-        if (presentTime > m_targetVBlank + INTERVAL / 2) {
-            m_safetyMargin = std::min(std::max(m_safetyMargin, BASE_MAR) + MARGIN_MISS_BUMP, (INTERVAL * 60) / 100);
-            LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> missed target vblank, safetyMargin={:.2f}ms", PMONITOR->m_name, m_safetyMargin.count() / 1e6);
-        } else {
-            m_safetyMargin = std::max(BASE_MAR, m_safetyMargin - MARGIN_HIT_DECAY);
+        const bool MISSED   = INTERVAL.count() > 0 && presentTime > m_targetVBlank + INTERVAL / 2;
+        if (MISSED && (presentTime - m_targetVBlank) < INTERVAL * 10)
+            m_droppedVBlanks += sc<uint64_t>(((presentTime - m_targetVBlank).count() + INTERVAL.count() / 2) / INTERVAL.count());
+
+        if (m_jitDeferredCurrent) {
+            const auto BASE_MAR = baseSafetyMargin(INTERVAL);
+            if (MISSED) {
+                m_safetyMargin = std::min(std::max(m_safetyMargin, BASE_MAR) + MARGIN_MISS_BUMP, (INTERVAL * 60) / 100);
+                LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> missed target vblank, safetyMargin={:.2f}ms", PMONITOR->m_name, m_safetyMargin.count() / 1e6);
+            } else {
+                m_safetyMargin = std::max(BASE_MAR, m_safetyMargin - MARGIN_HIT_DECAY);
+            }
         }
-        m_hasTargetVBlank = false;
+        m_hasTargetVBlank    = false;
+        m_jitDeferredCurrent = false;
     }
 
     if (!m_pendingThird) {
@@ -136,11 +233,13 @@ void CMonitorFrameScheduler::onPresented(stc::time_point presentTime) {
         return;
     }
 
-    LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> onPresented, committing staged frame.", PMONITOR->m_name);
+    LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> onPresented, committing staged frame (thirdSyncDone={}).", PMONITOR->m_name, m_thirdSyncDone);
 
-    m_pendingThird = false;
+    const bool THIRD_ALREADY_DONE = m_thirdSyncDone;
+    m_pendingThird                = false;
+    m_thirdSyncDone               = false;
 
-    EventLoop::mgr()->doLater([m = PHLMONITORREF{PMONITOR}, self = m_self] {
+    EventLoop::mgr()->doLater([m = PHLMONITORREF{PMONITOR}, self = m_self, THIRD_ALREADY_DONE] {
         if (!m || !m->m_output)
             return;
 
@@ -148,10 +247,17 @@ void CMonitorFrameScheduler::onPresented(stc::time_point presentTime) {
 
         Render::renderer()->commitPendingAndDoExplicitSync(ml);
 
-        if (self)
-            self->m_renderAtFrame = true;
+        if (!self)
+            return;
 
-        if (ml->m_damage.hasChanged() || ml->m_output->needsFrame || (self && self->m_tripleBufferFrames > 0))
+        self->m_renderAtFrame = true;
+
+        if (THIRD_ALREADY_DONE && self->m_tripleBufferFrames > 0 && self->canRender() && self->newSchedulingEnabled()) {
+            self->tryOverlapThirdFrame(ml);
+            return;
+        }
+
+        if (ml->m_damage.hasChanged() || ml->m_output->needsFrame || self->m_tripleBufferFrames > 0)
             ml->scheduleFrame();
     });
 }
@@ -163,18 +269,27 @@ void CMonitorFrameScheduler::executeFrame(bool jitDeferred) {
 
     LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> executing frame (jit={}).", PMONITOR->m_name, jitDeferred);
 
-    m_lastRenderBegun = stc::now();
+    const auto NOW = stc::now();
+    if (!jitDeferred)
+        m_scheduledWakeup = NOW;
+    m_lastRenderBegun    = NOW;
+    m_jitDeferredCurrent = jitDeferred;
 
     // get a ref to ourselves. renderMonitor can destroy this scheduler if it decides to perform a monitor reload
     // FIXME: this is horrible. "renderMonitor" should not be able to do that.
-    auto self = m_self;
+    auto self           = m_self;
+    m_armedInFenceToken = 0;
 
     PMONITOR->m_deferFrameCallbacks = jitDeferred;
     Render::renderer()->renderMonitor(PMONITOR);
     PMONITOR->m_deferFrameCallbacks = false;
 
-    if (!PMONITOR->m_output || (!PMONITOR->m_output->pendingPageFlip() && !PMONITOR->m_commitCoordinator->hasPendingCommit()))
+    if (!PMONITOR->m_output || (!PMONITOR->m_output->pendingPageFlip() && !PMONITOR->m_commitCoordinator->hasPendingCommit())) {
         PMONITOR->flushDeferredFrameCallbacks(Time::steadyNow());
+        m_hasTargetVBlank    = false;
+        m_jitDeferredCurrent = false;
+        return;
+    }
 
     if (!self)
         return;
@@ -252,15 +367,38 @@ void CMonitorFrameScheduler::onFrame() {
     // which can be ~0.5-1.5ms ahead of NOW when the vblank IRQ fires.
     const bool FIXED_VSYNC   = !PMONITOR->m_vrrActive && !PMONITOR->m_tearingState.activelyTearing && !PMONITOR->isMirror() && m_tripleBufferFrames == 0 && !m_pendingThird;
     const auto SINCE_PRESENT = NOW - PMONITOR->m_lastPresentTime;
-    const bool FRESH_PRESENT = PMONITOR->m_hasPresentTime && SINCE_PRESENT > -(INTERVAL / 2) && SINCE_PRESENT < INTERVAL;
-    const bool CAN_JIT       = FIXED_VSYNC && FRESH_PRESENT;
+    if (PMONITOR->m_hasPresentTime && SINCE_PRESENT > std::chrono::milliseconds(500))
+        m_idleWakeGuardFrames = 2;
+    const bool IDLE_GUARD = m_idleWakeGuardFrames > 0;
+    if (IDLE_GUARD)
+        --m_idleWakeGuardFrames;
 
-    if (CAN_JIT) {
-        auto nextVBlank = PMONITOR->m_lastPresentTime + INTERVAL;
-        if (const auto aqVBlank = PMONITOR->m_output ? PMONITOR->m_output->nextVBlank() : std::nullopt;
-            aqVBlank.has_value() && *aqVBlank > PMONITOR->m_lastPresentTime + INTERVAL / 2 && (*aqVBlank - NOW) <= INTERVAL + std::chrono::milliseconds(2))
-            nextVBlank = *aqVBlank;
+    const bool FRESH_PRESENT = PMONITOR->m_hasPresentTime && SINCE_PRESENT > -(INTERVAL / 2) && SINCE_PRESENT < INTERVAL * 4;
+    const bool CAN_JIT       = FIXED_VSYNC && FRESH_PRESENT && !IDLE_GUARD;
 
+    auto       nextVBlank = PMONITOR->m_hasPresentTime ? PMONITOR->predictNextPresentTime(NOW) : (NOW + INTERVAL);
+    bool       rolledPast = false;
+    if (FIXED_VSYNC && PMONITOR->m_hasPresentTime) {
+        const auto CYCLES = SINCE_PRESENT > std::chrono::nanoseconds(0) ? (SINCE_PRESENT / INTERVAL) + 1 : 1;
+        if (FRESH_PRESENT && CYCLES <= 2) {
+            nextVBlank = PMONITOR->m_lastPresentTime + CYCLES * INTERVAL;
+        } else if (PMONITOR->m_output) {
+            if (const auto aqVBlank = PMONITOR->m_output->nextVBlank(); aqVBlank.has_value() && *aqVBlank > NOW && (*aqVBlank - NOW) <= INTERVAL + std::chrono::milliseconds(2))
+                nextVBlank = *aqVBlank;
+        }
+
+        // If a client commit arrives so close to nextVBlank that CPU + GPU + atomic commit
+        // physically cannot finish in time, target the following vblank instead of setting
+        // an impossible fence deadline (which triggers useless i915 max-clock RPS wait boosts).
+        const auto MIN_FEASIBLE =
+            m_journal.hasSamples() ? std::clamp(predictedRenderTime(), std::chrono::nanoseconds(1'500'000), INTERVAL / 2) : std::chrono::nanoseconds(2'000'000);
+        if ((nextVBlank - NOW) < MIN_FEASIBLE) {
+            nextVBlank += INTERVAL;
+            rolledPast = true;
+        }
+    }
+
+    if (CAN_JIT || (FIXED_VSYNC && rolledPast)) {
         const auto PREDICTED = m_journal.hasSamples() ? predictedRenderTime() : std::min(INTERVAL / 2, std::chrono::nanoseconds(4'000'000));
         const auto LEAD      = PREDICTED + m_safetyMargin;
         const auto MAX_LEAD  = (INTERVAL * 85) / 100;
@@ -269,31 +407,59 @@ void CMonitorFrameScheduler::onFrame() {
             const auto WAKE_AT = nextVBlank - LEAD;
             const auto DELAY   = WAKE_AT - NOW;
             if (DELAY > MIN_JIT_DELAY) {
-                if (!m_compositeTimer && EventLoop::mgr()) {
-                    m_compositeTimer = makeShared<EventLoop::CEventLoopTimer>(
-                        std::nullopt, [](SP<EventLoop::CEventLoopTimer>, void* data) { sc<CMonitorFrameScheduler*>(data)->onCompositeTimer(); }, this);
-                    EventLoop::mgr()->addTimer(m_compositeTimer);
-                }
-                if (m_compositeTimer) {
+                if (armCompositeTimer(WAKE_AT, DELAY)) {
                     m_compositeTimerArmed = true;
+                    m_scheduledWakeup     = WAKE_AT;
                     m_targetVBlank        = nextVBlank;
                     m_hasTargetVBlank     = true;
-                    m_compositeTimer->updateTimeout(DELAY);
-                    LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> JIT defer {:.2f}ms (pred={:.2f}ms, margin={:.2f}ms)", PMONITOR->m_name, DELAY.count() / 1e6,
-                        PREDICTED.count() / 1e6, m_safetyMargin.count() / 1e6);
+                    LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> JIT defer {:.2f}ms (pred={:.2f}ms, margin={:.2f}ms, rolled={})", PMONITOR->m_name, DELAY.count() / 1e6,
+                        PREDICTED.count() / 1e6, m_safetyMargin.count() / 1e6, rolledPast);
                     return;
                 }
             }
         }
     }
 
-    m_targetVBlank    = PMONITOR->m_hasPresentTime ? PMONITOR->predictNextPresentTime(NOW) : (NOW + INTERVAL);
+    m_targetVBlank    = nextVBlank;
     m_hasTargetVBlank = PMONITOR->m_hasPresentTime && FIXED_VSYNC;
     executeFrame(false);
 }
 
+void CMonitorFrameScheduler::armInFenceWatch(uint64_t token) {
+    m_armedInFenceToken      = token;
+    m_inFencePendingDelivery = false;
+    m_inFenceAlreadyFired    = false;
+}
+
+void CMonitorFrameScheduler::onInFenceWatchFired(uint64_t token) {
+    if (token == 0 || token != m_armedInFenceToken)
+        return;
+
+    if (m_inFencePendingDelivery) {
+        m_armedInFenceToken      = 0;
+        m_inFencePendingDelivery = false;
+        m_inFenceAlreadyFired    = false;
+        onSyncFired();
+    } else {
+        m_inFenceAlreadyFired = true;
+    }
+}
+
 void CMonitorFrameScheduler::onFinishRender() {
     const auto PMONITOR = m_monitor.lock();
+    if (m_armedInFenceToken != 0) {
+        m_sync.reset();
+        if (m_inFenceAlreadyFired) {
+            m_armedInFenceToken      = 0;
+            m_inFencePendingDelivery = false;
+            m_inFenceAlreadyFired    = false;
+            onSyncFired();
+        } else {
+            m_inFencePendingDelivery = true;
+        }
+        return;
+    }
+
     if (PMONITOR && PMONITOR->m_inFence.isValid()) {
         m_sync.reset();
         auto fd = PMONITOR->m_inFence.duplicate();

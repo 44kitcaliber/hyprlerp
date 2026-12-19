@@ -19,6 +19,7 @@ namespace Monitor {
             ~CTransaction();
 
             CRegion getBufferDamage(int age);
+            void    addDamage(const CRegion& damage);
             void    commit();
             void    rollback();
 

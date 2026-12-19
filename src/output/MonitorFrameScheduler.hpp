@@ -5,6 +5,9 @@
 #include "../render/SyncFDManager.hpp"
 
 #include <chrono>
+#include <hyprutils/os/FileDescriptor.hpp>
+
+struct wl_event_source;
 
 namespace EventLoop {
     class CEventLoopTimer;
@@ -24,6 +27,8 @@ namespace Monitor {
         CMonitorFrameScheduler& operator=(CMonitorFrameScheduler&&)      = delete;
 
         void                    onSyncFired();
+        void                    armInFenceWatch(uint64_t token);
+        void                    onInFenceWatchFired(uint64_t token);
         void                    onPresented(stc::time_point presentTime = stc::now());
         void                    onFrame();
         void                    recordRenderTime(std::chrono::nanoseconds renderTime, stc::time_point now, bool fromGpu = false) {
@@ -32,8 +37,23 @@ namespace Monitor {
         std::chrono::nanoseconds predictedRenderTime() const {
             return m_journal.predicted();
         }
+        std::chrono::nanoseconds safetyMargin() const {
+            return m_safetyMargin;
+        }
+        uint64_t presentCount() const {
+            return m_presentCount;
+        }
+        uint64_t droppedVBlanks() const {
+            return m_droppedVBlanks;
+        }
         bool isStagingThirdFrame() const {
             return m_stagingThird;
+        }
+        bool                           usesFenceTiming();
+        std::optional<stc::time_point> targetVBlank() const {
+            if (!m_hasTargetVBlank)
+                return std::nullopt;
+            return m_targetVBlank;
         }
 
       private:
@@ -41,23 +61,36 @@ namespace Monitor {
         void                           onFinishRender();
         bool                           newSchedulingEnabled();
         void                           executeFrame(bool jitDeferred);
+        void                           tryOverlapThirdFrame(const PHLMONITOR& pMonitor);
         void                           onCompositeTimer();
         void                           cancelCompositeTimer();
+        bool                           armCompositeTimer(stc::time_point wakeAt, std::chrono::nanoseconds delay);
         std::chrono::nanoseconds       baseSafetyMargin(std::chrono::nanoseconds interval) const;
 
-        bool                           m_renderAtFrame       = true;
-        bool                           m_pendingThird        = false;
-        bool                           m_stagingThird        = false;
-        bool                           m_compositeTimerArmed = false;
-        bool                           m_hasTargetVBlank     = false;
-        int                            m_tripleBufferFrames  = 0;
+        bool                           m_renderAtFrame          = true;
+        bool                           m_pendingThird           = false;
+        bool                           m_thirdSyncDone          = false;
+        bool                           m_stagingThird           = false;
+        bool                           m_compositeTimerArmed    = false;
+        bool                           m_hasTargetVBlank        = false;
+        bool                           m_jitDeferredCurrent     = false;
+        uint64_t                       m_armedInFenceToken      = 0;
+        bool                           m_inFencePendingDelivery = false;
+        bool                           m_inFenceAlreadyFired    = false;
+        int                            m_tripleBufferFrames     = 0;
+        int                            m_idleWakeGuardFrames    = 0;
+        uint64_t                       m_presentCount           = 0;
+        uint64_t                       m_droppedVBlanks         = 0;
+        stc::time_point                m_scheduledWakeup;
         stc::time_point                m_lastRenderBegun;
         stc::time_point                m_targetVBlank;
-        std::chrono::nanoseconds       m_safetyMargin{2'000'000};
+        std::chrono::nanoseconds       m_safetyMargin{1'500'000};
         CRenderJournal                 m_journal;
 
         PHLMONITORREF                  m_monitor;
 
+        Hyprutils::OS::CFileDescriptor m_compositeTimerFd;
+        wl_event_source*               m_compositeTimerSource = nullptr;
         SP<EventLoop::CEventLoopTimer> m_compositeTimer;
         UP<Render::ISyncFDManager>     m_sync;
 

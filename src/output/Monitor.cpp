@@ -228,6 +228,7 @@ void CMonitor::onConnect(bool noRule) {
         const auto PRESENT_TP = Time::fromTimespec(&ts);
         m_lastPresentTime     = PRESENT_TP;
         m_hasPresentTime      = true;
+        m_lastPresentationTimer.reset();
         if (event.refresh > 0)
             m_refreshInterval = std::chrono::nanoseconds(event.refresh);
         else if (m_refreshRate > 1.f)

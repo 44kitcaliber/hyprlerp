@@ -1,10 +1,13 @@
 #pragma once
 
+#include <array>
 #include <chrono>
+#include <cstddef>
 #include <optional>
 
 namespace Monitor {
-    // Exponential moving average + upward variance render-time predictor (KWin RenderJournal style).
+    // Bounded sliding-window + EMA render-time predictor (KWin RenderJournal style).
+    // Trims isolated client-fence outlier spikes while reacting immediately to sustained heavy frames.
     class CRenderJournal {
       public:
         using stc = std::chrono::steady_clock;
@@ -14,17 +17,17 @@ namespace Monitor {
         std::chrono::nanoseconds ema() const {
             return m_ema;
         }
-        bool hasGpuTiming() const {
-            return m_hasGpuTiming;
-        }
         bool hasSamples() const {
-            return m_lastUpdate.has_value();
+            return m_count > 0;
         }
 
       private:
-        bool                           m_hasGpuTiming = false;
-        std::chrono::nanoseconds       m_ema{0};
-        std::chrono::nanoseconds       m_variance{0};
-        std::optional<stc::time_point> m_lastUpdate;
+        static constexpr size_t                           WINDOW_SIZE = 16;
+
+        std::chrono::nanoseconds                          m_ema{0};
+        std::array<std::chrono::nanoseconds, WINDOW_SIZE> m_samples{};
+        size_t                                            m_next  = 0;
+        size_t                                            m_count = 0;
+        std::optional<stc::time_point>                    m_lastUpdate;
     };
 }

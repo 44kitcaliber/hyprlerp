@@ -16,6 +16,10 @@ using namespace Hyprutils::String;
 using namespace Hyprutils::Memory;
 
 #include <fcntl.h>
+#if defined(__linux__)
+#include <sched.h>
+#include <sys/prctl.h>
+#endif
 #include <iterator>
 #include <vector>
 #include <stdexcept>
@@ -256,6 +260,14 @@ int main(int argc, char** argv) {
 )#");
     }
 #if defined(__linux__)
+    // Request low timer coalescing slack and best-effort real-time priority (KWin style)
+    // before dropping ambient capabilities so background load cannot preempt frame submission.
+    prctl(PR_SET_TIMERSLACK, 50'000, 0, 0, 0);
+    {
+        sched_param sp{};
+        sp.sched_priority = sched_get_priority_min(SCHED_RR);
+        sched_setscheduler(0, SCHED_RR | SCHED_RESET_ON_FORK, &sp);
+    }
     NInit::lowerAmbientCaps();
 #endif
     // let's init the compositor.

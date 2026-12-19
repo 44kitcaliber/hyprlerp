@@ -463,3 +463,23 @@ TEST(DamageRing, transactionMoveTransfersFinalization) {
     EXPECT_TRUE(ring.getBufferDamage(2).containsPoint({15, 15}));
     EXPECT_FALSE(ring.hasChanged());
 }
+
+TEST(DamageRing, transactionAddDamagePreservesIncrementalHistoryWithoutEcho) {
+    CDamageRing ring;
+    ring.setSize({100, 100});
+    ring.rotate(); // Frame 0 boot full damage -> previous[0]
+
+    // Frame 1: small new damage + small blur expansion delta; must NOT echo Frame 0's full damage.
+    ring.damage(CBox{10, 10, 10, 10});
+    {
+        auto tx = ring.beginTransaction();
+        tx.addDamage(CRegion{CBox{20, 10, 10, 10}});
+        tx.commit();
+    }
+
+    // Frame 2 (age 2 sees only Frame 1's damage, not Frame 0's full screen)
+    CRegion age2 = ring.getBufferDamage(2);
+    EXPECT_TRUE(age2.containsPoint({15, 15}));
+    EXPECT_TRUE(age2.containsPoint({25, 15}));
+    EXPECT_FALSE(age2.containsPoint({80, 80}));
+}

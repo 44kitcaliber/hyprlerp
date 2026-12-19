@@ -29,7 +29,20 @@ void CGpuFrameTimer::beginFrame(PHLMONITOR pMonitor) {
     if (!m_supported || !pMonitor)
         return;
 
-    auto& state    = m_monitors[pMonitor];
+    const bool usesFence = pMonitor->m_frameScheduler && pMonitor->m_frameScheduler->usesFenceTiming();
+    auto       it        = m_monitors.find(pMonitor);
+    if (usesFence) {
+        if (it != m_monitors.end()) {
+            it->second.active = false;
+            for (auto& slot : it->second.ring) {
+                slot.pending  = false;
+                slot.disjoint = false;
+            }
+        }
+        return;
+    }
+
+    auto& state    = it != m_monitors.end() ? it->second : m_monitors[pMonitor];
     GLint disjoint = 0;
     glGetIntegerv(GL_GPU_DISJOINT_EXT, &disjoint);
     if (disjoint != 0) {

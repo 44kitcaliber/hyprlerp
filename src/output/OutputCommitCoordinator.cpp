@@ -1,6 +1,7 @@
 #include "OutputCommitCoordinator.hpp"
 
 #include "Monitor.hpp"
+#include "MonitorFrameScheduler.hpp"
 #include "../config/ConfigValue.hpp"
 #include "../eventLoop/EventLoopManager.hpp"
 #include "../screenshare/ScreenshareManager.hpp"
@@ -110,8 +111,12 @@ COutputCommitCoordinator::eSubmitResult COutputCommitCoordinator::submit(SFrame&
 
     Aquamarine::IOutput::SCommitOptions options;
 
-    if (!frame.tearing && !frame.vrr && (CAPS & Aquamarine::IOutput::AQ_OUTPUT_COMMIT_CAPABILITY_TIMED))
-        options.targetPresentation = m_monitor->m_output->nextVBlank();
+    if (!frame.tearing && !frame.vrr && (CAPS & Aquamarine::IOutput::AQ_OUTPUT_COMMIT_CAPABILITY_TIMED)) {
+        if (m_monitor->m_frameScheduler && m_monitor->m_frameScheduler->targetVBlank().has_value())
+            options.targetPresentation = m_monitor->m_frameScheduler->targetVBlank();
+        else
+            options.targetPresentation = m_monitor->m_output->nextVBlank();
+    }
     options.lateCursor = m_monitor->m_output->hasCursorPlane() && (CAPS & Aquamarine::IOutput::AQ_OUTPUT_COMMIT_CAPABILITY_LATE_CURSOR);
 
     const auto SUBMISSION = m_monitor->m_output->commitAsync(options);
@@ -278,6 +283,9 @@ void COutputCommitCoordinator::flushDeferredStateCommit() {
 void COutputCommitCoordinator::cancelPending() {
     m_stagedRender.reset();
     m_stateCommitPending = false;
+
+    if (const auto MON = m_monitor->m_self.lock())
+        PROTO::presentation->discardUntagged(MON);
 
     if (!m_pending)
         return;
