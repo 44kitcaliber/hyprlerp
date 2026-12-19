@@ -124,6 +124,10 @@ void CHyprDropShadowDecoration::updateWindow(PHLWINDOW pWindow) {
 }
 
 void CHyprDropShadowDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR pMonitor, float const& a, const Render::SWindowRenderPresentation& presentation) {
+    static auto PSHADOWS = CConfigValue<Config::BOOL>("decoration:shadow:enabled");
+    if (!*PSHADOWS)
+        return;
+
     const auto SELF = dynamicPointerCast<CHyprDropShadowDecoration>(self());
     if (!SELF)
         return;
@@ -163,6 +167,37 @@ bool CHyprDropShadowDecoration::canRender(PHLMONITOR pMonitor) {
         return false;
 
     return true;
+}
+
+std::optional<CBox> CHyprDropShadowDecoration::boundingBoxLogical(PHLMONITOR pMonitor, const Render::SWindowRenderPresentation& presentation) const {
+    static auto PSHADOWS      = CConfigValue<Config::BOOL>("decoration:shadow:enabled");
+    static auto PSHADOWSIZE   = CConfigValue<Config::INTEGER>("decoration:shadow:range");
+    static auto PSHADOWSCALE  = CConfigValue<Config::FLOAT>("decoration:shadow:scale");
+    static auto PSHADOWOFFSET = CConfigValue<Config::VEC2>("decoration:shadow:offset");
+
+    if (!*PSHADOWS || !pMonitor)
+        return CBox{};
+
+    const auto PWINDOW = m_window.lock();
+    if (!validMapped(PWINDOW) || !PWINDOW->m_ruleApplicator->decorate().valueOrDefault() || PWINDOW->m_ruleApplicator->noShadow().valueOrDefault() ||
+        (PWINDOW->isSelfFramedCSD() && !PWINDOW->m_ruleApplicator->noShadow().hasValue()))
+        return CBox{};
+
+    CBox fullBox = Render::decorationPositioner()->getBoxWithIncludedDecos(PWINDOW);
+    fullBox.translate(-pMonitor->m_position + presentation.workspaceOffset);
+    fullBox.x -= *PSHADOWSIZE;
+    fullBox.y -= *PSHADOWSIZE;
+    fullBox.w += 2 * *PSHADOWSIZE;
+    fullBox.h += 2 * *PSHADOWSIZE;
+
+    const float SHADOWSCALE = std::clamp(*PSHADOWSCALE, 0.f, 1.f);
+    fullBox.scaleFromCenter(SHADOWSCALE).translate({(*PSHADOWOFFSET).x, (*PSHADOWOFFSET).y});
+    fullBox.translate(presentation.floatingOffset);
+
+    if (fullBox.width < 1 || fullBox.height < 1)
+        return CBox{};
+
+    return fullBox.expand(2.0).round();
 }
 
 bool CHyprDropShadowDecoration::peekBackdropFingerprint(PHLMONITOR pMonitor, float a, const Render::SWindowRenderPresentation& presentation, CBox& outPhysBox,
@@ -261,7 +296,7 @@ SShadowRenderData CHyprDropShadowDecoration::getRenderData(Render::CRenderContex
 
     // Build the rendered box in device pixels from the window box, so it lines up with the surface and border.
     const auto WINDOWORIGIN = m_lastWindowPos + WORKSPACEOFFSET + presentation.floatingOffset - pMonitor->m_position;
-    const auto DECOEXTENTS  = Render::decorationPositioner()->getLocalBoxWithIncludedDecos(PWINDOW).extentsFrom({{}, m_lastWindowSize});
+    const auto DECOEXTENTS  = m_lastWindowBoxWithDecos.extentsFrom(m_lastWindowBox);
     CBox       renderBox    = CBox{WINDOWORIGIN, m_lastWindowSize}.scale(pMonitor->m_scale).round();
     renderBox.addExtents((DECOEXTENTS * pMonitor->m_scale).round());
     renderBox.expand(std::round(*PSHADOWSIZE * pMonitor->m_scale));

@@ -4,6 +4,7 @@
 #include "../../../debug/log/Logger.hpp"
 #include "../../../desktop/rule/windowRule/WindowRuleApplicator.hpp"
 #include "../../../desktop/view/window/Window.hpp"
+#include "../../../desktop/view/window/WindowPresentation.hpp"
 #include "../../../helpers/math/Math.hpp"
 #include "../../../output/Monitor.hpp"
 #include "../../OpenGL.hpp"
@@ -155,8 +156,8 @@ namespace {
         if (!pose.visible())
             return {};
 
-        constexpr int                COLS   = 24;
-        constexpr int                STRIPS = 32;
+        constexpr int                COLS   = 2;
+        constexpr int                STRIPS = 20;
         const double                 INV_OX = 1.0 / output.x;
         const double                 INV_OY = 1.0 / output.y;
 
@@ -225,12 +226,57 @@ namespace {
         return {minX, minY, maxX - minX, maxY - minY};
     }
 
+    CRegion computeGenieOpaqueRegion(const SGeniePose& pose, const CBox& opaqueBox, const CBox& frame, const CBox& target, const Vector2D& output,
+                                     const Render::GL::CHyprOpenGLImpl::STextureRenderData::SGenieBlurData& genieBlur) {
+        if (opaqueBox.empty() || !pose.visible() || pose.yScale <= 0.05 || frame.w <= 1.0)
+            return {};
+
+        const double padX = genieBlur.enabled ? (0.55 * (std::abs(genieBlur.velX) + std::abs(genieBlur.velXPinch)) * output.x + 8.0) : 4.0;
+        const double padY = genieBlur.enabled ? (0.55 * std::abs(genieBlur.velY) * output.y + 8.0) : 4.0;
+        const double sx0  = opaqueBox.x + padX;
+        const double sx1  = opaqueBox.x + opaqueBox.w - padX;
+        const double sy0  = std::max(pose.visY0 + 2.0, opaqueBox.y + padY);
+        const double sy1  = std::min(pose.visY1 - 2.0, opaqueBox.y + opaqueBox.h - padY);
+        if (sx1 <= sx0 + 16.0 || sy1 <= sy0 + 8.0)
+            return {};
+
+        const double colT0 = (sx0 - frame.x) / frame.w;
+        const double colT1 = (sx1 - frame.x) / frame.w;
+        if (colT0 < 0.0 || colT1 > 1.0 || colT1 <= colT0)
+            return {};
+
+        constexpr int BANDS = 4;
+        CRegion       out;
+        const CBox    outBounds{0.0, 0.0, output.x, output.y};
+        for (int b = 0; b < BANDS; ++b) {
+            const double yA = std::lerp(sy0, sy1, sc<double>(b) / BANDS);
+            const double yM = std::lerp(sy0, sy1, (sc<double>(b) + 0.5) / BANDS);
+            const double yB = std::lerp(sy0, sy1, sc<double>(b + 1) / BANDS);
+            const auto   eA = rowEdges(pose, frame, target, yA);
+            const auto   eM = rowEdges(pose, frame, target, yM);
+            const auto   eB = rowEdges(pose, frame, target, yB);
+
+            const double left  = std::ceil(std::max({std::lerp(eA.left, eA.right, colT0), std::lerp(eM.left, eM.right, colT0), std::lerp(eB.left, eB.right, colT0)})) + 2.0;
+            const double right = std::floor(std::min({std::lerp(eA.left, eA.right, colT1), std::lerp(eM.left, eM.right, colT1), std::lerp(eB.left, eB.right, colT1)})) - 2.0;
+            const double top   = (b == 0) ? (std::ceil(eA.screenY) + 1.0) : std::round(eA.screenY);
+            const double bot   = (b == BANDS - 1) ? (std::floor(eB.screenY) - 1.0) : std::round(eB.screenY);
+            if (right <= left + 8.0 || bot <= top + 2.0)
+                continue;
+
+            const CBox rect = CBox{left, top, right - left, bot - top}.intersection(outBounds);
+            if (rect.w > 8.0 && rect.h > 2.0)
+                out.add(rect);
+        }
+        return out;
+    }
+
     class CGeniePass : public IPassElement {
       public:
-        CGeniePass(SP<Render::IFramebuffer> snapshot, SP<bool> mipsReady, const SGeniePose& pose, const CBox& source, const CBox& frame, const CBox& target, const Vector2D& output,
-                   const Render::GL::CHyprOpenGLImpl::STextureRenderData::SGenieBlurData& genieBlur, bool privateContent) :
+        CGeniePass(SP<Render::IFramebuffer> snapshot, SP<bool> mipsReady, const SGeniePose& pose, const CBox& source, const CBox& frame, const CBox& opaqueBox, const CBox& target,
+                   const Vector2D& output, const Render::GL::CHyprOpenGLImpl::STextureRenderData::SGenieBlurData& genieBlur, bool privateContent) :
             m_snapshot(std::move(snapshot)), m_mipsReady(std::move(mipsReady)), m_genieBlur(genieBlur), m_private(privateContent) {
-            m_bounds = appendMesh(m_vertices, pose, source, frame, target, output).intersection({0, 0, output.x, output.y});
+            m_bounds       = appendMesh(m_vertices, pose, source, frame, target, output).intersection({0, 0, output.x, output.y});
+            m_opaqueRegion = computeGenieOpaqueRegion(pose, opaqueBox, frame, target, output, genieBlur);
         }
 
         std::vector<UP<IPassElement>> draw(Render::CRenderContext& ctx) override {
@@ -246,17 +292,30 @@ namespace {
                 return {};
 
             if (m_mipsReady && !*m_mipsReady) {
-                if (const auto TEX = m_snapshot->getTexture(); TEX && TEX->m_type != Render::TEXTURE_EXTERNAL && TEX->m_texID != 0) {
+                if (const auto TEX = m_snapshot->getTexture(); TEX && TEX->m_type != Render::TEXTURE_EXTERNAL && TEX->m_texID != 0 && TEX->minFilter != GL_LINEAR_MIPMAP_NEAREST) {
                     TEX->bind();
+                    // Cap mip chain to level 5 (down to ~60px on 1080p): Genie never samples levels 6..10.
+                    TEX->setTexParameter(GL_TEXTURE_MAX_LEVEL, 5);
                     glGenerateMipmap(GL_TEXTURE_2D);
-                    TEX->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-                    TEX->minFilter = GL_LINEAR_MIPMAP_LINEAR;
-                    TEX->unbind();
+                    TEX->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
+                    TEX->minFilter = GL_LINEAR_MIPMAP_NEAREST;
                 }
                 *m_mipsReady = true;
             }
 
-            GL->renderTextureMesh(ctx, m_snapshot->getTexture(), BOX, m_vertices, {.damage = &compositeDamage, .allowDim = false, .genieBlur = m_genieBlur});
+            CRegion opaqueDmg;
+            if (!m_opaqueRegion.empty()) {
+                const double scale = MONITOR->m_scale;
+                m_opaqueRegion.forEachRect([&](const auto& r) {
+                    const CBox pb = CBox{sc<double>(r.x1), sc<double>(r.y1), sc<double>(r.x2 - r.x1), sc<double>(r.y2 - r.y1)}.scale(scale).round();
+                    if (pb.w > 0.0 && pb.h > 0.0)
+                        opaqueDmg.add(pb);
+                });
+                opaqueDmg.intersect(compositeDamage);
+            }
+
+            GL->renderTextureMesh(ctx, m_snapshot->getTexture(), BOX, m_vertices,
+                                  {.damage = &compositeDamage, .opaqueDamage = opaqueDmg.empty() ? nullptr : &opaqueDmg, .allowDim = false, .genieBlur = m_genieBlur});
             return {};
         }
 
@@ -275,11 +334,15 @@ namespace {
         std::optional<CBox> boundingBox(Render::CRenderContext&) override {
             return m_bounds;
         }
+        CRegion opaqueRegion(Render::CRenderContext&) override {
+            return m_opaqueRegion;
+        }
 
       private:
         SP<Render::IFramebuffer>                                        m_snapshot;
         SP<bool>                                                        m_mipsReady;
         CBox                                                            m_bounds;
+        CRegion                                                         m_opaqueRegion;
         std::vector<SMeshRenderVertex>                                  m_vertices;
         Render::GL::CHyprOpenGLImpl::STextureRenderData::SGenieBlurData m_genieBlur;
         bool                                                            m_private;
@@ -322,6 +385,19 @@ CGenie::CGenie(PHLWINDOW window, const CBox& target, SP<Render::IFramebuffer> sn
     const auto MONITOR = monitor();
     m_source           = window->getFullWindowBoundingBox().translate(-MONITOR->m_position).intersection({0, 0, MONITOR->m_size.x, MONITOR->m_size.y});
     m_frame            = window->getWindowBoxUnified(Desktop::View::RESERVED_EXTENTS).translate(-MONITOR->m_position);
+    if (window->presentation().opaque()) {
+        if (const auto SURF_BOX = window->surfaceLogicalBox(); SURF_BOX.has_value() && !SURF_BOX->empty()) {
+            const double pad = std::ceil(sc<double>(window->presentation().rounding().max())) + 3.0;
+            CBox         ob  = SURF_BOX->copy().translate(-MONITOR->m_position);
+            if (ob.w > 2.0 * pad && ob.h > 2.0 * pad) {
+                ob.x += pad;
+                ob.y += pad;
+                ob.w -= 2.0 * pad;
+                ob.h -= 2.0 * pad;
+                m_opaqueBox = ob.intersection({0, 0, MONITOR->m_size.x, MONITOR->m_size.y});
+            }
+        }
+    }
     Animation::mgr()->createAnimation(from, m_progress, Style::minimize(), AVARDAMAGE_NONE);
     m_progress->setUpdateCallback([this](auto) { damage(); });
 }
@@ -374,7 +450,7 @@ void CGenie::paint(Render::CRenderContext& ctx) const {
         const float  EARLIEST = sampleAt(PHASE - SHUTTER);
         const auto   earPose  = computePose(m_source, m_frame, m_target, EARLIEST);
         const double TRAIL_PX = maxCornerTravelPx(curPose, earPose, m_source, m_frame, m_target, MONITOR->m_scale);
-        if (TRAIL_PX >= 2.0) {
+        if (TRAIL_PX >= 3.0) {
             const Vector2D OUT       = MONITOR->m_size;
             const double   maxY      = 56.0 / OUT.y;
             const double   maxX      = 40.0 / OUT.x;
@@ -398,7 +474,7 @@ void CGenie::paint(Render::CRenderContext& ctx) const {
         }
     }
     Render::IHyprRenderer::addPassElement(ctx,
-                                          makeUnique<CGeniePass>(m_snapshot, m_mipsReady, curPose, m_source, m_frame, m_target, MONITOR->m_size, genieBlur,
+                                          makeUnique<CGeniePass>(m_snapshot, m_mipsReady, curPose, m_source, m_frame, m_opaqueBox, m_target, MONITOR->m_size, genieBlur,
                                                                  m_private || (W && W->m_ruleApplicator->noScreenShare().valueOrDefault())));
 }
 

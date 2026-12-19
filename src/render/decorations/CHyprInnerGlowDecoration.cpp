@@ -97,6 +97,10 @@ void CHyprInnerGlowDecoration::updateWindow(PHLWINDOW pWindow) {
 }
 
 void CHyprInnerGlowDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR pMonitor, float const& a, const Render::SWindowRenderPresentation& presentation) {
+    static auto PGLOW = CConfigValue<Config::BOOL>("decoration:glow:enabled");
+    if (!*PGLOW)
+        return;
+
     const auto SELF = dynamicPointerCast<CHyprInnerGlowDecoration>(self());
     if (!SELF)
         return;
@@ -141,6 +145,24 @@ bool CHyprInnerGlowDecoration::peekBackdropFingerprint(PHLMONITOR pMonitor, floa
     BH::mixAnimatedGradient(h, m_gradient.renderState());
     outHash = h;
     return true;
+}
+
+std::optional<CBox> CHyprInnerGlowDecoration::boundingBoxLogical(PHLMONITOR pMonitor, const Render::SWindowRenderPresentation& presentation) const {
+    static auto PGLOW = CConfigValue<Config::BOOL>("decoration:glow:enabled");
+    if (!*PGLOW || !pMonitor)
+        return CBox{};
+
+    const auto PWINDOW = m_window.lock();
+    if (!validMapped(PWINDOW) || !PWINDOW->m_ruleApplicator->decorate().valueOrDefault() || PWINDOW->m_ruleApplicator->noGlow().valueOrDefault() ||
+        (PWINDOW->isSelfFramedCSD() && !PWINDOW->m_ruleApplicator->noGlow().hasValue()))
+        return CBox{};
+
+    CBox windowBox = {m_lastWindowPos.x, m_lastWindowPos.y, m_lastWindowSize.x, m_lastWindowSize.y};
+    windowBox.translate(-pMonitor->m_position + presentation.workspaceOffset + presentation.floatingOffset);
+    if (windowBox.width < 1 || windowBox.height < 1)
+        return CBox{};
+
+    return windowBox.expand(2.0).round();
 }
 
 void CHyprInnerGlowDecoration::render(Render::CRenderContext& ctx, PHLMONITOR pMonitor, float const& a, const Render::SWindowRenderPresentation& presentation) {

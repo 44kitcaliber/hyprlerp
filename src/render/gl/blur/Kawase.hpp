@@ -63,6 +63,10 @@ namespace Render::GL {
             bool     requiresPreparedInput = false;
             bool     skipCM                = true;
             bool     skipPrepare           = false;
+            bool     fusedPrepareInFinish  = false;
+            bool     identityFinish        = false;
+            bool     cachesFinished        = false;
+            bool     singlePassHalfUp      = false;
             bool     cacheableMaterial     = false;
         };
 

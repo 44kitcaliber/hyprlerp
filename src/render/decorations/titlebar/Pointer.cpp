@@ -149,7 +149,7 @@ void SState::clearGlyphCache() {
     glyphs.clear();
 }
 
-SP<Render::ITexture>& SState::cacheSlot(const std::string& key, bool& inserted) {
+SP<Render::ITexture>& SState::cacheSlot(const SGlyphCacheKey& key, bool& inserted) {
     if (const auto it = glyphs.find(key); it != glyphs.end()) {
         inserted = false;
         return it->second;

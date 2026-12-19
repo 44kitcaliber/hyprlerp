@@ -35,7 +35,7 @@ namespace TitleBarDecor {
         PHLWINDOWREF             m_window;
         PHLMONITORREF            m_monitor;
         PHLWORKSPACEREF          m_workspace;
-        CBox                     m_source, m_frame, m_target, m_windowBox, m_lastDamaged;
+        CBox                     m_source, m_frame, m_target, m_windowBox, m_opaqueBox, m_lastDamaged;
         SP<Render::IFramebuffer> m_snapshot;
         SP<bool>                 m_mipsReady = makeShared<bool>(false);
         SP<Style::Config>        m_config;

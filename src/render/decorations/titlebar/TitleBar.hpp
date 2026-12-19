@@ -68,7 +68,14 @@ namespace TitleBarDecor {
 
         struct STitleCacheEntry {
             SP<Render::ITexture> tex;
-            std::string          key;
+            std::string          title;
+            std::string          fontFamily;
+            float                scale      = 0.F;
+            int                  fontPoints = 0;
+            int                  fontWeight = 0;
+            uint32_t             colorQ     = 0;
+            int                  maxWidth   = 0;
+            bool                 truncated  = false;
         };
         std::array<STitleCacheEntry, 2> m_titleCache;
         size_t                          m_titleCacheNext = 0;
@@ -85,6 +92,35 @@ namespace TitleBarDecor {
         void                            sample(bool opening);
         void                            listen();
         void                            drawGlyph(Render::CRenderContext& ctx, int button, const CBox& box, const CBox& clip, const CHyprColor& color, float scale, float alpha);
+    };
+
+    enum class eGlyphKind : uint8_t {
+        DISC  = 0,
+        GLYPH = 1,
+        STRIP = 2,
+    };
+
+    struct SGlyphCacheKey {
+        eGlyphKind              kind   = eGlyphKind::DISC;
+        uint8_t                 button = 0;
+        uint8_t                 active = 0;
+        uint16_t                size   = 0;
+        uint16_t                glyph  = 0;
+        uint16_t                scaleQ = 0;
+        std::array<uint32_t, 3> colors = {};
+
+        bool                    operator==(const SGlyphCacheKey&) const = default;
+    };
+
+    struct SGlyphCacheKeyHash {
+        size_t operator()(const SGlyphCacheKey& k) const noexcept {
+            auto     mix = [](uint64_t& h, uint64_t v) { h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2); };
+            uint64_t h =
+                sc<uint64_t>(sc<uint8_t>(k.kind)) | (sc<uint64_t>(k.button) << 8) | (sc<uint64_t>(k.active) << 16) | (sc<uint64_t>(k.size) << 24) | (sc<uint64_t>(k.glyph) << 40);
+            mix(h, (sc<uint64_t>(k.scaleQ) << 32) | sc<uint64_t>(k.colors[0]));
+            mix(h, (sc<uint64_t>(k.colors[1]) << 32) | sc<uint64_t>(k.colors[2]));
+            return sc<size_t>(h);
+        }
     };
 
     struct SState {
@@ -105,12 +141,12 @@ namespace TitleBarDecor {
         std::optional<std::chrono::steady_clock::time_point> resampleDeadline;
 
         // Track every decorated window, including closing ones still fading out.
-        std::vector<PHLWINDOWREF>                             decorated;
+        std::vector<PHLWINDOWREF>                                                    decorated;
 
-        std::vector<std::string>                              hiddenFor;
-        std::vector<std::string>                              forcedFor;
-        std::unordered_map<std::string, SP<Render::ITexture>> glyphs;
-        std::vector<CHyprSignalListener>                      listeners;
+        std::vector<std::string>                                                     hiddenFor;
+        std::vector<std::string>                                                     forcedFor;
+        std::unordered_map<SGlyphCacheKey, SP<Render::ITexture>, SGlyphCacheKeyHash> glyphs;
+        std::vector<CHyprSignalListener>                                             listeners;
 
         // Per-frame AppColor glReadPixels budget (max 1 window sampled per frame).
         bool                  sampledThisFrame = false;
@@ -119,7 +155,7 @@ namespace TitleBarDecor {
         void                  reveal(PHLWINDOW window);
         void                  scheduleResample(std::chrono::steady_clock::time_point now, std::chrono::milliseconds delay);
         void                  clearGlyphCache();
-        SP<Render::ITexture>& cacheSlot(const std::string& key, bool& inserted);
+        SP<Render::ITexture>& cacheSlot(const SGlyphCacheKey& key, bool& inserted);
     };
 
     namespace Pointer {

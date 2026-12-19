@@ -3,6 +3,7 @@
 #include "ClippedPass.hpp"
 #include "DecorStyle.hpp"
 #include "Hugeicons.hpp"
+#include "WindowMath.hpp"
 
 #include "../../../debug/log/Logger.hpp"
 #include "../../../desktop/rule/windowRule/WindowRuleApplicator.hpp"
@@ -61,7 +62,7 @@ namespace {
             return false;
         if (surf->m_alphaModifier < 0.99F || surf->m_overallOpacity < 0.99F)
             return false;
-        if (w->m_ruleApplicator->opaque().valueOrDefault() || res->m_current.texture->m_opaque)
+        if (w->m_ruleApplicator->opaque().valueOrDefault() || res->m_current.texture->m_opaque || w->presentation().opaque(presentation))
             return true;
         if (w->backend().isX11() || res->m_current.opaque.empty() || res->m_current.size.x <= 0 || res->m_current.size.y <= 0)
             return false;
@@ -86,54 +87,69 @@ namespace {
         };
     }
 
-    std::string colorKey(const CHyprColor& color) {
-        return std::format("{:.3f},{:.3f},{:.3f}", color.r, color.g, color.b);
+    uint32_t quantizeColor(const CHyprColor& color) {
+        const uint32_t r = sc<uint32_t>(std::clamp<int>(sc<int>(std::lround(color.r * 1000.0)), 0, 1023));
+        const uint32_t g = sc<uint32_t>(std::clamp<int>(sc<int>(std::lround(color.g * 1000.0)), 0, 1023));
+        const uint32_t b = sc<uint32_t>(std::clamp<int>(sc<int>(std::lround(color.b * 1000.0)), 0, 1023));
+        return r | (g << 10) | (b << 20);
     }
 
     CBox centeredSquare(const CBox& box, int size) {
         return {std::round(box.middle().x - size * 0.5), std::round(box.middle().y - size * 0.5), sc<double>(size), sc<double>(size)};
     }
 
+    void paintGlassDisc(cairo_t* cr, double cx, double cy, int size, int pad, const CHyprColor& tint, bool active, float scale) {
+        const double shadowY = 0.9 * scale;
+        const double radius  = std::max(1.0, size / 2.0 - 0.65 * scale);
+
+        auto*        shadow = cairo_pattern_create_radial(cx, cy + shadowY, radius * 0.65, cx, cy + shadowY, radius + pad);
+        cairo_pattern_add_color_stop_rgba(shadow, 0, 0, 0, 0, active ? 0.23 : 0.13);
+        cairo_pattern_add_color_stop_rgba(shadow, 1, 0, 0, 0, 0);
+        cairo_set_source(cr, shadow);
+        cairo_arc(cr, cx, cy + shadowY, radius + pad, 0, 2 * M_PI);
+        cairo_fill(cr);
+        cairo_pattern_destroy(shadow);
+
+        cairo_save(cr);
+        cairo_arc(cr, cx, cy, radius, 0, 2 * M_PI);
+        cairo_clip(cr);
+        auto* face = cairo_pattern_create_linear(0, cy - radius, 0, cy + radius);
+        cairo_pattern_add_color_stop_rgba(face, 0, std::min(1.0, tint.r * 0.64 + 0.36), std::min(1.0, tint.g * 0.64 + 0.36), std::min(1.0, tint.b * 0.64 + 0.36),
+                                          active ? 0.96 : 0.62);
+        cairo_pattern_add_color_stop_rgba(face, 0.48, tint.r, tint.g, tint.b, active ? 0.94 : 0.48);
+        cairo_pattern_add_color_stop_rgba(face, 1, tint.r * 0.78, tint.g * 0.78, tint.b * 0.78, active ? 0.96 : 0.55);
+        cairo_rectangle(cr, cx - radius - 1.0, cy - radius - 1.0, 2.0 * (radius + 1.0), 2.0 * (radius + 1.0));
+        cairo_set_source(cr, face);
+        cairo_fill(cr);
+        cairo_pattern_destroy(face);
+        cairo_restore(cr);
+
+        cairo_arc(cr, cx, cy, radius, 0, 2 * M_PI);
+        cairo_set_line_width(cr, std::max(0.8 * scale, size * 0.065));
+        cairo_set_source_rgba(cr, active ? tint.r * 0.52 : 0.57, active ? tint.g * 0.52 : 0.57, active ? tint.b * 0.52 : 0.60, active ? 0.49 : 0.26);
+        cairo_stroke(cr);
+    }
+
     void glassDisc(Render::CRenderContext& ctx, const CBox& box, const CBox& clip, const CHyprColor& tint, bool active, float scale, float alpha) {
         if (alpha <= 0 || !hasState())
             return;
-        const int    size     = std::max(1, sc<int>(std::round(Style::button() * scale)));
-        const double shadowY  = 0.9 * scale;
-        const int    pad      = std::max(2, sc<int>(std::ceil(std::max(size / 5.0, shadowY + 1.0))));
-        const int    dim      = size + 2 * pad;
-        bool         inserted = false;
-        auto&        texture  = state().cacheSlot(std::format("glass:{}:{:.2f}:{}:{}", size, scale, active, colorKey(tint)), inserted);
+        const int            size     = std::max(1, sc<int>(std::round(Style::button() * scale)));
+        const double         shadowY  = 0.9 * scale;
+        const int            pad      = std::max(2, sc<int>(std::ceil(std::max(size / 5.0, shadowY + 1.0))));
+        const int            dim      = size + 2 * pad;
+        bool                 inserted = false;
+        const SGlyphCacheKey key{
+            .kind   = eGlyphKind::DISC,
+            .active = sc<uint8_t>(active ? 1 : 0),
+            .size   = sc<uint16_t>(std::clamp(size, 0, 65535)),
+            .scaleQ = sc<uint16_t>(std::clamp<int>(sc<int>(std::lround(scale * 100.0)), 0, 65535)),
+            .colors = {quantizeColor(tint), 0, 0},
+        };
+        auto& texture = state().cacheSlot(key, inserted);
         if (inserted) {
-            auto*        surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, dim, dim);
-            auto*        cr      = cairo_create(surface);
-            const double center  = dim / 2.0;
-            const double radius  = std::max(1.0, size / 2.0 - 0.65 * scale);
-
-            auto*        shadow = cairo_pattern_create_radial(center, center + shadowY, radius * 0.65, center, center + shadowY, radius + pad);
-            cairo_pattern_add_color_stop_rgba(shadow, 0, 0, 0, 0, active ? 0.23 : 0.13);
-            cairo_pattern_add_color_stop_rgba(shadow, 1, 0, 0, 0, 0);
-            cairo_set_source(cr, shadow);
-            cairo_arc(cr, center, center + shadowY, radius + pad, 0, 2 * M_PI);
-            cairo_fill(cr);
-            cairo_pattern_destroy(shadow);
-
-            cairo_arc(cr, center, center, radius, 0, 2 * M_PI);
-            cairo_clip(cr);
-            auto* face = cairo_pattern_create_linear(0, center - radius, 0, center + radius);
-            cairo_pattern_add_color_stop_rgba(face, 0, std::min(1.0, tint.r * 0.64 + 0.36), std::min(1.0, tint.g * 0.64 + 0.36), std::min(1.0, tint.b * 0.64 + 0.36),
-                                              active ? 0.96 : 0.62);
-            cairo_pattern_add_color_stop_rgba(face, 0.48, tint.r, tint.g, tint.b, active ? 0.94 : 0.48);
-            cairo_pattern_add_color_stop_rgba(face, 1, tint.r * 0.78, tint.g * 0.78, tint.b * 0.78, active ? 0.96 : 0.55);
-            cairo_rectangle(cr, 0, 0, dim, dim);
-            cairo_set_source(cr, face);
-            cairo_fill(cr);
-            cairo_pattern_destroy(face);
-            cairo_reset_clip(cr);
-
-            cairo_arc(cr, center, center, radius, 0, 2 * M_PI);
-            cairo_set_line_width(cr, std::max(0.8 * scale, size * 0.065));
-            cairo_set_source_rgba(cr, active ? tint.r * 0.52 : 0.57, active ? tint.g * 0.52 : 0.57, active ? tint.b * 0.52 : 0.60, active ? 0.49 : 0.26);
-            cairo_stroke(cr);
+            auto* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, dim, dim);
+            auto* cr      = cairo_create(surface);
+            paintGlassDisc(cr, dim / 2.0, dim / 2.0, size, pad, tint, active, scale);
             cairo_surface_flush(surface);
             texture = Render::renderer()->createTexture(surface);
             cairo_destroy(cr);
@@ -147,6 +163,58 @@ namespace {
         disc.clipBox = clip;
         disc.a       = alpha;
         Render::renderer()->addPassElement(ctx, clippedPass(ctx, disc));
+    }
+
+    void liquidButtonStrip(Render::CRenderContext& ctx, const CBox& firstSlotBox, const CBox& clip, const CHyprColor& bar, const std::array<CHyprColor, Style::BUTTONS>& buttons,
+                           bool active, bool buttonsRight, float scale, float alpha) {
+        if (alpha <= 0 || !hasState())
+            return;
+        const int               size     = std::max(1, sc<int>(std::round(Style::button() * scale)));
+        const double            shadowY  = 0.9 * scale;
+        const int               pad      = std::max(2, sc<int>(std::ceil(std::max(size / 5.0, shadowY + 1.0))));
+        const int               dim      = size + 2 * pad;
+        const int               stepPx   = std::max(1, sc<int>(std::round((Style::button() + Style::gap()) * scale)));
+        const int               stripW   = dim + (Style::BUTTONS - 1) * stepPx;
+        const CHyprColor        inactive = Style::isLight(bar) ? CHyprColor{0.96, 0.96, 0.98, 1} : CHyprColor{0.43, 0.43, 0.46, 1};
+        std::array<uint32_t, 3> colors{};
+        if (active) {
+            for (int i = 0; i < Style::BUTTONS; ++i)
+                colors[i] = quantizeColor(buttons[i]);
+        } else {
+            colors[0] = quantizeColor(inactive);
+        }
+        bool                 inserted = false;
+        const SGlyphCacheKey key{
+            .kind   = eGlyphKind::STRIP,
+            .button = sc<uint8_t>(buttonsRight ? 1 : 0),
+            .active = sc<uint8_t>(active ? 1 : 0),
+            .size   = sc<uint16_t>(std::clamp(size, 0, 65535)),
+            .glyph  = sc<uint16_t>(std::clamp(stepPx, 0, 65535)),
+            .scaleQ = sc<uint16_t>(std::clamp<int>(sc<int>(std::lround(scale * 100.0)), 0, 65535)),
+            .colors = colors,
+        };
+        auto& texture = state().cacheSlot(key, inserted);
+        if (inserted) {
+            auto* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, stripW, dim);
+            auto* cr      = cairo_create(surface);
+            for (int i = 0; i < Style::BUTTONS; ++i) {
+                const int slot = WindowMath::buttonSlot(i, buttonsRight);
+                paintGlassDisc(cr, dim / 2.0 + slot * stepPx, dim / 2.0, size, pad, active ? buttons[i] : inactive, active, scale);
+            }
+            cairo_surface_flush(surface);
+            texture = Render::renderer()->createTexture(surface);
+            cairo_destroy(cr);
+            cairo_surface_destroy(surface);
+        }
+        if (!texture)
+            return;
+        const CBox                   anchor = centeredSquare(firstSlotBox, dim);
+        CTexPassElement::SRenderData strip;
+        strip.tex     = texture;
+        strip.box     = {anchor.x, anchor.y, sc<double>(stripW), sc<double>(dim)};
+        strip.clipBox = clip;
+        strip.a       = alpha;
+        Render::renderer()->addPassElement(ctx, clippedPass(ctx, strip));
     }
 
     void liquidButton(Render::CRenderContext& ctx, const CBox& box, const CBox& clip, const CHyprColor& bar, const CHyprColor& button, float scale, float alpha, float lit) {
@@ -356,41 +424,79 @@ void CTitleBar::paint(Render::CRenderContext& ctx, PHLMONITOR monitor, float a, 
     };
     addRect(clip);
     if (above()) {
+        const auto addCornerPlug = [&](const CBox& plug) {
+            CRectPassElement::SRectData data;
+            data.box   = plug;
+            data.color = withAlpha(m_color->value(), alpha);
+            Render::renderer()->addPassElement(ctx, clippedPass(ctx, data));
+        };
         if (radii.topLeft > 0.F && windowCornerOpaque(w, a, presentation, {0.0, 0.0, radii.topLeft, radii.topLeft}))
-            addRect(toLocal({bar.x, bar.y + bar.h, radii.topLeft, radii.topLeft}));
+            addCornerPlug(toLocal({bar.x, bar.y + bar.h, radii.topLeft, radii.topLeft}));
         if (radii.topRight > 0.F && windowCornerOpaque(w, a, presentation, {bar.w - radii.topRight, 0.0, radii.topRight, radii.topRight}))
-            addRect(toLocal({bar.x + bar.w - radii.topRight, bar.y + bar.h, radii.topRight, radii.topRight}));
+            addCornerPlug(toLocal({bar.x + bar.w - radii.topRight, bar.y + bar.h, radii.topRight, radii.topRight}));
     }
 
     const auto  ink = Style::inkOn(color);
     const float lit = std::max(m_focus->value(), m_hover->value());
-    for (int i = 0; i < Style::BUTTONS; ++i) {
-        const auto box = toLocal(buttonBox(i));
-        switch (Style::buttons()) {
-            case Style::Buttons::LIQUID: liquidButton(ctx, box, clip, color, ink.buttons[i], scale, alpha, lit); break;
-            case Style::Buttons::FLAT: flatButton(ctx, box, clip, ink.text, ink.buttons[i], scale, alpha, lit); break;
+    if (Style::buttons() == Style::Buttons::LIQUID && m_hover->value() <= 0.001F && (lit <= 0.001F || lit >= 0.999F)) {
+        const bool buttonsRight = Style::buttonsRight();
+        int        firstBtn     = 0;
+        for (int i = 0; i < Style::BUTTONS; ++i) {
+            if (WindowMath::buttonSlot(i, buttonsRight) == 0) {
+                firstBtn = i;
+                break;
+            }
         }
-        if (m_hover->value() > 0)
-            drawGlyph(ctx, i, box, clip, mix(ink.buttons[i], CHyprColor{0, 0, 0, 1}, 0.72F), scale, alpha * m_hover->value());
+        const auto firstSlotBox = toLocal(buttonBox(firstBtn));
+        liquidButtonStrip(ctx, firstSlotBox, clip, color, ink.buttons, lit >= 0.999F, buttonsRight, scale, alpha);
+    } else {
+        for (int i = 0; i < Style::BUTTONS; ++i) {
+            const auto box = toLocal(buttonBox(i));
+            switch (Style::buttons()) {
+                case Style::Buttons::LIQUID: liquidButton(ctx, box, clip, color, ink.buttons[i], scale, alpha, lit); break;
+                case Style::Buttons::FLAT: flatButton(ctx, box, clip, ink.text, ink.buttons[i], scale, alpha, lit); break;
+            }
+            if (m_hover->value() > 0)
+                drawGlyph(ctx, i, box, clip, mix(ink.buttons[i], CHyprColor{0, 0, 0, 1}, 0.72F), scale, alpha * m_hover->value());
+        }
     }
 
     const int room = sc<int>(std::floor((bar.w - 2 * (Style::inset() + Style::BUTTONS * (Style::button() + Style::gap()))) * scale));
     if (w->metadata().title().empty() || room <= 0)
         return;
-    const auto           font = Style::font();
-    const auto           k    = std::format("{}\n{}\n{}\n{}\n{}\n{}\n{}", w->metadata().title(), scale, room, colorKey(ink.text), font.family, font.points, font.weight);
+    const auto&          titleStr   = w->metadata().title();
+    const auto           font       = Style::font();
+    const uint32_t       inkColorQ  = quantizeColor(ink.text);
+    const bool           animatingW = w->sizeAnimation() && w->sizeAnimation()->isBeingAnimated();
+    const int            renderRoom = animatingW ? std::max(1, (room / 16) * 16) : room;
     SP<Render::ITexture> titleTex;
     for (const auto& entry : m_titleCache) {
-        if (entry.tex && entry.key == k) {
+        if (!entry.tex || entry.colorQ != inkColorQ || entry.scale != scale || entry.fontPoints != font.points || entry.fontWeight != font.weight || entry.title != titleStr ||
+            entry.fontFamily != font.family)
+            continue;
+        if (entry.maxWidth == renderRoom || (!entry.truncated && entry.tex->m_size.x <= sc<double>(room))) {
             titleTex = entry.tex;
             break;
         }
     }
     if (!titleTex) {
-        titleTex = Render::renderer()->renderText(w->metadata().title(), ink.text, sc<int>(std::round(font.points * scale)), false, font.family, room, font.weight);
+        titleTex = Render::renderer()->renderText(titleStr, ink.text, sc<int>(std::round(font.points * scale)), false, font.family, renderRoom, font.weight);
         if (titleTex) {
-            m_titleCache[m_titleCacheNext] = {.tex = titleTex, .key = k};
-            m_titleCacheNext               = (m_titleCacheNext + 1) % m_titleCache.size();
+            // Leave a conservative margin for Pango word/grapheme ellipsization so a widening window re-renders.
+            const double truncMargin       = std::max(24.0, std::round(font.points * scale * 2.0));
+            const bool   truncated         = titleTex->m_size.x >= sc<double>(renderRoom) - truncMargin;
+            m_titleCache[m_titleCacheNext] = {
+                .tex        = titleTex,
+                .title      = titleStr,
+                .fontFamily = font.family,
+                .scale      = scale,
+                .fontPoints = font.points,
+                .fontWeight = font.weight,
+                .colorQ     = inkColorQ,
+                .maxWidth   = renderRoom,
+                .truncated  = truncated,
+            };
+            m_titleCacheNext = (m_titleCacheNext + 1) % m_titleCache.size();
         }
     }
     if (!titleTex)
@@ -407,10 +513,17 @@ void CTitleBar::paint(Render::CRenderContext& ctx, PHLMONITOR monitor, float a, 
 void CTitleBar::drawGlyph(Render::CRenderContext& ctx, int button, const CBox& box, const CBox& clip, const CHyprColor& color, float scale, float alpha) {
     if (!hasState())
         return;
-    const int size     = std::max(1, sc<int>(std::round(Style::button() * scale)));
-    const int glyph    = std::max(1, sc<int>(std::round(size * Style::glyphScale())));
-    bool      inserted = false;
-    auto&     tex      = state().cacheSlot(std::format("{}:{}:{}:{}", button, size, glyph, colorKey(color)), inserted);
+    const int            size     = std::max(1, sc<int>(std::round(Style::button() * scale)));
+    const int            glyph    = std::max(1, sc<int>(std::round(size * Style::glyphScale())));
+    bool                 inserted = false;
+    const SGlyphCacheKey key{
+        .kind   = eGlyphKind::GLYPH,
+        .button = sc<uint8_t>(std::clamp(button, 0, 255)),
+        .size   = sc<uint16_t>(std::clamp(size, 0, 65535)),
+        .glyph  = sc<uint16_t>(std::clamp(glyph, 0, 65535)),
+        .colors = {quantizeColor(color), 0, 0},
+    };
+    auto& tex = state().cacheSlot(key, inserted);
     if (inserted) {
         const auto           svg = Hugeicons::windowGlyphs[button];
         Hyprgraphics::CImage image(std::span<const uint8_t>{reinterpret_cast<const uint8_t*>(svg.data()), svg.size()}, Hyprgraphics::IMAGE_FORMAT_SVG, {glyph, glyph});

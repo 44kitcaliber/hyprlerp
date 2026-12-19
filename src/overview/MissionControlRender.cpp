@@ -49,6 +49,10 @@ namespace {
     constexpr double CANVAS_GAP        = 26.0;
     constexpr size_t TEXT_CACHE_LIMIT  = 64;
 
+    void             mixHash(uint64_t& h, uint64_t v) {
+        h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+    }
+
     enum class eStackBucket : uint8_t {
         OFF_WORKSPACE = 0,
         TILED,
@@ -183,8 +187,14 @@ namespace {
                     GL->disableScissor();
                     GL->blend(false);
                     GL->renderTexture(ctx, blurredTex, srcDst, {.damage = &ctx.m_data.damage, .a = 1.0F});
+                    // Pre-composite the shelf dark tint once into the cached strip so
+                    // steady-state Mission Control skips a separate 1920x170 blended rect pass.
+                    GL->blend(true);
+                    GL->renderRect(ctx, CBox{0.0, 0.0, static_cast<double>(dstW), static_cast<double>(dstH)}, CHyprColor(0.08, 0.09, 0.13, 0.42), {.damage = &ctx.m_data.damage});
                     GL->disableScissor();
                 }
+                if (const auto dstTex = m_dstFB->getTexture())
+                    dstTex->m_opaque = true;
                 if (m_outSig)
                     *m_outSig = m_sig;
                 if (m_outValid)
@@ -210,6 +220,10 @@ namespace {
         }
         bool undiscardable(Render::CRenderContext&) override {
             return true;
+        }
+        std::optional<CBox> boundingBox(Render::CRenderContext&) override {
+            // Reads mainFB and writes only to its offscreen shelf FB; never modifies mainFB.
+            return CBox{};
         }
         const char* passName() override {
             return "CShelfPreBlurPass";
@@ -524,30 +538,36 @@ void CMissionControl::renderCardHighlight(Render::CRenderContext& ctx, const PHL
     pushTextCentered(ctx, titleTex, pillBox, static_cast<float>(p));
 }
 
+std::optional<CMissionControl::SCardDrawnLayout> CMissionControl::cardDrawnLayout(size_t idx, double rawP, const PHLMONITOR& mon, const PHLWINDOW& w) const {
+    const CBox curBox  = cardCurrentBox(idx, rawP);
+    const CBox fullBox = windowVisualBoxLocal(w, mon);
+    if (fullBox.w < 1.0 || fullBox.h < 1.0)
+        return std::nullopt;
+
+    const double s      = std::min(curBox.w / fullBox.w, curBox.h / fullBox.h);
+    const double drawnW = fullBox.w * s;
+    const double drawnH = fullBox.h * s;
+    return SCardDrawnLayout{
+        .fullBox  = fullBox,
+        .drawnBox = CBox{curBox.x + (curBox.w - drawnW) * 0.5, curBox.y + (curBox.h - drawnH) * 0.5, drawnW, drawnH},
+        .scale    = s,
+    };
+}
+
 void CMissionControl::renderWindowCard(Render::CRenderContext& ctx, const PHLMONITOR& monitor, const Time::steady_tp& now, size_t idx, double rawP, double p) {
     const auto& card = m_cards[idx];
     const auto  w    = card.window.lock();
     if (!w || !w->mapped() || w->isHidden())
         return;
 
-    const CBox curBox  = cardCurrentBox(idx, rawP);
-    const CBox fullBox = windowVisualBoxLocal(w, monitor);
-    if (fullBox.w < 1.0 || fullBox.h < 1.0)
+    const auto layout = cardDrawnLayout(idx, rawP, monitor, w);
+    if (!layout)
         return;
 
-    const float  monScale = monitor->m_scale;
-    const float  s        = static_cast<float>(std::min(curBox.w / fullBox.w, curBox.h / fullBox.h));
-    const double drawnW   = fullBox.w * s;
-    const double drawnH   = fullBox.h * s;
-    const CBox   drawnBox{
-        curBox.x + (curBox.w - drawnW) * 0.5,
-        curBox.y + (curBox.h - drawnH) * 0.5,
-        drawnW,
-        drawnH,
-    };
-
-    const CBox               fullPx    = fullBox.copy().scale(monScale).round();
-    const Vector2D           dstPos    = (drawnBox.pos() * monScale).round();
+    const float              monScale  = monitor->m_scale;
+    const float              s         = static_cast<float>(layout->scale);
+    const CBox               fullPx    = layout->fullBox.copy().scale(monScale).round();
+    const Vector2D           dstPos    = (layout->drawnBox.pos() * monScale).round();
     const Vector2D           translate = dstPos - (fullPx.pos() * s);
 
     Render::SRenderModifData modif;
@@ -560,7 +580,6 @@ void CMissionControl::renderWindowCard(Render::CRenderContext& ctx, const PHLMON
     pres.alpha          = (m_dragging && m_dragCard == static_cast<int>(idx)) ? 0.90F : 1.F;
     pres.fadeAlpha      = 1.F;
     pres.alphaVisible   = true;
-    pres.noBlur         = true;
 
     Render::renderer()->renderWindow(ctx, w, monitor, pres, now, true, Render::RENDER_PASS_MAIN);
     for (const auto& wd : w->presentation().decorations()) {
@@ -641,45 +660,48 @@ void CMissionControl::renderSpaceThumb(Render::CRenderContext& ctx, const PHLMON
     bool       useCache = false;
 
     if (GL && !ctx.readOnlyEffects()) {
-        auto     mixHash = [](uint64_t& h, uint64_t v) { h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2); };
-        uint64_t sig     = 0x517cc1b727220a95ULL;
-        mixHash(sig, wallTex ? wallTex->m_texID : 0ULL);
-        mixHash(sig, wallTex ? wallTex->m_generation : 0ULL);
-        mixHash(sig, allowPrivate ? 1ULL : 0ULL);
-        if (ws) {
-            for (const auto& w : Desktop::windowState()->windows()) {
-                if (!w || !w->mapped() || w->isHidden() || w->isMinimized() || w->m_workspace != ws)
-                    continue;
-                if (!w->wlSurface() || !w->wlSurface()->resource())
-                    continue;
-                const bool noScreenShare = w->m_ruleApplicator && w->m_ruleApplicator->noScreenShare().valueOrDefault();
-                if (noScreenShare && !allowPrivate)
-                    continue;
-                const auto wPos  = w->positionAnimation()->value() - monitor->m_position;
-                const auto wSize = w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
-                mixHash(sig, reinterpret_cast<uintptr_t>(w.get()));
-                mixHash(sig, static_cast<uint64_t>(std::lround(wPos.x)));
-                mixHash(sig, static_cast<uint64_t>(std::lround(wPos.y)));
-                mixHash(sig, static_cast<uint64_t>(std::lround(wSize.x)));
-                mixHash(sig, static_cast<uint64_t>(std::lround(wSize.y)));
-                w->wlSurface()->resource()->breadthfirst(
-                    [&](SP<CWLSurfaceResource> s, const Vector2D&, void*) {
-                        if (!s || !s->m_current.texture)
-                            return;
-                        mixHash(sig, s->commitSerial());
-                        mixHash(sig, s->m_current.texture->m_texID);
-                        mixHash(sig, s->m_current.texture->m_generation);
-                    },
-                    nullptr);
-            }
-        }
-
         const Vector2D targetSize{static_cast<double>(baseW), static_cast<double>(baseH)};
         const bool     hasSizedFB = sp.cacheFB && sp.cacheFB->isAllocated() && sp.cacheFB->m_size == targetSize;
         const bool     animating  = m_progress && m_progress->isBeingAnimated();
-        // Skip re-baking already-valid thumbnails mid-animation so live-updating windows
-        // (terminals, browsers, video) don't trigger extra offscreen FBO passes every frame.
-        const bool needsBake = !hasSizedFB || !sp.cacheValid || (!animating && sp.cacheSig != sig);
+
+        // Skip walking every window surface mid-animation when this thumbnail cache is already valid.
+        bool     needsBake = !hasSizedFB || !sp.cacheValid;
+        uint64_t sig       = sp.cacheSig;
+        if (needsBake || !animating) {
+            sig = 0x517cc1b727220a95ULL;
+            mixHash(sig, wallTex ? wallTex->m_texID : 0ULL);
+            mixHash(sig, wallTex ? wallTex->m_generation : 0ULL);
+            mixHash(sig, allowPrivate ? 1ULL : 0ULL);
+            if (ws) {
+                for (const auto& w : Desktop::windowState()->windows()) {
+                    if (!w || !w->mapped() || w->isHidden() || w->isMinimized() || w->m_workspace != ws)
+                        continue;
+                    if (!w->wlSurface() || !w->wlSurface()->resource())
+                        continue;
+                    const bool noScreenShare = w->m_ruleApplicator && w->m_ruleApplicator->noScreenShare().valueOrDefault();
+                    if (noScreenShare && !allowPrivate)
+                        continue;
+                    const auto wPos  = w->positionAnimation()->value() - monitor->m_position;
+                    const auto wSize = w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+                    mixHash(sig, reinterpret_cast<uintptr_t>(w.get()));
+                    mixHash(sig, static_cast<uint64_t>(std::lround(wPos.x)));
+                    mixHash(sig, static_cast<uint64_t>(std::lround(wPos.y)));
+                    mixHash(sig, static_cast<uint64_t>(std::lround(wSize.x)));
+                    mixHash(sig, static_cast<uint64_t>(std::lround(wSize.y)));
+                    w->wlSurface()->resource()->breadthfirst(
+                        [&](SP<CWLSurfaceResource> s, const Vector2D&, void*) {
+                            if (!s || !s->m_current.texture)
+                                return;
+                            mixHash(sig, s->commitSerial());
+                            mixHash(sig, s->m_current.texture->m_texID);
+                            mixHash(sig, s->m_current.texture->m_generation);
+                        },
+                        nullptr);
+                }
+            }
+            if (!needsBake)
+                needsBake = (sp.cacheSig != sig);
+        }
         if (needsBake) {
             if (!sp.cacheFB)
                 sp.cacheFB = makeShared<Render::GL::CGLFramebuffer>();
@@ -912,7 +934,8 @@ void CMissionControl::renderTopShelf(Render::CRenderContext& ctx, const PHLMONIT
     const CBox   shelfPx        = {0.0, std::round(shelfOffsetY * scale), monitor->m_transformedSize.x, shelfHPx};
     const CBox   visibleShelfPx = shelfPx.intersection(shelfFullPx);
 
-    static auto  PBLUR = CConfigValue<Config::BOOL>("decoration:blur:enabled");
+    static auto  PBLUR          = CConfigValue<Config::BOOL>("decoration:blur:enabled");
+    bool         drewBakedShelf = false;
     if (*PBLUR && !visibleShelfPx.empty() && m_shelfBlurCache.fb && m_shelfBlurCache.fb->isAllocated() && m_shelfBlurCache.fb->getTexture() &&
         m_shelfBlurCache.fb->getTexture()->ok()) {
         CTexPassElement::SRenderData btd;
@@ -921,12 +944,15 @@ void CMissionControl::renderTopShelf(Render::CRenderContext& ctx, const PHLMONIT
         btd.clipBox = visibleShelfPx;
         btd.a       = static_cast<float>(p);
         Render::renderer()->addPassElement(ctx, makeUnique<CTexPassElement>(std::move(btd)));
+        drewBakedShelf = true;
     }
 
-    CRectPassElement::SRectData shelfBg;
-    shelfBg.box   = shelfPx;
-    shelfBg.color = CHyprColor(0.08, 0.09, 0.13, 0.42 * p);
-    Render::renderer()->addPassElement(ctx, makeUnique<CRectPassElement>(shelfBg));
+    if (!drewBakedShelf) {
+        CRectPassElement::SRectData shelfBg;
+        shelfBg.box   = shelfPx;
+        shelfBg.color = CHyprColor(0.08, 0.09, 0.13, 0.42 * p);
+        Render::renderer()->addPassElement(ctx, makeUnique<CRectPassElement>(shelfBg));
+    }
 
     const double                hairlineH = std::max(1.0, std::round(static_cast<double>(scale)));
     CRectPassElement::SRectData hairline;
@@ -1014,7 +1040,6 @@ void CMissionControl::render(Render::CRenderContext& ctx, const PHLMONITOR& moni
         const int    stripW   = std::max(1, static_cast<int>(std::lround(monW * ds)));
         const int    stripH   = std::max(1, static_cast<int>(std::lround(shelfHPx * ds)));
 
-        auto         mixHash  = [](uint64_t& h, uint64_t v) { h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2); };
         uint64_t     shelfSig = 0x243f6a8885a308d3ULL;
         mixHash(shelfSig, reinterpret_cast<uintptr_t>(monitor.get()));
         mixHash(shelfSig, static_cast<uint64_t>(monitor->m_transformedSize.x));
@@ -1044,14 +1069,22 @@ void CMissionControl::render(Render::CRenderContext& ctx, const PHLMONITOR& moni
         const bool     hasFB     = m_shelfBlurCache.fb && m_shelfBlurCache.fb->isAllocated() && m_shelfBlurCache.fb->m_size == stripSize;
         const bool     needsBake = !sameMon || !hasFB || !m_shelfBlurCache.valid || m_shelfBlurCache.sig != shelfSig;
         if (needsBake) {
-            if (!m_shelfBlurCache.fb)
-                m_shelfBlurCache.fb = makeShared<Render::GL::CGLFramebuffer>();
-            if (!m_shelfBlurCache.fb->isAllocated() || m_shelfBlurCache.fb->m_size != stripSize)
-                m_shelfBlurCache.fb->alloc(stripW, stripH, DRM_FORMAT_ABGR8888);
-            m_shelfBlurCache.monitor = monitor;
-            m_shelfBlurCache.valid   = false;
-            if (m_shelfBlurCache.fb->isAllocated())
-                Render::renderer()->addPassElement(ctx, makeUnique<CShelfPreBlurPass>(m_shelfBlurCache.fb, shelfHPx, shelfSig, &m_shelfBlurCache.sig, &m_shelfBlurCache.valid));
+            // Only bake when mainFB has cleanly repainted the full top strip + blur halo;
+            // on partial-damage frames, damage the strip so the next frame bakes from clean backdrop.
+            const CBox cleanStrip{0.0, 0.0, monW, static_cast<double>(std::min(static_cast<int>(monitor->m_transformedSize.y), shelfHPx + 48))};
+            const bool stripRepainted = CRegion{cleanStrip}.subtract(ctx.m_data.damage).empty();
+            if (!stripRepainted) {
+                monitor->addDamage(cleanStrip);
+            } else {
+                if (!m_shelfBlurCache.fb)
+                    m_shelfBlurCache.fb = makeShared<Render::GL::CGLFramebuffer>();
+                if (!m_shelfBlurCache.fb->isAllocated() || m_shelfBlurCache.fb->m_size != stripSize)
+                    m_shelfBlurCache.fb->alloc(stripW, stripH, DRM_FORMAT_ABGR8888);
+                m_shelfBlurCache.monitor = monitor;
+                m_shelfBlurCache.valid   = false;
+                if (m_shelfBlurCache.fb->isAllocated())
+                    Render::renderer()->addPassElement(ctx, makeUnique<CShelfPreBlurPass>(m_shelfBlurCache.fb, shelfHPx, shelfSig, &m_shelfBlurCache.sig, &m_shelfBlurCache.valid));
+            }
         }
     }
 

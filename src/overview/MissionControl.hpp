@@ -10,6 +10,7 @@
 #include "../helpers/time/Time.hpp"
 
 #include <hyprutils/math/Box.hpp>
+#include <hyprutils/math/Region.hpp>
 #include <hyprutils/math/Vector2D.hpp>
 #include <cstdint>
 #include <string>
@@ -55,6 +56,7 @@ class CMissionControl {
 
     bool                               shouldRender(const PHLMONITOR& monitor) const;
     double                             currentProgress() const;
+    void                               damageWindowSurface(const PHLWINDOW& window) const;
     void                               render(Render::CRenderContext& ctx, const PHLMONITOR& monitor, const Time::steady_tp& now);
     bool                               hasRenderedFrame(const PHLMONITOR& monitor) const;
     const std::vector<SRedactionRect>& renderedRedactions() const;
@@ -125,17 +127,29 @@ class CMissionControl {
     void                         refreshHoverAtCursor(double progress, double shelfOffsetY);
 
     // Actions
-    void activateCard(size_t idx);
-    void switchToSpace(size_t spaceIdx, bool closeAfter);
-    void addNewSpace();
-    void moveCardToSpace(size_t cardIdx, const PHLWORKSPACE& ws);
-    void stepSelection(int delta);
-    void updateCursorShape();
-    void damageActiveMonitor() const;
-    void installListeners();
-    void clearListeners();
-    void cleanupAfterClose();
-    void postState(bool active, eMode mode);
+    void                     activateCard(size_t idx);
+    void                     switchToSpace(size_t spaceIdx, bool closeAfter);
+    void                     addNewSpace();
+    void                     moveCardToSpace(size_t cardIdx, const PHLWORKSPACE& ws);
+    void                     stepSelection(int delta);
+    void                     updateCursorShape();
+    void                     damageActiveMonitor();
+    void                     installListeners();
+    void                     clearListeners();
+    void                     cleanupAfterClose();
+    void                     postState(bool active, eMode mode);
+
+    Hyprutils::Math::CRegion computeAnimDamageRegion(const PHLMONITOR& monitor, double rawP) const;
+    void                     seedAnimDamage();
+    void                     damageAnimationStep();
+
+    struct SCardDrawnLayout {
+        Hyprutils::Math::CBox fullBox;
+        Hyprutils::Math::CBox drawnBox;
+        double                scale = 1.0;
+    };
+
+    std::optional<SCardDrawnLayout> cardDrawnLayout(size_t idx, double rawP, const PHLMONITOR& mon, const PHLWINDOW& w) const;
 
     // Render helpers
     SP<Render::ITexture> getCachedText(const std::string& text, int fontPx, const CHyprColor& color, int maxWidthPx = 0);
@@ -196,6 +210,8 @@ class CMissionControl {
 
     PHLMONITORREF                                                    m_renderedMonitor;
     std::vector<SRedactionRect>                                      m_renderedRedactions;
+    Hyprutils::Math::CRegion                                         m_prevAnimDamage;
+    bool                                                             m_hasPrevAnimDamage = false;
 
     struct {
         CHyprSignalListener closeWindow;

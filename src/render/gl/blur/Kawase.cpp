@@ -62,6 +62,27 @@ namespace {
         }
         return static_cast<decltype(&pyramid.entries[0])>(nullptr);
     }
+
+    template <typename TPyramid, typename TEvict>
+    void recordCacheRegion(TPyramid& pyramid, uint64_t hash, const CRegion& targetDamage, const CBox& monitorBox, TEvict&& evict) {
+        const float evictMargin = std::max(4.F, 4.F * sc<float>(1 << pyramid.baseShift) + 2.F);
+        evict(pyramid, targetDamage.copy().expand(evictMargin).intersect(monitorBox), hash);
+        auto* entry = findCacheEntry(pyramid, hash);
+        if (!entry) {
+            if (pyramid.entries.size() >= 16)
+                pyramid.entries.erase(pyramid.entries.begin());
+            pyramid.entries.push_back({.belowHash = hash});
+            entry = &pyramid.entries.back();
+        }
+        entry->validRegion.add(targetDamage);
+    }
+
+    template <typename TParams, typename TPyramid>
+    const SP<CGLFramebuffer>& selectCacheFB(const TParams& params, const TPyramid& pyramid) {
+        if (params.cachesFinished)
+            return pyramid.halfFinish;
+        return params.singlePassHalfUp ? pyramid.halfUp : pyramid.levels[1];
+    }
 }
 
 SKawaseCacheStats Render::GL::kawaseCacheStats() {
@@ -163,14 +184,21 @@ CDualKawaseBlurProvider::SBlurParams CDualKawaseBlurProvider::resolveBlurParams(
 
     static auto PBLURCONTRAST   = CConfigValue<Config::FLOAT>("decoration:blur:contrast");
     static auto PBLURBRIGHTNESS = CConfigValue<Config::FLOAT>("decoration:blur:brightness");
+    static auto PBLURNOISE      = CConfigValue<Config::FLOAT>("decoration:blur:noise");
 
     const auto  req              = m_material->requirements();
     params.requiresPreparedInput = req.preparedInput;
     params.rawBackdrop           = req.rawBackdrop;
     params.skipCM                = !m_impl.m_cmSupported || !Render::renderer()->workBufferImageDescription(ctx)->needsCM(getDefaultImageDescription());
     const bool identityPrepare   = params.rawBackdrop || (*PBLURCONTRAST == 1.0F && *PBLURBRIGHTNESS <= 1.0F);
-    params.skipPrepare           = identityPrepare && params.skipCM && !params.requiresPreparedInput;
+    params.fusedPrepareInFinish  = !params.rawBackdrop && params.skipCM && !params.requiresPreparedInput && req.finishFragment == SH_FRAG_BLURFINISH;
+    params.skipPrepare           = (identityPrepare || params.fusedPrepareInFinish) && params.skipCM && !params.requiresPreparedInput;
     params.cacheableMaterial     = (params.rawBackdrop || req.finishFragment == SH_FRAG_BLURFINISH) && !params.requiresPreparedInput;
+    const bool halfResFinish     = params.cacheableMaterial && params.blurPasses >= 1;
+    params.singlePassHalfUp      = halfResFinish && params.blurPasses == 1 && !params.rawBackdrop;
+    params.identityFinish = !params.rawBackdrop && params.skipCM && halfResFinish && req.finishFragment == SH_FRAG_BLURFINISH && *PBLURNOISE <= 0.0F && *PBLURBRIGHTNESS == 1.0F &&
+        *PBLURCONTRAST == 1.0F;
+    params.cachesFinished = params.fusedPrepareInFinish && halfResFinish && !params.identityFinish;
     return params;
 }
 
@@ -201,12 +229,13 @@ uint64_t CDualKawaseBlurProvider::computeCacheParamsHash(const SBlurParams& para
     BH::mix(paramsHash, sc<uint64_t>(params.blurPasses));
     BH::mix(paramsHash, sc<uint64_t>(params.baseShift));
     BH::mixFloat(paramsHash, params.blurRadius);
-    BH::mix(paramsHash, (params.skipPrepare ? 1ULL : 0ULL) | (params.rawBackdrop ? 2ULL : 0ULL) | (params.skipCM ? 4ULL : 0ULL));
+    BH::mix(paramsHash, (params.skipPrepare ? 1ULL : 0ULL) | (params.rawBackdrop ? 2ULL : 0ULL) | (params.skipCM ? 4ULL : 0ULL) | (params.fusedPrepareInFinish ? 8ULL : 0ULL));
     if (!params.rawBackdrop) {
         BH::mixFloat(paramsHash, *PBLURVIBRANCY);
         BH::mixFloat(paramsHash, *PBLURVIBRANCYDARKNESS);
         BH::mixFloat(paramsHash, *PBLURCONTRAST);
         BH::mixFloat(paramsHash, *PBLURBRIGHTNESS);
+        BH::mixFloat(paramsHash, *PBLURNOISE);
     }
     return paramsHash;
 }
@@ -224,7 +253,7 @@ bool CDualKawaseBlurProvider::hasCachedBackdrop(const CRenderContext& ctx, uint6
     if (!pyramid || pyramid->monitorSize != PARAMS.monSize || pyramid->baseShift != PARAMS.baseShift || pyramid->paramsHash != computeCacheParamsHash(PARAMS))
         return false;
 
-    const auto& cacheFB = (PARAMS.blurPasses == 1) ? pyramid->halfUp : pyramid->levels[1];
+    const auto& cacheFB = selectCacheFB(PARAMS, *pyramid);
     if (!cacheFB || !cacheFB->isAllocated())
         return false;
 
@@ -361,22 +390,22 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     };
     m_material->prepareForFrame(ctx, materialContext);
 
-    const SBlurParams PARAMS                  = resolveBlurParams(ctx, strength);
-    const auto        BLUR_PASSES             = PARAMS.blurPasses;
-    const float       BLUR_RADIUS             = PARAMS.blurRadius;
-    const auto        MATERIAL_REQUIREMENTS   = m_material->requirements();
-    const bool        REQUIRES_PREPARED_INPUT = PARAMS.requiresPreparedInput;
-    const bool        RAW_BACKDROP            = PARAMS.rawBackdrop;
-    const bool        skipCM                  = PARAMS.skipCM;
-    const bool        skipPrepare             = PARAMS.skipPrepare;
-    const bool        halfResFinish           = PARAMS.cacheableMaterial && BLUR_PASSES >= 1;
-    const bool        singlePassHalfUp        = halfResFinish && BLUR_PASSES == 1;
-    const bool        liquidDirectFinish      = context.skipFinish && RAW_BACKDROP && skipCM && halfResFinish && !outputDamage.empty();
-    const bool        identityFinish          = !RAW_BACKDROP && skipCM && halfResFinish && !outputDamage.empty() && MATERIAL_REQUIREMENTS.finishFragment == SH_FRAG_BLURFINISH &&
-        *PBLURNOISE <= 0.0F && *PBLURBRIGHTNESS >= 1.0F;
-    const bool directFinish   = liquidDirectFinish || identityFinish;
-    const bool halfResOutput  = !directFinish && halfResFinish && !RAW_BACKDROP && skipCM && MATERIAL_REQUIREMENTS.finishFragment == SH_FRAG_BLURFINISH && !outputDamage.empty();
-    const bool needHalfFinish = halfResOutput || (identityFinish && !skipPrepare);
+    const SBlurParams  PARAMS                  = resolveBlurParams(ctx, strength);
+    const auto         BLUR_PASSES             = PARAMS.blurPasses;
+    const float        BLUR_RADIUS             = PARAMS.blurRadius;
+    const auto         MATERIAL_REQUIREMENTS   = m_material->requirements();
+    const bool         REQUIRES_PREPARED_INPUT = PARAMS.requiresPreparedInput;
+    const bool         RAW_BACKDROP            = PARAMS.rawBackdrop;
+    const bool         skipCM                  = PARAMS.skipCM;
+    const bool         skipPrepare             = PARAMS.skipPrepare;
+    const bool         halfResFinish           = PARAMS.cacheableMaterial && BLUR_PASSES >= 1;
+    const bool         singlePassLiquidDown    = halfResFinish && BLUR_PASSES == 1 && RAW_BACKDROP;
+    const bool         singlePassHalfUp        = PARAMS.singlePassHalfUp;
+    const bool         liquidDirectFinish      = context.skipFinish && RAW_BACKDROP && skipCM && halfResFinish && !outputDamage.empty();
+    const bool         identityFinish          = PARAMS.identityFinish && !outputDamage.empty();
+    const bool         directFinish            = liquidDirectFinish || identityFinish;
+    const bool         halfResOutput           = !directFinish && PARAMS.cachesFinished && !outputDamage.empty();
+    const bool         needHalfFinish          = halfResOutput;
 
     SP<CGLFramebuffer> POUTPUTFB;
     if (!directFinish && !halfResOutput) {
@@ -405,8 +434,9 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     if (halfResOutput)
         POUTPUTFB = pyramid->halfFinish;
 
-    const bool canUseCache = pyramid && wantCache;
-    const auto cacheFB     = pyramid ? (singlePassHalfUp ? pyramid->halfUp : pyramid->levels[1]) : SP<CGLFramebuffer>{};
+    const bool canUseCache   = pyramid && wantCache;
+    const bool cacheFinished = canUseCache && PARAMS.cachesFinished;
+    const auto cacheFB       = pyramid ? selectCacheFB(PARAMS, *pyramid) : SP<CGLFramebuffer>{};
 
     auto       evictCacheRegion = [](SMonitorBlurPyramid& p, const CRegion& written, uint64_t keepHash) {
         for (auto& e : p.entries) {
@@ -508,16 +538,15 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
 
             const CRegion prepDamage = damageForFB(workingDamage, halfResPrepare, prepW, prepH);
 
-            glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+            m_impl.bindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
             if (!prepDamage.empty())
                 m_impl.drawArraysWithDamage(ctx, prepDamage, false, GL_TRIANGLE_STRIP, 4);
-            glBindVertexArray(0);
             currentRenderToFB = PPREPAREDFB;
         }
 
         if (BLUR_PASSES > 0 && !workingDamage.empty()) {
             auto runMipPass = [&](WP<CShader> shader, ePreparedFragmentShader frag, const SP<CGLFramebuffer>& srcFB, const SP<CGLFramebuffer>& dstFB, const CRegion& monDamage,
-                                  float radiusScale = 1.0F) {
+                                  float radiusScale = 1.0F, bool applyVibrancy = false, float blur2HalfPixelScale = 0.25F) {
                 const int   dstW = std::max(1, sc<int>(dstFB->m_size.x));
                 const int   dstH = std::max(1, sc<int>(dstFB->m_size.y));
                 const float srcW = std::max(1.F, sc<float>(srcFB->m_size.x));
@@ -540,11 +569,11 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
                         shader->setUniformFloat2(SHADER_HALFPIXEL, 0.5f / sc<float>(dstW), 0.5f / sc<float>(dstH));
                     else
                         shader->setUniformFloat2(SHADER_HALFPIXEL, 1.0f / srcW, 1.0f / srcH);
-                    shader->setUniformInt(SHADER_PASSES, sc<int>(BLUR_PASSES));
-                    shader->setUniformFloat(SHADER_VIBRANCY, RAW_BACKDROP ? 0.0F : *PBLURVIBRANCY);
-                    shader->setUniformFloat(SHADER_VIBRANCY_DARKNESS, RAW_BACKDROP ? 0.0F : *PBLURVIBRANCYDARKNESS);
+                    shader->setUniformInt(SHADER_PASSES, 1);
+                    shader->setUniformFloat(SHADER_VIBRANCY, (applyVibrancy && !RAW_BACKDROP) ? *PBLURVIBRANCY : 0.0F);
+                    shader->setUniformFloat(SHADER_VIBRANCY_DARKNESS, (applyVibrancy && !RAW_BACKDROP) ? *PBLURVIBRANCYDARKNESS : 0.0F);
                 } else
-                    shader->setUniformFloat2(SHADER_HALFPIXEL, 0.25f / srcW, 0.25f / srcH);
+                    shader->setUniformFloat2(SHADER_HALFPIXEL, blur2HalfPixelScale / srcW, blur2HalfPixelScale / srcH);
                 shader->setUniformInt(SHADER_TEX, 0);
 
                 CRegion levelDamage = monDamage.copy();
@@ -552,79 +581,73 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
                 levelDamage.expand(2.0);
                 levelDamage.intersect(CBox{0.0, 0.0, sc<double>(dstW), sc<double>(dstH)});
 
-                glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+                m_impl.bindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
                 if (!levelDamage.empty())
                     m_impl.drawArraysWithDamage(ctx, levelDamage, false, GL_TRIANGLE_STRIP, 4);
-                glBindVertexArray(0);
             };
 
-            auto downShader = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR1));
-            for (int64_t i = 1; i <= BLUR_PASSES; ++i) {
-                const auto& srcFB       = (i == 1) ? currentRenderToFB : pyramid->levels[i - 1];
-                const float radiusScale = (i == 1 && halfResPrepare) ? 0.5F : 1.0F;
-                runMipPass(downShader, SH_FRAG_BLUR1, srcFB, pyramid->levels[i], workingDamage, radiusScale);
-            }
-
-            if (singlePassHalfUp) {
+            if (singlePassLiquidDown) {
+                // Single-pass 8-tap bilinear downsample directly into half-res levels[1].
+                // Variance-matched to BLUR1 (0.5 r^2) + BLUR2 (0.333 r^2) = 0.833 r^2 -> sqrt(0.833 / 1.333) = 0.7906.
                 auto           upShader   = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR2));
                 const CRegion& passDamage = canUseCache ? kawaseTargetDamage : workingDamage;
-                runMipPass(upShader, SH_FRAG_BLUR2, pyramid->levels[1], pyramid->halfUp, passDamage);
-                currentRenderToFB = pyramid->halfUp;
+                runMipPass(upShader, SH_FRAG_BLUR2, currentRenderToFB, pyramid->levels[1], passDamage, 1.0F, false, 0.7906F);
+                currentRenderToFB = pyramid->levels[1];
             } else {
-                const int64_t minUpPass = halfResFinish ? 1 : 0;
-                if (BLUR_PASSES - 1 >= minUpPass) {
-                    auto upShader = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR2));
-                    for (int64_t i = BLUR_PASSES - 1; i >= minUpPass; --i) {
-                        const CRegion& passDamage = (canUseCache && i == minUpPass) ? kawaseTargetDamage : workingDamage;
-                        if (i == 0) {
-                            auto fullUpFB = dynamicPointerCast<CGLFramebuffer>(Render::renderer()->getWorkBuffer(ctx));
-                            if (!fullUpFB)
-                                return nullptr;
-                            fullUpFB->bind();
-                            fullUpFB->clearAfterInvalidation();
-                            runMipPass(upShader, SH_FRAG_BLUR2, pyramid->levels[1], fullUpFB, passDamage);
-                            currentRenderToFB = fullUpFB;
-                        } else {
-                            runMipPass(upShader, SH_FRAG_BLUR2, pyramid->levels[i + 1], pyramid->levels[i], passDamage);
+                auto downShader = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR1));
+                for (int64_t i = 1; i <= BLUR_PASSES; ++i) {
+                    const auto& srcFB       = (i == 1) ? currentRenderToFB : pyramid->levels[i - 1];
+                    const float radiusScale = (i == 1 && halfResPrepare) ? 0.5F : 1.0F;
+                    runMipPass(downShader, SH_FRAG_BLUR1, srcFB, pyramid->levels[i], workingDamage, radiusScale, i == BLUR_PASSES);
+                }
+
+                if (singlePassHalfUp) {
+                    auto           upShader   = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR2));
+                    const CRegion& passDamage = canUseCache ? kawaseTargetDamage : workingDamage;
+                    runMipPass(upShader, SH_FRAG_BLUR2, pyramid->levels[1], pyramid->halfUp, passDamage);
+                    pyramid->levels[1]->bind();
+                    pyramid->levels[1]->invalidate({GL_COLOR_ATTACHMENT0});
+                    currentRenderToFB = pyramid->halfUp;
+                } else {
+                    const int64_t minUpPass = halfResFinish ? 1 : 0;
+                    if (BLUR_PASSES - 1 >= minUpPass) {
+                        auto upShader = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR2));
+                        for (int64_t i = BLUR_PASSES - 1; i >= minUpPass; --i) {
+                            const CRegion& passDamage = (canUseCache && i == minUpPass) ? kawaseTargetDamage : workingDamage;
+                            if (i == 0) {
+                                auto fullUpFB = dynamicPointerCast<CGLFramebuffer>(Render::renderer()->getWorkBuffer(ctx));
+                                if (!fullUpFB)
+                                    return nullptr;
+                                fullUpFB->bind();
+                                fullUpFB->clearAfterInvalidation();
+                                runMipPass(upShader, SH_FRAG_BLUR2, pyramid->levels[1], fullUpFB, passDamage);
+                                currentRenderToFB = fullUpFB;
+                            } else {
+                                runMipPass(upShader, SH_FRAG_BLUR2, pyramid->levels[i + 1], pyramid->levels[i], passDamage);
+                            }
+                            if (i + 1 >= 2 && pyramid->levels[i + 1] && pyramid->levels[i + 1]->isAllocated()) {
+                                pyramid->levels[i + 1]->bind();
+                                pyramid->levels[i + 1]->invalidate({GL_COLOR_ATTACHMENT0});
+                            }
                         }
                     }
-                }
 
-                if (halfResFinish)
-                    currentRenderToFB = pyramid->levels[1];
+                    if (halfResFinish)
+                        currentRenderToFB = pyramid->levels[1];
+                }
             }
 
-            if (canUseCache) {
-                evictCacheRegion(*pyramid, kawaseTargetDamage.copy().expand(4.F).intersect(MONITORBOX), ctx.m_backdropHash);
-                auto* entry = findCacheEntry(*pyramid, ctx.m_backdropHash);
-                if (!entry) {
-                    if (pyramid->entries.size() >= 16)
-                        pyramid->entries.erase(pyramid->entries.begin());
-                    pyramid->entries.emplace_back(SKawaseCacheEntry{.belowHash = ctx.m_backdropHash});
-                    entry = &pyramid->entries.back();
-                }
-                entry->validRegion.add(kawaseTargetDamage);
-            } else {
+            if (canUseCache && !cacheFinished) {
+                recordCacheRegion(*pyramid, ctx.m_backdropHash, kawaseTargetDamage, MONITORBOX, evictCacheRegion);
+            } else if (!canUseCache) {
                 evictCacheRegion(*pyramid, workingDamage.copy().expand(2.F).intersect(MONITORBOX), 0);
-            }
-
-            // Transient mip levels >= 2 are never reused across frames; hint driver to discard tiles.
-            for (int64_t i = 2; i <= BLUR_PASSES; ++i) {
-                if (pyramid->levels[i] && pyramid->levels[i]->isAllocated()) {
-                    pyramid->levels[i]->bind();
-                    pyramid->levels[i]->invalidate({GL_COLOR_ATTACHMENT0});
-                }
-            }
-            if (singlePassHalfUp && pyramid->levels[1] && pyramid->levels[1]->isAllocated()) {
-                pyramid->levels[1]->bind();
-                pyramid->levels[1]->invalidate({GL_COLOR_ATTACHMENT0});
             }
         }
     } else {
         currentRenderToFB = cacheFB;
     }
 
-    if (directFinish) {
+    if (directFinish || (cacheHit && cacheFinished)) {
         if (liquidDirectFinish && context.skippedFinishOut)
             *context.skippedFinishOut = true;
         if (currentRenderToFB && currentRenderToFB->getTexture()) {
@@ -666,7 +689,10 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
 
         shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, projForFB(halfResOutput, outW, outH).getMatrix());
         shader->setUniformFloat(SHADER_NOISE, RAW_BACKDROP ? 0.0F : *PBLURNOISE);
-        shader->setUniformFloat(SHADER_BRIGHTNESS, RAW_BACKDROP ? 1.0F : *PBLURBRIGHTNESS);
+        const float finishBrightness = PARAMS.fusedPrepareInFinish ? *PBLURBRIGHTNESS : std::min(1.0F, *PBLURBRIGHTNESS);
+        shader->setUniformFloat(SHADER_BRIGHTNESS, RAW_BACKDROP ? 1.0F : finishBrightness);
+        if (MATERIAL_REQUIREMENTS.finishFragment == SH_FRAG_BLURFINISH)
+            shader->setUniformFloat(SHADER_CONTRAST, PARAMS.fusedPrepareInFinish ? *PBLURCONTRAST : 1.0F);
         shader->setUniformInt(SHADER_TEX, 0);
         if (REQUIRES_PREPARED_INPUT)
             shader->setUniformInt(SHADER_SHARP_TEX, 1);
@@ -674,14 +700,25 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
             shader->setUniformFloat(SHADER_LIQUID_UV_SCALE, 1.0F);
         m_material->bindFinish(ctx, shader, materialContext);
 
-        const CRegion finishDamage = damageForFB(outputDamage, halfResOutput, outW, outH);
+        const CRegion& finishSrc    = cacheFinished ? kawaseTargetDamage : outputDamage;
+        const CRegion  finishDamage = damageForFB(finishSrc, halfResOutput, outW, outH);
 
-        glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+        m_impl.bindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
         if (!finishDamage.empty())
             m_impl.drawArraysWithDamage(ctx, finishDamage, false /* this region is already transformed */, GL_TRIANGLE_STRIP, 4);
-        glBindVertexArray(0);
+
+        if (cacheFinished) {
+            if (currentRenderToFB && currentRenderToFB != POUTPUTFB && currentRenderToFB->isAllocated()) {
+                currentRenderToFB->bind();
+                currentRenderToFB->invalidate({GL_COLOR_ATTACHMENT0});
+            }
+            recordCacheRegion(*pyramid, ctx.m_backdropHash, kawaseTargetDamage, MONITORBOX, evictCacheRegion);
+        }
     }
 
-    POUTPUTFB->getTexture()->unbind();
+    if (POUTPUTFB && POUTPUTFB->getTexture()) {
+        m_impl.setActiveTexture(GL_TEXTURE0);
+        configureMipTexture(POUTPUTFB->getTexture());
+    }
     return POUTPUTFB;
 }

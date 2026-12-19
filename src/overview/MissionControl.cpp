@@ -89,11 +89,15 @@ void CMissionControl::ensureProgressVar() {
 
     auto animCfg = Config::animationTree()->getAnimationPropertyConfig("workspaces");
     Animation::mgr()->createAnimation(0.F, m_progress, animCfg, AVARDAMAGE_NONE);
-    m_progress->setUpdateCallback([this](auto) { damageActiveMonitor(); });
-    m_progress->setCallbackOnEnd([this](auto) {
-        if (!m_active && !m_scrubbing && (!m_progress || m_progress->value() <= VISIBLE_EPS))
-            cleanupAfterClose();
-    });
+    m_progress->setUpdateCallback([this](auto) { damageAnimationStep(); });
+    m_progress->setCallbackOnEnd(
+        [this](auto) {
+            if (!m_active && !m_scrubbing && (!m_progress || m_progress->value() <= VISIBLE_EPS))
+                cleanupAfterClose();
+            else if (m_active && m_mode == eMode::MISSION)
+                damageActiveMonitor();
+        },
+        false);
 }
 
 bool CMissionControl::prepareSession(eMode mode, bool preservePrevFocus) {
@@ -247,7 +251,7 @@ void CMissionControl::setProgress(float progress) {
         clamped = 1.F + 0.08F * std::tanh((clamped - 1.F) * 2.F);
 
     m_progress->setValueAndWarp(clamped);
-    damageActiveMonitor();
+    damageAnimationStep();
 }
 
 void CMissionControl::finish(bool openNow) {
@@ -271,6 +275,7 @@ void CMissionControl::finish(bool openNow) {
         if (Seat::mgr())
             Seat::mgr()->setPointerFocus(nullptr, {});
         damageActiveMonitor();
+        seedAnimDamage();
         if (!m_postedActive)
             postState(true, m_mode);
         return;
@@ -290,6 +295,7 @@ void CMissionControl::open(eMode mode) {
 
     *m_progress = 1.F;
     damageActiveMonitor();
+    seedAnimDamage();
 
     if (!m_postedActive)
         postState(true, m_mode);
@@ -323,6 +329,7 @@ void CMissionControl::close(bool refocus) {
             *m_progress = 0.F;
     }
     damageActiveMonitor();
+    seedAnimDamage();
 
     if (refocus && !locked) {
         const auto prev = m_prevFocus.lock();
@@ -359,10 +366,13 @@ void CMissionControl::cleanupAfterClose() {
             m_spaceFBCache[sp.id] = {.fb = sp.cacheFB, .sig = sp.cacheSig, .valid = sp.cacheValid};
         }
     }
+    damageActiveMonitor();
     m_cards.clear();
     m_spaces.clear();
-    m_mode      = eMode::NONE;
-    m_scrubbing = false;
+    m_mode              = eMode::NONE;
+    m_scrubbing         = false;
+    m_hasPrevAnimDamage = false;
+    m_prevAnimDamage.clear();
     m_monitor.reset();
     m_workspace.reset();
     m_prevFocus.reset();
@@ -380,6 +390,42 @@ bool CMissionControl::shouldRender(const PHLMONITOR& monitor) const {
     if (!monitor || m_monitor.lock() != monitor)
         return false;
     return m_active || m_scrubbing || (m_progress && m_progress->value() > VISIBLE_EPS);
+}
+
+void CMissionControl::damageWindowSurface(const PHLWINDOW& window) const {
+    if (!window || !Render::renderer())
+        return;
+    const auto mon = m_monitor.lock();
+    if (!mon || !shouldRender(mon))
+        return;
+
+    const double rawP = currentProgress();
+    CRegion      rg;
+    for (size_t i = 0; i < m_cards.size(); ++i) {
+        if (m_cards[i].window.lock() != window)
+            continue;
+        CBox curBox = cardCurrentBox(i, rawP);
+        curBox.expand(8.0);
+        rg.add(curBox);
+    }
+
+    if (m_mode == eMode::MISSION && window->m_workspace) {
+        const double shelfOffsetY = shelfOffsetLogical(std::clamp(rawP, 0.0, 1.0));
+        for (const auto& sp : m_spaces) {
+            if (sp.workspace.lock() != window->m_workspace)
+                continue;
+            CBox tb = sp.box;
+            tb.y += shelfOffsetY;
+            tb.expand(8.0);
+            rg.add(tb);
+        }
+    }
+
+    if (rg.empty())
+        return;
+    rg.intersect(CBox{0.0, 0.0, mon->m_size.x, mon->m_size.y});
+    rg.translate(mon->m_position);
+    Render::renderer()->damageRegion(rg);
 }
 
 void CMissionControl::activateCard(size_t idx) {
@@ -461,11 +507,86 @@ void CMissionControl::moveCardToSpace(size_t cardIdx, const PHLWORKSPACE& ws) {
     damageActiveMonitor();
 }
 
-void CMissionControl::damageActiveMonitor() const {
+void CMissionControl::damageActiveMonitor() {
+    m_hasPrevAnimDamage = false;
     if (!Render::renderer())
         return;
     if (const auto mon = m_monitor.lock())
         Render::renderer()->damageMonitor(mon);
+}
+
+CRegion CMissionControl::computeAnimDamageRegion(const PHLMONITOR& mon, double rawP) const {
+    CRegion rg;
+    if (!mon)
+        return rg;
+
+    const double shelfH = shelfHeightLogical(m_mode) + 8.0;
+    rg.add(CBox{0.0, 0.0, mon->m_size.x, shelfH});
+
+    if (m_cards.empty()) {
+        const double topY   = shelfHeightLogical(m_mode);
+        const double botY   = dockReserveLogical(mon);
+        const double availH = std::max(1.0, mon->m_size.y - topY - botY);
+        const double msgW   = std::min(mon->m_size.x, 480.0);
+        const double msgH   = 64.0;
+        rg.add(CBox{(mon->m_size.x - msgW) * 0.5, topY + (availH - msgH) * 0.5, msgW, msgH});
+    } else {
+        for (size_t i = 0; i < m_cards.size(); ++i) {
+            const auto w = m_cards[i].window.lock();
+            if (!w || !w->mapped() || w->isHidden())
+                continue;
+            const auto layout = cardDrawnLayout(i, rawP, mon, w);
+            if (!layout)
+                continue;
+
+            const CBox&  fullBox = layout->fullBox;
+            const CBox&  drawn   = layout->drawnBox;
+            const double s       = layout->scale;
+            const CBox   fullBB  = w->getFullWindowBoundingBox().translate(-mon->m_position);
+            const double padL    = std::max(0.0, fullBox.x - fullBB.x) * s + 16.0;
+            const double padT    = std::max(0.0, fullBox.y - fullBB.y) * s + 16.0;
+            const double padR    = std::max(0.0, (fullBB.x + fullBB.w) - (fullBox.x + fullBox.w)) * s + 16.0;
+            const double padB    = std::max(0.0, (fullBB.y + fullBB.h) - (fullBox.y + fullBox.h)) * s + 16.0;
+            rg.add(CBox{std::floor(drawn.x - padL), std::floor(drawn.y - padT), std::ceil(drawn.w + padL + padR), std::ceil(drawn.h + padT + padB)});
+        }
+    }
+
+    rg.intersect(CBox{0.0, 0.0, mon->m_size.x, mon->m_size.y});
+    rg.translate(mon->m_position);
+    return rg;
+}
+
+void CMissionControl::seedAnimDamage() {
+    if (const auto mon = m_monitor.lock(); mon && m_mode == eMode::MISSION) {
+        m_prevAnimDamage    = computeAnimDamageRegion(mon, currentProgress());
+        m_hasPrevAnimDamage = true;
+    }
+}
+
+void CMissionControl::damageAnimationStep() {
+    if (!Render::renderer())
+        return;
+    const auto mon = m_monitor.lock();
+    if (!mon)
+        return;
+
+    if (m_mode != eMode::MISSION) {
+        damageActiveMonitor();
+        return;
+    }
+
+    CRegion cur = computeAnimDamageRegion(mon, currentProgress());
+    if (!m_hasPrevAnimDamage) {
+        Render::renderer()->damageMonitor(mon);
+        m_prevAnimDamage    = std::move(cur);
+        m_hasPrevAnimDamage = true;
+        return;
+    }
+
+    CRegion dmg = m_prevAnimDamage;
+    dmg.add(cur);
+    Render::renderer()->damageRegion(dmg);
+    m_prevAnimDamage = std::move(cur);
 }
 
 void CMissionControl::installListeners() {

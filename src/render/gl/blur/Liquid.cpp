@@ -380,7 +380,7 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
     };
 
     auto drawQuad = [&](WP<CShader> shader, const CRegion* clip) {
-        glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+        impl.bindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
         if (clip) {
             clip->forEachRect([&](const auto& r) {
                 impl.setRawScissor(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
@@ -390,7 +390,6 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
             impl.disableScissor();
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         }
-        glBindVertexArray(0);
     };
 
     const CRegion* seedClip  = usePartial ? &seedRegion : nullptr;
@@ -414,7 +413,6 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
     maskShader->setUniformFloat4(SHADER_LIQUID_KEY, liquidKey[0], liquidKey[1], liquidKey[2], liquidKey[3]);
     drawQuad(maskShader, seedClip);
     glBindSampler(0, 0);
-    surfaceTex->unbind();
 
     // jump flooding (seed offsets stay within maxDistance, well inside fp16 sub-pixel range)
     int  srcIdx    = 0;
@@ -431,7 +429,6 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
         srcTex->bind();
         jfaShader->setUniformInt(SHADER_LIQUID_JUMP_STEP, jumpStep);
         drawQuad(jfaShader, seedClip);
-        srcTex->unbind();
         srcIdx = dstIdx;
     }
 
@@ -448,7 +445,6 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
     sdfShader->setUniformFloat(SHADER_LIQUID_TEXEL_SCALE, geom.texelPx);
     sdfShader->setUniformFloat(SHADER_LIQUID_MAX_DISTANCE, maxDistance);
     drawQuad(sdfShader, sdfClip);
-    finalSeedTex->unbind();
 
     // separable gaussian on .r, .g stays sharp
     auto smoothShader = impl.useShader(impl.getShaderVariant(SH_FRAG_LIQUIDSMOOTH));
@@ -462,7 +458,6 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
     distTex->bind();
     smoothShader->setUniformInt2(SHADER_LIQUID_DIRECTION, 1, 0);
     drawQuad(smoothShader, sdfClip);
-    distTex->unbind();
 
     const int finalW = sc<int>(finalGLFB->m_size.x);
     const int finalH = sc<int>(finalGLFB->m_size.y);
@@ -480,7 +475,6 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
     horizTex->bind();
     smoothShader->setUniformInt2(SHADER_LIQUID_DIRECTION, 0, 1);
     drawQuad(smoothShader, finalClip);
-    horizTex->unbind();
     impl.disableScissor();
 
     // Discard transient JFA/smooth scratch attachments after building the mask.
@@ -534,7 +528,7 @@ CLiquidBlurMaterial::CLiquidBlurMaterial(CHyprOpenGLImpl& impl) : m_impl(impl) {
         if (*PSTRENGTH <= 0.0F || *PRIM <= 0.0F)
             return;
 
-        if (m_hasLastPointerDamage && (pos - m_lastPointerDamagePos).size() < 8.0)
+        if (m_hasLastPointerDamage && (pos - m_lastPointerDamagePos).size() < 18.0)
             return;
 
         bool damagedAny = false;
@@ -543,17 +537,18 @@ CLiquidBlurMaterial::CLiquidBlurMaterial(CHyprOpenGLImpl& impl) : m_impl(impl) {
             if (!mon || boxPx.width <= 0.0 || boxPx.height <= 0.0)
                 continue;
             const float    pxScale = liquidPixelScale(mon->m_scale);
-            const double   halo    = 170.0 * pxScale;
+            const double   halo    = 120.0 * pxScale;
             const Vector2D curPx   = (pos - mon->m_position) * mon->m_scale;
             const Vector2D prevPx  = (m_lastPointerDamagePos - mon->m_position) * mon->m_scale;
             const CBox     curBox  = CBox{curPx.x - halo, curPx.y - halo, halo * 2.0, halo * 2.0}.intersection(boxPx);
             const CBox     prevBox = m_hasLastPointerDamage ? CBox{prevPx.x - halo, prevPx.y - halo, halo * 2.0, halo * 2.0}.intersection(boxPx) : CBox{};
-            if (!curBox.empty()) {
-                mon->addDamage(curBox.copy().expand(2.0).round());
-                damagedAny = true;
-            }
-            if (!prevBox.empty()) {
-                mon->addDamage(prevBox.copy().expand(2.0).round());
+            CRegion        dmg;
+            if (!curBox.empty())
+                dmg.add(curBox.copy().expand(2.0).round());
+            if (!prevBox.empty())
+                dmg.add(prevBox.copy().expand(2.0).round());
+            if (!dmg.empty()) {
+                mon->addDamage(dmg);
                 damagedAny = true;
             }
         }
@@ -757,9 +752,10 @@ void CLiquidBlurMaterial::prepare(CRenderContext& ctx, const SBlurMaterialContex
     const float                maxDistance    = liquidMaxDistance(effBezel);
 
     float                      sdfStep = cfg.sdfStep;
-    if (sdfStep < 1.0F && ctx.m_data.pMonitor && ctx.m_data.pMonitor->m_scale >= 1.75F) {
-        const auto autoGeom = computeLiquidSdfGeometry(context.blurContext.liquidBox, 0.0F);
-        sdfStep             = std::max(autoGeom.texelPx, std::floor(sc<float>(ctx.m_data.pMonitor->m_scale)));
+    if (sdfStep < 1.0F) {
+        const auto  autoGeom = computeLiquidSdfGeometry(context.blurContext.liquidBox, 0.0F);
+        const float minAuto  = (ctx.m_data.pMonitor && ctx.m_data.pMonitor->m_scale >= 1.75F) ? std::floor(sc<float>(ctx.m_data.pMonitor->m_scale)) : 2.0F;
+        sdfStep              = std::max(autoGeom.texelPx, minAuto);
     }
 
     buildLiquidSdfMask(m_impl, *context.blurContext.liquidMaskCache, context.blurContext.liquidSurfaceTex, context.blurContext.liquidBox, maxDistance, alphaThreshold,
