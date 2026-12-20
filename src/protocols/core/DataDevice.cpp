@@ -719,9 +719,9 @@ void CWLDataDeviceProtocol::armDndIdleMotion(bool fastInitial) {
         return;
 
     if (!m_dndIdleMotionTimer) {
-        m_dndIdleMotionTimer = makeShared<CEventLoopTimer>(
+        m_dndIdleMotionTimer = makeShared<EventLoop::CEventLoopTimer>(
             std::nullopt,
-            [this](SP<CEventLoopTimer> self, void* data) {
+            [this](SP<EventLoop::CEventLoopTimer> self, void* data) {
                 if (!dndActive() || !m_dnd.focusedDevice)
                     return;
 

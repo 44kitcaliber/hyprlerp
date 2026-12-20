@@ -23,7 +23,9 @@ namespace Render {
 #include "../../helpers/time/Time.hpp"
 #include "../types/DataDevice.hpp"
 
-class CEventLoopTimer;
+namespace EventLoop {
+    class CEventLoopTimer;
+}
 #include <hyprutils/os/FileDescriptor.hpp>
 
 namespace Seat {
@@ -226,7 +228,7 @@ class CWLDataDeviceProtocol : public IWaylandProtocol {
 
     // Re-sends DnD motion while the pointer is idle so clients like Chromium, which only run the
     // page's dragover on motion, still learn the drop target (e.g. after alt-tabbing into a window).
-    SP<CEventLoopTimer> m_dndIdleMotionTimer;
+    SP<EventLoop::CEventLoopTimer> m_dndIdleMotionTimer;
     void                sendDndMotionAtPointer();
     void                armDndIdleMotion(bool fastInitial = false);
 
