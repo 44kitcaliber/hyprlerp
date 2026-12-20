@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DecorStyle.hpp"
 #include "../IHyprWindowDecoration.hpp"
 #include "../../Texture.hpp"
 #include "../../../devices/IPointer.hpp"
@@ -55,8 +56,9 @@ namespace TitleBarDecor {
         uint64_t                              m_lastClickMs = 0;
         Vector2D                              m_lastClickPos;
 
-        PHLANIMVAR<float>                     m_roll, m_reveal, m_hover, m_focus;
-        PHLANIMVAR<CHyprColor>                m_color;
+        PHLANIMVAR<float>                              m_roll, m_reveal, m_hover, m_focus;
+        std::array<PHLANIMVAR<float>, Style::BUTTONS>  m_glyph;
+        PHLANIMVAR<CHyprColor>                         m_color;
 
         std::optional<CHyprColor>             m_appColor;
         bool                                  m_sampleDue       = true;
@@ -71,9 +73,10 @@ namespace TitleBarDecor {
             std::string          title;
             std::string          fontFamily;
             float                scale      = 0.F;
-            int                  fontPoints = 0;
-            int                  fontWeight = 0;
-            uint32_t             colorQ     = 0;
+            int                  fontPoints   = 0;
+            int                  fontWeight   = 0;
+            int                  titleHinting = -1;
+            uint32_t             colorQ       = 0;
             int                  maxWidth   = 0;
             bool                 truncated  = false;
         };
@@ -95,9 +98,11 @@ namespace TitleBarDecor {
     };
 
     enum class eGlyphKind : uint8_t {
-        DISC  = 0,
-        GLYPH = 1,
-        STRIP = 2,
+        DISC         = 0,
+        GLYPH        = 1,
+        STRIP        = 2,
+        RING         = 3,
+        APPKIT_GLYPH = 4,
     };
 
     struct SGlyphCacheKey {
@@ -127,7 +132,7 @@ namespace TitleBarDecor {
         static constexpr size_t                              MAX_GLYPH_CACHE_ENTRIES = 128;
 
         PHLWINDOWREF                                         hovered;
-        bool                                                 overButtons = false;
+        int                                                  overButton = -1;
         PHLWINDOWREF                                         revealed, waiting;
         Vector2D                                             pointer;
         int                                                  armed = -1;
@@ -151,7 +156,7 @@ namespace TitleBarDecor {
         // Per-frame AppColor glReadPixels budget (max 1 window sampled per frame).
         bool                  sampledThisFrame = false;
 
-        void                  hover(PHLWINDOW window, bool overButtons);
+        void                  hover(PHLWINDOW window, int overButton);
         void                  reveal(PHLWINDOW window);
         void                  scheduleResample(std::chrono::steady_clock::time_point now, std::chrono::milliseconds delay);
         void                  clearGlyphCache();

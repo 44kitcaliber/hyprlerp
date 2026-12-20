@@ -102,7 +102,7 @@ namespace {
         if (!bar || !bar->revealsAt(st.pointer) || !st.held.empty())
             return;
         st.reveal(w);
-        st.hover(w, bar->buttonAt(st.pointer) != -1);
+        st.hover(w, bar->buttonAt(st.pointer));
     }
 
     void onLinger() {
@@ -122,14 +122,14 @@ namespace {
     }
 }
 
-void SState::hover(PHLWINDOW window, bool buttons) {
+void SState::hover(PHLWINDOW window, int button) {
     const auto old = hovered.lock();
-    if (old == window && overButtons == buttons)
+    if (old == window && overButton == button)
         return;
     if (old != window)
         armed = -1;
-    hovered     = window;
-    overButtons = buttons;
+    hovered    = window;
+    overButton = button;
     animate(old);
     animate(window);
 }
@@ -190,7 +190,7 @@ void TitleBarDecor::Pointer::resetOnLock() {
     st.dragging.reset();
     st.held.clear();
     st.armed = -1;
-    st.hover(nullptr, false);
+    st.hover(nullptr, -1);
     st.reveal(nullptr);
 }
 
@@ -204,7 +204,7 @@ void TitleBarDecor::Pointer::move(const Vector2D& pos, Event::SCallbackInfo& inf
     auto& st   = state();
     st.pointer = pos;
     if (info.cancelled) {
-        st.hover(nullptr, false);
+        st.hover(nullptr, -1);
         wait(nullptr);
         settle();
         return;
@@ -231,7 +231,7 @@ void TitleBarDecor::Pointer::move(const Vector2D& pos, Event::SCallbackInfo& inf
     if (holding && on != st.hovered.lock())
         on = nullptr;
 
-    st.hover(on, on && bar->buttonAt(pos) != -1);
+    st.hover(on, on ? bar->buttonAt(pos) : -1);
     wait(!on && !holding && bar && bar->revealsAt(pos) ? window : nullptr);
     settle();
     if (st.armed != -1 && (!on || bar->buttonAt(pos) != st.armed || !std::ranges::contains(st.held, BTN_LEFT)))
@@ -280,7 +280,7 @@ void TitleBarDecor::Pointer::modeChanged(PHLWINDOW window, bool floated) {
         return;
     auto& st = state();
     if (st.hovered.lock() == window)
-        st.hover(nullptr, false);
+        st.hover(nullptr, -1);
     if (st.revealed.lock() == window)
         st.reveal(nullptr);
     if (st.waiting.lock() == window)
@@ -298,15 +298,16 @@ bool CTitleBar::onInputOnDeco(const eInputType type, const Vector2D& pos, std::a
     auto&       st = state();
     const auto& e  = std::any_cast<const IPointer::SButtonEvent&>(data);
     if (e.button != BTN_LEFT)
-        return true;
+        return e.state == WL_POINTER_BUTTON_STATE_PRESSED;
 
     if (e.state != WL_POINTER_BUTTON_STATE_PRESSED) {
-        const int armed = st.armed;
-        st.armed        = -1;
+        const int  armed       = st.armed;
+        const bool wasDragging = !st.dragging.expired();
+        st.armed               = -1;
         st.dragging.reset();
         if (armed != -1 && armed == buttonAt(pos))
             act(armed);
-        return true;
+        return armed != -1 || wasDragging;
     }
 
     const auto w = m_window.lock();
@@ -318,7 +319,7 @@ bool CTitleBar::onInputOnDeco(const eInputType type, const Vector2D& pos, std::a
         Desktop::windowState()->raise(w);
 
     const int btn = buttonAt(pos);
-    st.hover(w, btn != -1);
+    st.hover(w, btn);
     st.armed = btn;
     if (btn != -1) {
         m_lastClickMs = 0;

@@ -24,6 +24,7 @@ namespace {
         CConfigValue<Config::INTEGER> height{"decoration:lerp_titlebars:height"};
         CConfigValue<Config::INTEGER> button{"decoration:lerp_titlebars:button_size"};
         CConfigValue<Config::FLOAT>   glyphScale{"decoration:lerp_titlebars:glyph_scale"};
+        CConfigValue<Config::BOOL>    glyphPerButton{"decoration:lerp_titlebars:glyph_per_button"};
         CConfigValue<Config::INTEGER> gap{"decoration:lerp_titlebars:button_gap"};
         CConfigValue<Config::INTEGER> inset{"decoration:lerp_titlebars:button_inset"};
         CConfigValue<Config::BOOL>    buttonsRight{"decoration:lerp_titlebars:buttons_right"};
@@ -31,6 +32,10 @@ namespace {
         CConfigValue<Config::INTEGER> fontPoints{"decoration:lerp_titlebars:font_size"};
         CConfigValue<Config::INTEGER> fontWeight{"decoration:lerp_titlebars:font_weight"};
         CConfigValue<Config::STRING>  fontFamily{"decoration:lerp_titlebars:font_family"};
+        CConfigValue<Config::INTEGER> titleAlign{"decoration:lerp_titlebars:title_align"};
+        CConfigValue<Config::INTEGER> titleMargin{"decoration:lerp_titlebars:title_margin"};
+        CConfigValue<Config::FLOAT>   titleOffset{"decoration:lerp_titlebars:title_offset"};
+        CConfigValue<Config::INTEGER> titleHinting{"decoration:lerp_titlebars:title_hinting"};
 
         CConfigValue<Config::INTEGER> minimize{"decoration:lerp_titlebars:minimize_duration"};
         CConfigValue<Config::INTEGER> exposure{"decoration:lerp_titlebars:minimize_exposure"};
@@ -144,7 +149,11 @@ Style::SInk Style::inkOn(const CHyprColor& bar) {
 }
 
 Style::Buttons Style::buttons() {
-    return *vals().buttons == 1 ? Buttons::FLAT : Buttons::LIQUID;
+    switch (*vals().buttons) {
+        case 1: return Buttons::FLAT;
+        case 2: return Buttons::SEQUOIA;
+        default: return Buttons::LIQUID;
+    }
 }
 
 SP<Style::Config> Style::minimize() {
@@ -212,6 +221,10 @@ double Style::glyphScale() {
     return sc<double>(*vals().glyphScale);
 }
 
+bool Style::glyphPerButton() {
+    return *vals().glyphPerButton;
+}
+
 double Style::gap() {
     return sc<double>(*vals().gap);
 }
@@ -231,4 +244,20 @@ double Style::edge() {
 Style::SFont Style::font() {
     auto& v = vals();
     return {*v.fontFamily, sc<int>(*v.fontPoints), sc<int>(*v.fontWeight)};
+}
+
+Style::TitleAlign Style::titleAlign() {
+    return *vals().titleAlign == 1 ? TitleAlign::LEFT : TitleAlign::CENTER;
+}
+
+double Style::titleMargin() {
+    return sc<double>(*vals().titleMargin);
+}
+
+double Style::titleOffset() {
+    return sc<double>(*vals().titleOffset);
+}
+
+int Style::titleHinting() {
+    return sc<int>(*vals().titleHinting);
 }

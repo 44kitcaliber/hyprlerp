@@ -20,12 +20,14 @@
 #include "../../pass/TexPassElement.hpp"
 
 #include <cairo/cairo.h>
+#include <pango/pangocairo.h>
 #include <hyprgraphics/image/Image.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <deque>
 #include <format>
+#include <functional>
 #include <utility>
 
 using namespace TitleBarDecor;
@@ -41,7 +43,7 @@ namespace {
 
     bool              sameColor(const CHyprColor& a, const CHyprColor& b) {
         constexpr float EPS = 0.004F;
-        return std::abs(a.r - b.r) <= EPS && std::abs(a.g - b.g) <= EPS && std::abs(a.b - b.b) <= EPS;
+        return std::abs(a.r - b.r) <= EPS && std::abs(a.g - b.g) <= EPS && std::abs(a.b - b.b) <= EPS && std::abs(a.a - b.a) <= EPS;
     }
 
     struct SCommitTracker {
@@ -51,26 +53,6 @@ namespace {
 
     bool isFocused(const PHLWINDOW& w) {
         return w && Desktop::focusState() && Desktop::focusState()->window() == w;
-    }
-
-    bool windowCornerOpaque(const PHLWINDOW& w, float drawAlpha, const Render::SWindowRenderPresentation& presentation, const CBox& cornerInWindow) {
-        if (!w || drawAlpha < 0.99F || w->presentation().alphaTotal() < 0.99F || presentation.workspaceAlpha < 0.99F)
-            return false;
-        const auto surf = w->wlSurface();
-        const auto res  = w->resource();
-        if (!surf || !res || !res->m_current.texture)
-            return false;
-        if (surf->m_alphaModifier < 0.99F || surf->m_overallOpacity < 0.99F)
-            return false;
-        if (w->m_ruleApplicator->opaque().valueOrDefault() || res->m_current.texture->m_opaque || w->presentation().opaque(presentation))
-            return true;
-        if (w->backend().isX11() || res->m_current.opaque.empty() || res->m_current.size.x <= 0 || res->m_current.size.y <= 0)
-            return false;
-        const CBox srcBox = w->clientGeometryCrop().value_or(CBox{{}, res->m_current.size});
-        const CBox corner = cornerInWindow.copy().translate(srcBox.pos()).intersection(srcBox);
-        if (corner.empty())
-            return false;
-        return CRegion{corner}.subtract(res->m_current.opaque).empty();
     }
 
     CHyprColor withAlpha(CHyprColor color, float a) {
@@ -231,6 +213,153 @@ namespace {
         data.color   = withAlpha(mix(withAlpha(ink, 0.2F), button, lit), alpha);
         data.round   = std::round(size / 2.0);
         Render::renderer()->addPassElement(ctx, clippedPass(ctx, data));
+    }
+
+    SP<Render::ITexture> paintTexture(int size, const std::function<void(cairo_t*)>& paint) {
+        auto* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size);
+        auto* cr      = cairo_create(surface);
+        paint(cr);
+        const auto status = cairo_status(cr);
+        cairo_surface_flush(surface);
+        SP<Render::ITexture> texture;
+        if (status == CAIRO_STATUS_SUCCESS)
+            texture = Render::renderer()->createTexture(surface);
+        else
+            LOG(Log::ERR, "[titlebar] Could not paint a title-bar button: {}", cairo_status_to_string(status));
+        cairo_destroy(cr);
+        cairo_surface_destroy(surface);
+        return texture;
+    }
+
+    // The compositor's renderText takes the session's font options; this one pins hinting and antialiasing.
+    SP<Render::ITexture> titleText(const std::string& text, const CHyprColor& color, int px, const Style::SFont& font, int room, int hinting) {
+        auto*                                    context = pango_font_map_create_context(pango_cairo_font_map_get_default());
+        auto*                                    options = cairo_font_options_create();
+        static constexpr std::array              HINTS   = {CAIRO_HINT_STYLE_NONE, CAIRO_HINT_STYLE_SLIGHT, CAIRO_HINT_STYLE_MEDIUM, CAIRO_HINT_STYLE_FULL};
+        cairo_font_options_set_antialias(options, CAIRO_ANTIALIAS_GRAY);
+        cairo_font_options_set_hint_style(options, HINTS[std::clamp(hinting, 0, 3)]);
+        cairo_font_options_set_hint_metrics(options, hinting == 0 ? CAIRO_HINT_METRICS_OFF : CAIRO_HINT_METRICS_ON);
+        pango_cairo_context_set_font_options(context, options);
+        cairo_font_options_destroy(options);
+        // Unhinted text keeps fractional advances, as macOS lays it out.
+        pango_context_set_round_glyph_positions(context, hinting != 0);
+        auto* layout = pango_layout_new(context);
+        g_object_unref(context);
+        auto* desc = pango_font_description_new();
+        pango_font_description_set_family(desc, font.family.c_str());
+        pango_font_description_set_absolute_size(desc, px * PANGO_SCALE);
+        pango_font_description_set_weight(desc, sc<PangoWeight>(font.weight));
+        pango_layout_set_font_description(layout, desc);
+        pango_font_description_free(desc);
+        pango_layout_set_text(layout, text.c_str(), -1);
+        pango_layout_set_width(layout, room * PANGO_SCALE);
+        pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+        PangoRectangle ink = {}, logical = {};
+        pango_layout_get_pixel_extents(layout, &ink, &logical);
+        const int            w = std::max(logical.width, ink.x + ink.width), h = std::max(logical.height, ink.y + ink.height);
+        SP<Render::ITexture> texture;
+        if (w > 0 && h > 0) {
+            auto* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+            auto* cr      = cairo_create(surface);
+            cairo_set_source_rgba(cr, color.r, color.g, color.b, color.a);
+            pango_cairo_show_layout(cr, layout);
+            cairo_surface_flush(surface);
+            if (cairo_status(cr) == CAIRO_STATUS_SUCCESS)
+                texture = Render::renderer()->createTexture(surface);
+            cairo_destroy(cr);
+            cairo_surface_destroy(surface);
+        }
+        g_object_unref(layout);
+        return texture;
+    }
+
+    void ringedDisc(Render::CRenderContext& ctx, const CBox& box, const CBox& clip, const CHyprColor& fill, float scale, float alpha) {
+        if (alpha <= 0 || !hasState())
+            return;
+        const int    size = std::max(1, sc<int>(std::round(Style::button() * scale)));
+        // AppKit rings each button in a ~0.5 pt darker shade; keep a whole device pixel so it survives 1x.
+        const double ring     = std::max(1.0, 0.5 * scale);
+        bool         inserted = false;
+        const SGlyphCacheKey key{
+            .kind   = eGlyphKind::RING,
+            .size   = sc<uint16_t>(std::clamp(size, 0, 65535)),
+            .scaleQ = sc<uint16_t>(std::clamp<int>(sc<int>(std::lround(ring * 100.0)), 0, 65535)),
+            .colors = {quantizeColor(fill), 0, 0},
+        };
+        auto& texture = state().cacheSlot(key, inserted);
+        if (inserted)
+            texture = paintTexture(size, [&](cairo_t* cr) {
+                const double c    = size / 2.0;
+                const auto   edge = mix(fill, CHyprColor{0, 0, 0, sc<float>(fill.a)}, 0.2F);
+                cairo_arc(cr, c, c, c, 0, 2 * M_PI);
+                cairo_set_source_rgba(cr, edge.r, edge.g, edge.b, edge.a);
+                cairo_fill(cr);
+                cairo_arc(cr, c, c, c - ring, 0, 2 * M_PI);
+                cairo_set_source_rgba(cr, fill.r, fill.g, fill.b, fill.a);
+                cairo_fill(cr);
+            });
+        if (!texture)
+            return;
+        CTexPassElement::SRenderData disc;
+        disc.tex     = texture;
+        disc.box     = centeredSquare(box, size);
+        disc.clipBox = clip;
+        disc.a       = alpha;
+        Render::renderer()->addPassElement(ctx, clippedPass(ctx, disc));
+    }
+
+    void sequoiaButton(Render::CRenderContext& ctx, const CBox& box, const CBox& clip, const CHyprColor& bar, const CHyprColor& button, float scale, float alpha, float lit) {
+        // Unfocused AppKit buttons go flat grey; paint the colour over it so a fade never shows the bar through.
+        const CHyprColor idle = Style::isLight(bar) ? CHyprColor{0.867, 0.867, 0.867, 1} : CHyprColor{0.302, 0.302, 0.302, 1};
+        if (lit < 1)
+            ringedDisc(ctx, box, clip, idle, scale, alpha);
+        ringedDisc(ctx, box, clip, button, scale, alpha * lit);
+    }
+
+    // Close cross, minimize bar, and the two full-screen corner wedges, in points on a 12 pt button.
+    void appKitGlyph(cairo_t* cr, int button, double size) {
+        const double u = size / 12.0, c = size / 2.0;
+        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        cairo_set_line_width(cr, u);
+        switch (button) {
+            case 0:
+                cairo_move_to(cr, c - 2.2 * u, c - 2.2 * u);
+                cairo_line_to(cr, c + 2.2 * u, c + 2.2 * u);
+                cairo_move_to(cr, c + 2.2 * u, c - 2.2 * u);
+                cairo_line_to(cr, c - 2.2 * u, c + 2.2 * u);
+                cairo_stroke(cr);
+                break;
+            case 1:
+                cairo_move_to(cr, c - 2.9 * u, c);
+                cairo_line_to(cr, c + 2.9 * u, c);
+                cairo_stroke(cr);
+                break;
+            default:
+                for (const double s : {-1.0, 1.0}) {
+                    cairo_move_to(cr, c + s * 2.6 * u, c + s * 2.6 * u);
+                    cairo_line_to(cr, c + s * 2.6 * u, c - s * 0.9 * u);
+                    cairo_line_to(cr, c - s * 0.9 * u, c + s * 2.6 * u);
+                    cairo_close_path(cr);
+                }
+                cairo_fill(cr);
+                break;
+        }
+    }
+
+    SP<Render::ITexture> hugeiconsGlyph(int button, int size, const CHyprColor& color) {
+        const int            glyph = std::max(1, sc<int>(std::round(size * Style::glyphScale())));
+        const auto           svg   = Hugeicons::windowGlyphs[button];
+        Hyprgraphics::CImage image(std::span<const uint8_t>{reinterpret_cast<const uint8_t*>(svg.data()), svg.size()}, Hyprgraphics::IMAGE_FORMAT_SVG, {glyph, glyph});
+        const auto           mask = image.cairoSurface();
+        if (!image.success() || !mask || mask->status() != CAIRO_STATUS_SUCCESS) {
+            LOG(Log::ERR, "[titlebar] Could not draw Hugeicons glyph {}: {}", button, image.getError());
+            return nullptr;
+        }
+        return paintTexture(size, [&](cairo_t* cr) {
+            cairo_set_source_rgba(cr, color.r, color.g, color.b, color.a);
+            const double inset = (size - glyph) / 2.0;
+            cairo_mask_surface(cr, mask->cairo(), inset, inset);
+        });
     }
 }
 
@@ -407,11 +536,13 @@ void CTitleBar::paint(Render::CRenderContext& ctx, PHLMONITOR monitor, float a, 
     };
     const auto clip = toLocal(bar);
 
-    const auto shape   = toLocal({bar.x, bar.y, bar.w, Style::height() + 2 * topMax});
-    const auto addRect = [&](const CBox& c) {
+    // Oversize the rounded rect so its bottom corners stay below the clip; the compositor rounds
+    // the client surface against the combined frame so no corner-filler patches are needed below.
+    const auto shape = toLocal({bar.x, bar.y, bar.w, Style::height() + 2 * topMax});
+    {
         CRectPassElement::SRectData data;
         data.box     = shape;
-        data.clipBox = c;
+        data.clipBox = clip;
         data.color   = withAlpha(m_color->value(), alpha);
         data.round   = Math::SCornerRadii{
             std::round(radii.topLeft * scale),
@@ -420,25 +551,25 @@ void CTitleBar::paint(Render::CRenderContext& ctx, PHLMONITOR monitor, float a, 
             0.F,
         };
         data.roundingPower = w->presentation().roundingPower();
+        if (above() && data.color.a < 0.999F && w->shouldBlur(presentation)) {
+            data.blur                  = true;
+            data.blurA                 = alpha;
+            data.blurOwner             = w;
+            data.workspacePresentation = presentation;
+        }
         Render::renderer()->addPassElement(ctx, clippedPass(ctx, data));
-    };
-    addRect(clip);
-    if (above()) {
-        const auto addCornerPlug = [&](const CBox& plug) {
-            CRectPassElement::SRectData data;
-            data.box   = plug;
-            data.color = withAlpha(m_color->value(), alpha);
-            Render::renderer()->addPassElement(ctx, clippedPass(ctx, data));
-        };
-        if (radii.topLeft > 0.F && windowCornerOpaque(w, a, presentation, {0.0, 0.0, radii.topLeft, radii.topLeft}))
-            addCornerPlug(toLocal({bar.x, bar.y + bar.h, radii.topLeft, radii.topLeft}));
-        if (radii.topRight > 0.F && windowCornerOpaque(w, a, presentation, {bar.w - radii.topRight, 0.0, radii.topRight, radii.topRight}))
-            addCornerPlug(toLocal({bar.x + bar.w - radii.topRight, bar.y + bar.h, radii.topRight, radii.topRight}));
     }
 
-    const auto  ink = Style::inkOn(color);
-    const float lit = std::max(m_focus->value(), m_hover->value());
-    if (Style::buttons() == Style::Buttons::LIQUID && m_hover->value() <= 0.001F && (lit <= 0.001F || lit >= 0.999F)) {
+    const auto  ink      = Style::inkOn(color);
+    const float lit      = std::max(m_focus->value(), m_hover->value());
+    bool        anyGlyph = false;
+    for (int i = 0; i < Style::BUTTONS; ++i) {
+        if (m_glyph[i]->value() > 0.001F) {
+            anyGlyph = true;
+            break;
+        }
+    }
+    if (Style::buttons() == Style::Buttons::LIQUID && !anyGlyph && (lit <= 0.001F || lit >= 0.999F)) {
         const bool buttonsRight = Style::buttonsRight();
         int        firstBtn     = 0;
         for (int i = 0; i < Style::BUTTONS; ++i) {
@@ -455,24 +586,27 @@ void CTitleBar::paint(Render::CRenderContext& ctx, PHLMONITOR monitor, float a, 
             switch (Style::buttons()) {
                 case Style::Buttons::LIQUID: liquidButton(ctx, box, clip, color, ink.buttons[i], scale, alpha, lit); break;
                 case Style::Buttons::FLAT: flatButton(ctx, box, clip, ink.text, ink.buttons[i], scale, alpha, lit); break;
+                case Style::Buttons::SEQUOIA: sequoiaButton(ctx, box, clip, color, ink.buttons[i], scale, alpha, lit); break;
             }
-            if (m_hover->value() > 0)
-                drawGlyph(ctx, i, box, clip, mix(ink.buttons[i], CHyprColor{0, 0, 0, 1}, 0.72F), scale, alpha * m_hover->value());
+            if (m_glyph[i]->value() > 0)
+                drawGlyph(ctx, i, box, clip, mix(ink.buttons[i], CHyprColor{0, 0, 0, 1}, 0.72F), scale, alpha * m_glyph[i]->value());
         }
     }
 
-    const int room = sc<int>(std::floor((bar.w - 2 * (Style::inset() + Style::BUTTONS * (Style::button() + Style::gap()))) * scale));
+    const double margin = Style::titleMargin() > 0 ? Style::titleMargin() : Style::inset() + Style::BUTTONS * (Style::button() + Style::gap());
+    const int    room   = sc<int>(std::floor((bar.w - 2 * margin) * scale));
     if (w->metadata().title().empty() || room <= 0)
         return;
     const auto&          titleStr   = w->metadata().title();
     const auto           font       = Style::font();
+    const int            hinting    = Style::titleHinting();
     const uint32_t       inkColorQ  = quantizeColor(ink.text);
     const bool           animatingW = w->sizeAnimation() && w->sizeAnimation()->isBeingAnimated();
     const int            renderRoom = animatingW ? std::max(1, (room / 16) * 16) : room;
     SP<Render::ITexture> titleTex;
     for (const auto& entry : m_titleCache) {
-        if (!entry.tex || entry.colorQ != inkColorQ || entry.scale != scale || entry.fontPoints != font.points || entry.fontWeight != font.weight || entry.title != titleStr ||
-            entry.fontFamily != font.family)
+        if (!entry.tex || entry.colorQ != inkColorQ || entry.scale != scale || entry.fontPoints != font.points || entry.fontWeight != font.weight ||
+            entry.titleHinting != hinting || entry.title != titleStr || entry.fontFamily != font.family)
             continue;
         if (entry.maxWidth == renderRoom || (!entry.truncated && entry.tex->m_size.x <= sc<double>(room))) {
             titleTex = entry.tex;
@@ -480,31 +614,37 @@ void CTitleBar::paint(Render::CRenderContext& ctx, PHLMONITOR monitor, float a, 
         }
     }
     if (!titleTex) {
-        titleTex = Render::renderer()->renderText(titleStr, ink.text, sc<int>(std::round(font.points * scale)), false, font.family, renderRoom, font.weight);
+        const int px = sc<int>(std::round(font.points * scale));
+        titleTex     = hinting < 0 ? Render::renderer()->renderText(titleStr, ink.text, px, false, font.family, renderRoom, font.weight) :
+                                     titleText(titleStr, ink.text, px, font, renderRoom, hinting);
         if (titleTex) {
             // Leave a conservative margin for Pango word/grapheme ellipsization so a widening window re-renders.
             const double truncMargin       = std::max(24.0, std::round(font.points * scale * 2.0));
             const bool   truncated         = titleTex->m_size.x >= sc<double>(renderRoom) - truncMargin;
             m_titleCache[m_titleCacheNext] = {
-                .tex        = titleTex,
-                .title      = titleStr,
-                .fontFamily = font.family,
-                .scale      = scale,
-                .fontPoints = font.points,
-                .fontWeight = font.weight,
-                .colorQ     = inkColorQ,
-                .maxWidth   = renderRoom,
-                .truncated  = truncated,
+                .tex          = titleTex,
+                .title        = titleStr,
+                .fontFamily   = font.family,
+                .scale        = scale,
+                .fontPoints   = font.points,
+                .fontWeight   = font.weight,
+                .titleHinting = hinting,
+                .colorQ       = inkColorQ,
+                .maxWidth     = renderRoom,
+                .truncated    = truncated,
             };
             m_titleCacheNext = (m_titleCacheNext + 1) % m_titleCache.size();
         }
     }
     if (!titleTex)
         return;
-    const auto                   local = toLocal({bar.x, bar.y, bar.w, Style::height()});
+    const auto local = toLocal({bar.x, bar.y + Style::titleOffset(), bar.w, Style::height()});
+    auto       pos   = local.middle() - titleTex->m_size / 2;
+    if (Style::titleAlign() == Style::TitleAlign::LEFT)
+        pos.x = local.x + std::round(margin * scale);
     CTexPassElement::SRenderData title;
     title.tex     = titleTex;
-    title.box     = CBox{local.middle() - titleTex->m_size / 2, titleTex->m_size}.round();
+    title.box     = CBox{pos, titleTex->m_size}.round();
     title.clipBox = clip;
     title.a       = alpha * (0.5F + 0.5F * m_focus->value());
     Render::renderer()->addPassElement(ctx, clippedPass(ctx, title));
@@ -514,10 +654,11 @@ void CTitleBar::drawGlyph(Render::CRenderContext& ctx, int button, const CBox& b
     if (!hasState())
         return;
     const int            size     = std::max(1, sc<int>(std::round(Style::button() * scale)));
-    const int            glyph    = std::max(1, sc<int>(std::round(size * Style::glyphScale())));
+    const bool           appKit   = Style::buttons() == Style::Buttons::SEQUOIA;
+    const int            glyph    = appKit ? 0 : std::max(1, sc<int>(std::round(size * Style::glyphScale())));
     bool                 inserted = false;
     const SGlyphCacheKey key{
-        .kind   = eGlyphKind::GLYPH,
+        .kind   = appKit ? eGlyphKind::APPKIT_GLYPH : eGlyphKind::GLYPH,
         .button = sc<uint8_t>(std::clamp(button, 0, 255)),
         .size   = sc<uint16_t>(std::clamp(size, 0, 65535)),
         .glyph  = sc<uint16_t>(std::clamp(glyph, 0, 65535)),
@@ -525,26 +666,13 @@ void CTitleBar::drawGlyph(Render::CRenderContext& ctx, int button, const CBox& b
     };
     auto& tex = state().cacheSlot(key, inserted);
     if (inserted) {
-        const auto           svg = Hugeicons::windowGlyphs[button];
-        Hyprgraphics::CImage image(std::span<const uint8_t>{reinterpret_cast<const uint8_t*>(svg.data()), svg.size()}, Hyprgraphics::IMAGE_FORMAT_SVG, {glyph, glyph});
-        const auto           mask = image.cairoSurface();
-        if (!image.success() || !mask || mask->status() != CAIRO_STATUS_SUCCESS) {
-            LOG(Log::ERR, "[titlebar] Could not draw Hugeicons glyph {}: {}", button, image.getError());
-            return;
-        }
-        const auto surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size);
-        const auto cr      = cairo_create(surface);
-        cairo_set_source_rgba(cr, color.r, color.g, color.b, color.a);
-        const double inset = (size - glyph) / 2.0;
-        cairo_mask_surface(cr, mask->cairo(), inset, inset);
-        const auto status = cairo_status(cr);
-        cairo_surface_flush(surface);
-        if (status == CAIRO_STATUS_SUCCESS)
-            tex = Render::renderer()->createTexture(surface);
+        if (appKit)
+            tex = paintTexture(size, [&](cairo_t* cr) {
+                cairo_set_source_rgba(cr, color.r, color.g, color.b, color.a);
+                appKitGlyph(cr, button, size);
+            });
         else
-            LOG(Log::ERR, "[titlebar] Could not tint Hugeicons glyph {}: {}", button, cairo_status_to_string(status));
-        cairo_destroy(cr);
-        cairo_surface_destroy(surface);
+            tex = hugeiconsGlyph(button, size, color);
     }
     if (!tex)
         return;

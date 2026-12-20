@@ -21,7 +21,7 @@ namespace {
     constexpr double SAMPLE_Y  = 2;
     constexpr double AGREEMENT = 0.75;
 
-    using Shown = std::vector<std::optional<std::array<double, 3>>>;
+    using Shown = std::vector<std::optional<std::array<double, 4>>>;
 
     bool finiteVec(const Vector2D& v) {
         return std::isfinite(v.x) && std::isfinite(v.y);
@@ -108,15 +108,16 @@ namespace {
     }
 
     std::optional<CHyprColor> computeDominantColor(const Shown& shown) {
-        // Bucket nearby colours (5 bits/channel) and average the dominant bucket.
-        std::unordered_map<uint32_t, std::pair<int, std::array<double, 3>>> groups;
+        // Bucket nearby colours (5 bits/channel + 5 bits alpha) and average the dominant bucket.
+        std::unordered_map<uint32_t, std::pair<int, std::array<double, 4>>> groups;
         for (const auto& c : shown) {
             if (!c)
                 continue;
-            const auto key     = (sc<uint32_t>((*c)[0] * 255) >> 3) << 10 | (sc<uint32_t>((*c)[1] * 255) >> 3) << 5 | (sc<uint32_t>((*c)[2] * 255) >> 3);
+            const auto key = (sc<uint32_t>((*c)[0] * 255) >> 3) << 15 | (sc<uint32_t>((*c)[1] * 255) >> 3) << 10 | (sc<uint32_t>((*c)[2] * 255) >> 3) << 5 |
+                (sc<uint32_t>((*c)[3] * 255) >> 3);
             auto& [count, sum] = groups[key];
             ++count;
-            for (int ch = 0; ch < 3; ++ch)
+            for (int ch = 0; ch < 4; ++ch)
                 sum[ch] += (*c)[ch];
         }
 
@@ -124,7 +125,8 @@ namespace {
         if (best == groups.end() || best->second.first < shown.size() * AGREEMENT)
             return std::nullopt;
         const auto& [count, sum] = best->second;
-        return CHyprColor{sc<float>(sum[0] / count), sc<float>(sum[1] / count), sc<float>(sum[2] / count), 1.F};
+        const float avgA         = sc<float>(sum[3] / count);
+        return CHyprColor{sc<float>(sum[0] / count), sc<float>(sum[1] / count), sc<float>(sum[2] / count), avgA >= 0.98F ? 1.F : avgA};
     }
 
     bool isWideFormat(uint32_t fmt) {
@@ -237,6 +239,25 @@ namespace {
         return row;
     }
 
+    std::optional<std::array<GLint, 4>> readSwizzle(GLuint texID) {
+        GLint previousTex = 0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTex);
+        drainGLErrors();
+
+        glBindTexture(GL_TEXTURE_2D, texID);
+        std::array<GLint, 4> sw = {GL_RED, GL_GREEN, GL_BLUE, GL_ALPHA};
+        glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, &sw[0]);
+        glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_G, &sw[1]);
+        glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, &sw[2]);
+        glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, &sw[3]);
+        const bool ok = glGetError() == GL_NO_ERROR;
+
+        glBindTexture(GL_TEXTURE_2D, previousTex);
+        if (!ok || sw == std::array<GLint, 4>{GL_RED, GL_GREEN, GL_BLUE, GL_ALPHA})
+            return std::nullopt;
+        return sw;
+    }
+
     std::array<double, 4> swizzled(const uint8_t* px, const std::optional<std::array<GLint, 4>>& swizzle, bool opaque) {
         const std::array<double, 4> stored = {px[0] / 255.0, px[1] / 255.0, px[2] / 255.0, px[3] / 255.0};
         auto                        out    = stored;
@@ -303,7 +324,7 @@ namespace {
             return;
 
         const auto format  = tex->isDMA() ? nullptr : Hyprgraphics::Egl::getPixelFormatFromDRM(tex->m_drmFormat);
-        const auto swizzle = format ? format->swizzle : std::nullopt;
+        const auto swizzle = (format && format->swizzle) ? format->swizzle : (tex->isDMA() ? std::nullopt : readSwizzle(tex->m_texID));
         const bool opaque  = tex->m_type == Render::TEXTURE_RGBX || tex->m_opaque;
         for (int i = first; i < last; ++i) {
             const double pxD = std::floor(pixel(localX(i)).x);
@@ -313,8 +334,15 @@ namespace {
             if (bx < 0 || bx >= bx1 - bx0)
                 continue;
             const auto c = swizzled(&(*pixels)[sc<size_t>(bx) * 4], swizzle, opaque);
-            if (c[3] >= 0.98)
-                shown[i] = std::array<double, 3>{c[0], c[1], c[2]};
+            if (c[3] >= 0.05) {
+                const double inv = c[3] < 0.999 ? (1.0 / c[3]) : 1.0;
+                shown[i]         = std::array<double, 4>{
+                    std::clamp(c[0] * inv, 0.0, 1.0),
+                    std::clamp(c[1] * inv, 0.0, 1.0),
+                    std::clamp(c[2] * inv, 0.0, 1.0),
+                    c[3],
+                };
+            }
         }
     }
 }
@@ -467,8 +495,15 @@ TitleBarDecor::AppColor::SSampleResult TitleBarDecor::AppColor::sampleAsync(PHLW
                     if (bx < 0 || bx >= s.width)
                         continue;
                     const auto c = swizzled(row + sc<size_t>(bx) * 4, s.swizzle, s.opaque);
-                    if (c[3] >= 0.98)
-                        shown[i] = std::array<double, 3>{c[0], c[1], c[2]};
+                    if (c[3] >= 0.05) {
+                        const double inv = c[3] < 0.999 ? (1.0 / c[3]) : 1.0;
+                        shown[i]         = std::array<double, 4>{
+                            std::clamp(c[0] * inv, 0.0, 1.0),
+                            std::clamp(c[1] * inv, 0.0, 1.0),
+                            std::clamp(c[2] * inv, 0.0, 1.0),
+                            c[3],
+                        };
+                    }
                 }
             }
             glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
@@ -538,7 +573,8 @@ TitleBarDecor::AppColor::SSampleResult TitleBarDecor::AppColor::sampleAsync(PHLW
             if (w <= 0 || sc<double>(bx0) + sc<double>(w) > tex->m_size.x)
                 return;
 
-            const auto format = tex->isDMA() ? nullptr : Hyprgraphics::Egl::getPixelFormatFromDRM(tex->m_drmFormat);
+            const auto format  = tex->isDMA() ? nullptr : Hyprgraphics::Egl::getPixelFormatFromDRM(tex->m_drmFormat);
+            const auto swizzle = (format && format->swizzle) ? format->swizzle : (tex->isDMA() ? std::nullopt : readSwizzle(tex->m_texID));
             reads.push_back(SQueuedRead{
                 .tex   = tex,
                 .bx0   = bx0,
@@ -559,7 +595,7 @@ TitleBarDecor::AppColor::SSampleResult TitleBarDecor::AppColor::sampleAsync(PHLW
                         .srcW        = source.w,
                         .scale       = scale,
                         .texW        = tex->m_size.x,
-                        .swizzle     = format ? format->swizzle : std::nullopt,
+                        .swizzle     = swizzle,
                         .opaque      = tex->m_type == Render::TEXTURE_RGBX || tex->m_opaque,
                     },
             });

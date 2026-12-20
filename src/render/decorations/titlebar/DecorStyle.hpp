@@ -23,9 +23,15 @@ namespace TitleBarDecor::Style {
         int         points, weight;
     };
 
+    enum class TitleAlign : int {
+        CENTER = 0,
+        LEFT   = 1,
+    };
+
     enum class Buttons : int {
-        LIQUID = 0,
-        FLAT   = 1,
+        LIQUID  = 0,
+        FLAT    = 1,
+        SEQUOIA = 2,
     };
 
     void       init();
@@ -39,11 +45,17 @@ namespace TitleBarDecor::Style {
     bool       always();
     double     button();
     double     glyphScale();
+    bool       glyphPerButton();
     double     gap();
     double     inset();
     bool       buttonsRight();
     double     edge();
     SFont      font();
+    // Title placement and rendering; margin 0 keeps the room beside the buttons, hinting -1 uses the compositor's text.
+    TitleAlign titleAlign();
+    double     titleMargin();
+    double     titleOffset();
+    int        titleHinting();
 
     SP<Config> minimize();
     int        minimizeExposure();
