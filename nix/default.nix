@@ -122,6 +122,7 @@ customStdenv.mkDerivation (finalAttrs: {
             ../hyprland.pc.in
             ../hyprpm
             ../LICENSE
+            ../LICENSES
             ../meta
             ../protocols
             ../src
